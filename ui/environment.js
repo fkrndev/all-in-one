@@ -1,0 +1,105 @@
+// Panel kanan: lingkungan kerja, konektor, hasil, dan perintah latar sesi ini.
+import { el } from './render.js';
+import { icon } from './icons.js';
+import { folderName } from './sidebar.js';
+import { agent } from './agents.js';
+import { category, elapsed, parseConnectors } from './summary.js';
+
+const { invoke } = window.__TAURI__.core;
+const FEW = 5;
+const CODE = /\.(m?[jt]sx?|py|rs|c|h|cc|cpp|hpp|cs|go|java|kt|rb|php|lua|luau|sh|ps1|bat|cmd|html?|css|scss|vue|svelte|sql|swift|json|toml|ya?ml)$/i;
+
+export function environment({ node, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, continues, setContinues }) {
+  let shown = '', connectors = null, git = null, last = null;
+  const instructions = new Map(), signIn = new Set(), expanded = { files: false, done: false };
+
+  const row = (name, label, { hint, action, run, title, disabled } = {}) => {
+    const r = el(run && !action ? 'button' : 'div', { className: 'row', title: title ?? '' }, icon(name), el('span', { className: 'label', textContent: label }));
+    if (run && !action) r.onclick = run;
+    if (hint) r.append(el('small', { textContent: hint }));
+    if (action) r.append(el('button', { className: 'action', textContent: action, disabled: Boolean(disabled), onclick: run }));
+    return r;
+  };
+  const task = (s, t, hint) => {
+    const r = row('terminal', '', { hint });
+    r.querySelector('.label').replaceWith(el('button', { className: 'label', textContent: t.command, title: `Show output of ${t.command}`, onclick: () => openTask(s, t) }));
+    return r;
+  };
+  const auto = () => {
+    const r = row('send', 'Continue when finished', { title: `Tell ${agent.name} when a background command finishes, so it can continue on its own. Each time uses one turn.` });
+    r.append(el('button', { className: 'switch', role: 'switch', ariaLabel: 'Continue when finished', ariaChecked: String(continues()), onclick: () => { setContinues(!continues()); draw(last); } }));
+    return r;
+  };
+  const more = (which) => el('button', { className: 'more', textContent: expanded[which] ? 'Show less' : 'Show more', onclick: () => { expanded[which] = !expanded[which]; draw(last); } });
+
+  async function loadConnectors() {
+    connectors = await invoke('devin_info', { kind: 'connectors' }).then(parseConnectors).catch(() => null);
+  }
+
+  /** File yang dibuat atau diubah Devin di sesi ini, yang terbaru di atas. */
+  function outputs(s) {
+    const files = new Set();
+    for (const { data } of s.tools.values()) {
+      if (data.status !== 'completed' || !['created', 'edited'].includes(category(data))) continue;
+      const path = data.content?.find((c) => c.type === 'diff')?.path ?? data.locations?.[0]?.path;
+      if (path) { files.delete(path); files.add(path); }
+    }
+    return [...files].reverse();
+  }
+
+  function draw(s) {
+    last = s;
+    if (node.hidden || !s) return;
+    if (!instructions.has(s.cwd)) {
+      instructions.set(s.cwd, false);
+      invoke('has_instructions', { cwd: s.cwd }).then((yes) => { instructions.set(s.cwd, yes); draw(last); });
+    }
+    const files = outputs(s), has = instructions.get(s.cwd), changed = git?.files.length, isSaved = saved(s);
+    const tasks = [...s.tasks.values()], running = tasks.filter((t) => t.end === null), done = tasks.filter((t) => t.end !== null).reverse();
+    const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
+    const key = JSON.stringify([s.id, s.cwd, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, isSaved, tasks, expanded, continues()]);
+    if (key === shown) return;
+    shown = key;
+    const parent = s.cwd.replace(/[\\/][^\\/]*$/, '');
+    const local = row('laptop', 'Local', { action: isSaved ? 'Saved' : 'Save', disabled: isSaved || !s.ready, run: () => { save(s); draw(last); } });
+    local.title = 'Use this mode, model and effort for new sessions in this folder';
+    local.classList.add('saveable');
+    const parts = [
+      el('h2', { textContent: 'Environment' }), local,
+      row('folder', folderName(s.cwd), { hint: `· ${parent}`, title: s.cwd, run: () => guard(() => invoke('reveal', { path: s.cwd })) }),
+      ...(git ? [row('branch', git.branch || 'Detached', { hint: changed ? `${changed} changed` : 'No changes', run: openChanges })] : []),
+      row('note', 'Instructions', { action: has ? 'Open' : 'Add', title: 'AGENTS.md in this folder', run: () => guard(async () => { await invoke('open_instructions', { cwd: s.cwd }); instructions.delete(s.cwd); draw(last); }) }),
+      row('memory', 'Memory', { title: 'Notes Devin reads in every project (global AGENTS.md)', run: () => guard(() => invoke('open_memory')) }),
+      row('monitor', 'Remote Control', { action: 'Hand off', disabled: s.empty || s.busy, title: 'Move this task to Devin Cloud, where you can follow it from any browser', run: () => handOff(s) }),
+      el('hr'),
+      el('button', { className: 'heading', onclick: openConnectors }, 'Connectors', icon('right'), el('small', { className: waiting ? 'warn' : '', textContent: waiting ? `${waiting} to reconnect` : connectors ? `${connectors.filter((c) => c.enabled).length} on` : '' })),
+    ];
+    if (files.length) {
+      parts.push(el('hr'), el('h2', { textContent: 'Outputs' }),
+        ...(expanded.files ? files : files.slice(0, FEW)).map((path) => row(CODE.test(path) ? 'code' : /\.(md|txt)$/i.test(path) ? 'note' : 'file', folderName(path), { title: path, run: () => openFile(path) })),
+        ...(files.length > FEW ? [more('files')] : []));
+    }
+    if (tasks.length) {
+      parts.push(el('hr'), el('h2', { textContent: 'Background tasks' }), ...running.map((t) => {
+        const r = task(s, t);
+        const stop = el('button', { className: 'stop', disabled: t.stopping, title: t.stopping ? 'Stopping…' : 'Stop', ariaLabel: `Stop ${t.command}`, onclick: () => kill(s, t) }, el('i'));
+        r.append(el('small', { className: 'time', textContent: elapsed(Date.now() - t.start) }), stop);
+        r.querySelector('.time').dataset.start = t.start;
+        return r;
+      }));
+      if (done.length) parts.push(row('stack', `${done.length} finished`, { run: () => { expanded.done = !expanded.done; draw(last); } }));
+      if (expanded.done) parts.push(...done.slice(0, 50).map((t) => { const r = task(s, t, t.code ? `exit ${t.code}` : elapsed(t.end - t.start)); r.classList.add('done'); return r; }));
+    }
+    if (tasks.length) parts.push(auto());
+    const top = node.scrollTop;
+    node.replaceChildren(...parts);
+    node.scrollTop = top;
+  }
+
+  setInterval(() => { for (const t of node.querySelectorAll('[data-start]')) t.textContent = elapsed(Date.now() - t.dataset.start); }, 1000);
+
+  return {
+    draw, loadConnectors, signIn, setGit(found) { git = found; },
+    needsSignIn(name, needed) { if (needed) signIn.add(name); else signIn.delete(name); draw(last); },
+  };
+}

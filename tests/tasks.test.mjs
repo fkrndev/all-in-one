@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { track, report, describe, AUTO } from '../ui/tasks.js';
+
+const bg = (id, extra = {}) => ({ toolCallId: `call-${id}`, status: 'completed', rawInput: { command: `run ${id}` }, _meta: { 'cognition.ai/backgroundShellId': id, ...extra } });
+
+test('a background command runs until its exit arrives', () => {
+  const tasks = new Map();
+  track(tasks, { toolCallId: 'x', status: 'completed', rawInput: { command: 'ls' }, _meta: { terminal_exit: { exit_code: 0 } } }, true, 1);
+  assert.equal(tasks.size, 0);
+  track(tasks, bg('a'), true, 10);
+  track(tasks, bg('b'), true, 20);
+  track(tasks, bg('a'), true, 30);
+  assert.deepEqual([...tasks.values()].map((t) => [t.command, t.start, t.end]), [['run a', 10, null], ['run b', 20, null]]);
+  track(tasks, { toolCallId: 'call-a', _meta: { terminal_exit: { exit_code: 3 } } }, true, 40);
+  assert.deepEqual([tasks.get('a').end, tasks.get('a').code, tasks.get('b').end], [40, 3, null]);
+});
+
+test('killed and replayed commands are finished', () => {
+  const tasks = new Map();
+  track(tasks, bg('a'), true, 10);
+  track(tasks, { ...bg('a', { 'cognition.ai/kill': true }), toolCallId: 'other' }, true, 15);
+  assert.equal(tasks.get('a').end, 15);
+  track(tasks, bg('old'), false, 5);
+  assert.equal(tasks.get('old').end, 5);
+});
+
+test('the automatic report carries the result and reads back as one line', () => {
+  const text = report([{ id: '72c36c', command: 'npm run build', code: 2, output: Array.from({ length: 50 }, (_, i) => `line ${i}`).join('\n') }, { id: 'b', command: 'x', code: null, output: '' }]);
+  assert.ok(text.startsWith(AUTO) && text.includes('line 49') && !text.includes('line 29\n') && text.includes('It printed nothing.'));
+  assert.equal(describe(text), 'Background command finished: npm run build (exit 2), x (exit unknown)');
+  assert.ok(report([{ id: 'a', command: 'y', code: 0, output: 'z'.repeat(9999) }]).length < 2500);
+});
+
+test('a reused shell id starts a new task, but reading its output does not', () => {
+  const tasks = new Map(), start = (call) => ({ toolCallId: call, rawInput: { command: call }, _meta: { 'cognition.ai/background': true, 'cognition.ai/backgroundShellId': 'x' } });
+  track(tasks, start('one'), true, 1);
+  track(tasks, { toolCallId: 'one', status: 'completed', _meta: { terminal_exit: { exit_code: 0 } } }, true, 2);
+  track(tasks, { toolCallId: 'read', _meta: { 'cognition.ai/backgroundShellId': 'x' } }, true, 3);
+  assert.equal(tasks.size, 1);
+  track(tasks, start('two'), true, 4);
+  assert.deepEqual([...tasks.values()].map((t) => [t.command, t.end]), [['one', 2], ['two', null]]);
+});

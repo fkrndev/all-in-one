@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Duet</title>
+  <link rel="stylesheet" href="vendor/xterm.css">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <aside>
+    <div class="bar" data-tauri-drag-region>
+      <button id="app-menu" class="tool-button" data-icon="menu" title="Menu"></button>
+      <button id="toggle-sidebar" class="tool-button" data-icon="sidebar" title="Toggle sidebar (Ctrl+B)"></button>
+      <button id="back" class="tool-button" data-icon="back" title="Back" disabled></button>
+      <button id="forward" class="tool-button" data-icon="forward" title="Forward" disabled></button>
+    </div>
+    <nav>
+      <button id="new" data-icon="plus" title="Ctrl+N">New</button>
+      <button id="search" data-icon="search" title="Ctrl+K">Search</button>
+      <button id="projects" data-icon="folder">Projects</button>
+      <button id="skills" data-icon="skill">Skills</button>
+      <button id="connectors" data-icon="plug">Connectors</button>
+      <button id="more" data-icon="more">More</button>
+    </nav>
+    <div id="sessions" aria-label="Sessions"></div>
+    <button id="account"><span id="avatar"></span><span id="account-name">Devin</span><small id="account-plan"></small></button>
+  </aside>
+  <main>
+    <header class="bar" data-tauri-drag-region>
+      <button id="show-sidebar" class="tool-button" data-icon="sidebar" title="Toggle sidebar (Ctrl+B)"></button>
+      <h1 id="title">Duet</h1>
+      <button id="title-menu" class="tool-button" data-icon="more" title="Session options" hidden></button>
+      <span class="space" data-tauri-drag-region></span>
+      <button id="share" class="tool-button" data-icon="share" title="Share"></button>
+      <button id="toggle-terminal" class="tool-button" data-icon="terminal" title="Terminal (Ctrl+`)" aria-pressed="false"></button>
+      <button id="toggle-environment" class="tool-button" data-icon="list" title="Environment"></button>
+      <button id="toggle-side" class="tool-button" data-icon="panel" title="Side panel (Ctrl+D)"></button>
+      <span id="window-buttons">
+        <button data-window="minimize" data-icon="minimize" title="Minimize"></button>
+        <button data-window="toggleMaximize" data-icon="maximize" title="Maximize"></button>
+        <button data-window="close" data-icon="close" title="Close"></button>
+      </span>
+    </header>
+    <div id="middle">
+      <div id="center">
+        <div id="banner" role="alert" hidden></div>
+        <div id="scroll"></div>
+        <form id="composer">
+          <ul id="menu" role="listbox" aria-label="Suggestions" hidden></ul>
+          <div id="queue" hidden></div>
+          <div id="box">
+            <div id="chips" hidden></div>
+            <div class="line">
+              <button id="attach" type="button" class="tool-button" data-icon="plus" title="Add" disabled></button>
+              <textarea id="input" rows="1" aria-label="Message" disabled></textarea>
+              <button id="send" title="Send" disabled></button>
+            </div>
+          </div>
+          <div id="settings">
+            <button id="folder" type="button" data-icon="folder" title="Project folder"><span id="folder-name">Choose folder</span></button>
+            <span class="static" data-icon="laptop">Local</span>
+            <span id="mode"></span>
+            <span class="space"></span>
+            <span id="options"></span>
+            <span id="usage" role="img" hidden></span>
+          </div>
+        </form>
+      </div>
+      <section id="environment" aria-label="Environment"></section>
+      <section id="side" aria-label="Side panel" hidden></section>
+    </div>
+    <div id="terminal" role="region" aria-label="Terminal" hidden></div>
+  </main>
+</body>
+</html>

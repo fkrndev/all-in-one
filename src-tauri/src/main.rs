@@ -1,0 +1,244 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod notify;
+mod terminal;
+mod workspace;
+
+use acp::{Agent, Client, Event};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::Mutex;
+
+type Answer = Result<Value, String>;
+
+#[derive(Default)]
+struct Devin(Mutex<Option<Arc<Agent>>>);
+
+impl Devin {
+    /// Sambungan yang hidup; Devin dijalankan kalau belum ada atau sudah berhenti.
+    async fn client(&self, app: &AppHandle) -> Result<Client, String> {
+        let mut slot = self.0.lock().await;
+        if let Some(agent) = slot.as_ref().filter(|agent| !agent.client.is_closed()) {
+            return Ok(agent.client.clone());
+        }
+        let app = app.clone();
+        // `in-process`: Devin berhenti bersama aplikasi, tanpa daemon yang tertinggal.
+        let agent = Agent::start(&program(), &["acp", "--process-model", "in-process"], move |event| {
+            let _ = match event {
+                Event::Update(params) => app.emit("update", params),
+                Event::Permission { id, params } => app.emit("permission", json!({ "id": id, "params": params })),
+                Event::Question { id, params } => app.emit("question", json!({ "id": id, "params": params })),
+                // Hanya yang dipakai tampilan; sisanya cukup sering dan tidak berguna di sini.
+                Event::Notice { name, params } if name.starts_with("mcp/authorization") => app.emit("notice", json!({ "name": name, "params": params })),
+                Event::Notice { .. } => Ok(()),
+                Event::Closed => app.emit("closed", ()),
+            };
+        })
+        .await?;
+        let client = agent.client.clone();
+        *slot = Some(Arc::new(agent));
+        Ok(client)
+    }
+
+    async fn running(&self) -> Result<Client, String> {
+        let slot = self.0.lock().await;
+        slot.as_ref().map(|agent| agent.client.clone()).ok_or_else(|| "Devin is not running".to_owned())
+    }
+
+    async fn request(&self, app: &AppHandle, method: &str, params: Value) -> Answer {
+        let client = self.client(app).await?;
+        client.request(method, params).await.map_err(|e| e.to_string())
+    }
+}
+
+/// `DUET_DEVIN`, lalu lokasi pemasangan bawaan, lalu PATH.
+fn program() -> PathBuf {
+    if let Some(path) = std::env::var_os("DUET_DEVIN") {
+        return path.into();
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map(|dir| PathBuf::from(dir).join(r"devin\cli\bin\devin.exe"))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| "devin".into())
+}
+
+/// Folder dari baris perintah: `duet.exe D:\proyek`.
+#[tauri::command]
+fn initial_folder() -> Option<String> {
+    let path = std::fs::canonicalize(std::env::args_os().nth(1)?).ok().filter(|p| p.is_dir())?;
+    let path = path.to_string_lossy();
+    Some(path.strip_prefix(r"\\?\").filter(|p| !p.starts_with("UNC")).unwrap_or(&path).to_owned())
+}
+
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Option<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_folder(move |folder| {
+        let _ = tx.send(folder);
+    });
+    Some(rx.await.ok()??.to_string())
+}
+
+#[tauri::command]
+async fn pick_files(app: AppHandle) -> Vec<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().pick_files(move |files| {
+        let _ = tx.send(files);
+    });
+    rx.await.ok().flatten().unwrap_or_default().iter().map(|f| f.to_string()).collect()
+}
+
+/// Tautan berasal dari jawaban model, jadi hanya alamat web yang dibuka.
+#[tauri::command]
+fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err(format!("Unsupported link: {url}"));
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_sessions(app: AppHandle, devin: State<'_, Devin>) -> Result<Vec<Value>, String> {
+    let (mut all, mut params) = (Vec::new(), json!({}));
+    // Batas halaman hanya pengaman kalau kursornya berputar-putar.
+    for _ in 0..40 {
+        let mut page = devin.request(&app, "session/list", params).await?;
+        if let Value::Array(sessions) = page["sessions"].take() {
+            all.extend(sessions);
+        }
+        match page["nextCursor"].take() {
+            Value::Null => break,
+            cursor => params = json!({ "cursor": cursor }),
+        }
+    }
+    Ok(all)
+}
+
+/// Menjalankan satu perintah CLI Devin sampai selesai dan mengembalikan teksnya.
+async fn cli(args: &[&str], seconds: u64) -> Result<String, String> {
+    let mut command = tokio::process::Command::new(program());
+    command.args(args).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let output = tokio::time::timeout(std::time::Duration::from_secs(seconds), command.output())
+        .await
+        .map_err(|_| "Devin took too long to answer".to_owned())?
+        .map_err(|e| e.to_string())?;
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+    if output.status.success() { Ok(text(&output.stdout)) } else { Err(text(&output.stderr)) }
+}
+
+#[tauri::command]
+async fn devin_info(kind: String) -> Result<String, String> {
+    match kind.as_str() {
+        "account" => cli(&["auth", "status"], 30).await,
+        "connectors" => cli(&["mcp", "list"], 30).await,
+        "skills" | "plugins" | "rules" | "models" => cli(&[kind.as_str(), "list"], 30).await,
+        _ => Err(format!("Unknown: {kind}")),
+    }
+}
+
+#[tauri::command]
+async fn set_connector(name: String, enabled: bool) -> Result<String, String> {
+    if name.starts_with('-') {
+        return Err(format!("Invalid name: {name}"));
+    }
+    cli(&["mcp", if enabled { "enable" } else { "disable" }, &name], 30).await
+}
+
+/// Membuka halaman login konektor di browser dan menunggu sampai selesai.
+#[tauri::command]
+async fn sign_in_connector(name: String) -> Result<String, String> {
+    if name.starts_with('-') {
+        return Err(format!("Invalid name: {name}"));
+    }
+    cli(&["mcp", "login", &name], 300).await
+}
+
+#[tauri::command]
+async fn kill_task(app: AppHandle, devin: State<'_, Devin>, session: String, task: String) -> Answer {
+    devin.request(&app, "_cognition.ai/terminal/killBackgroundShell", json!({ "sessionId": session, "shellId": task })).await
+}
+
+#[tauri::command]
+async fn new_session(app: AppHandle, devin: State<'_, Devin>, cwd: String) -> Answer {
+    devin.request(&app, "session/new", json!({ "cwd": cwd, "mcpServers": [] })).await
+}
+
+#[tauri::command]
+async fn load_session(app: AppHandle, devin: State<'_, Devin>, session: String, cwd: String) -> Answer {
+    devin.request(&app, "session/load", json!({ "sessionId": session, "cwd": cwd, "mcpServers": [] })).await
+}
+
+#[tauri::command]
+async fn delete_session(app: AppHandle, devin: State<'_, Devin>, session: String) -> Answer {
+    devin.request(&app, "session/delete", json!({ "sessionId": session })).await
+}
+
+#[tauri::command]
+async fn rename_session(app: AppHandle, devin: State<'_, Devin>, session: String, title: String) -> Answer {
+    devin.request(&app, "_cognition.ai/session/rename", json!({ "sessionId": session, "title": title })).await
+}
+
+#[tauri::command]
+async fn set_option(app: AppHandle, devin: State<'_, Devin>, session: String, option: String, value: String) -> Answer {
+    let params = json!({ "sessionId": session, "configId": option, "value": value });
+    devin.request(&app, "session/set_config_option", params).await
+}
+
+/// Selesai saat giliran Devin selesai.
+#[tauri::command]
+async fn prompt(app: AppHandle, devin: State<'_, Devin>, session: String, blocks: Vec<Value>) -> Answer {
+    let params = json!({ "sessionId": session, "prompt": blocks });
+    devin.request(&app, "session/prompt", params).await
+}
+
+#[tauri::command]
+async fn cancel(devin: State<'_, Devin>, session: String) -> Result<(), String> {
+    devin.running().await?.notify("session/cancel", json!({ "sessionId": session }));
+    Ok(())
+}
+
+#[tauri::command]
+async fn answer_permission(devin: State<'_, Devin>, id: Value, option: Option<String>) -> Result<(), String> {
+    devin.running().await?.answer_permission(id, option);
+    Ok(())
+}
+
+#[tauri::command]
+async fn answer_question(devin: State<'_, Devin>, id: Value, answer: Value) -> Result<(), String> {
+    devin.running().await?.answer_question(id, answer);
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(Devin::default())
+        .manage(terminal::Terminals::default())
+        .manage(notify::Alarm::default())
+        .invoke_handler(tauri::generate_handler![
+            initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
+            load_session, delete_session, rename_session, set_option, prompt, cancel, answer_permission, answer_question,
+            workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text,
+            workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, sign_in_connector, kill_task,
+            terminal::open_terminal, terminal::write_terminal, terminal::terminal_drawn, terminal::resize_terminal, terminal::close_terminal
+        ])
+        .build(tauri::generate_context!())
+        .expect("gagal menyiapkan aplikasi")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                app.state::<terminal::Terminals>().close_all();
+                tauri::async_runtime::block_on(async {
+                    if let Some(agent) = app.state::<Devin>().0.lock().await.take() {
+                        agent.stop().await;
+                    }
+                });
+            }
+        });
+}

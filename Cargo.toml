@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["crates/acp", "src-tauri"]
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

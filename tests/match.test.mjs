@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { trigger, rank, mention, mentions, fileUri } from '../ui/match.js';
+
+test('trigger follows the caret', () => {
+  assert.deepEqual(trigger('/com', 4), { kind: 'command', query: 'com', from: 0, to: 4 });
+  assert.equal(trigger('/ask why', 8), null);
+  assert.equal(trigger('a /com', 6), null);
+  assert.deepEqual(trigger('see @src/a and', 10), { kind: 'file', query: 'src/a', from: 4, to: 10 });
+  assert.deepEqual(trigger('@"my fi', 7), { kind: 'file', query: 'my fi', from: 0, to: 7 });
+  assert.equal(trigger('me@mail', 7), null);
+});
+
+test('rank prefers file names over folders', () => {
+  const files = ['app/x/readme.md', 'ui/app.js', 'ui/my-app.js', 'a/p/p.txt', 'zzz'];
+  assert.deepEqual(rank(files, 'app'), ['ui/app.js', 'ui/my-app.js', 'app/x/readme.md', 'a/p/p.txt']);
+  assert.deepEqual(rank(files, 'ui\\app'), ['ui/app.js', 'ui/my-app.js']);
+  assert.equal(rank(files, '').length, 5);
+});
+
+test('mentions only finds real files, with or without punctuation', () => {
+  const files = ['a.js', 'my file.txt', 'dir/b.c'];
+  assert.deepEqual(mentions(`cek @a.js, ${mention('my file.txt')} (dan) @dir/b.c. x@a.js @tidak`, files), files);
+});
+
+test('fileUri escapes special characters', () => {
+  assert.equal(fileUri('D:\\a b\\c#1.txt'), 'file:///D:/a%20b/c%231.txt');
+});

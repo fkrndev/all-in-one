@@ -1,0 +1,43 @@
+// Fungsi murni: melacak perintah yang dijalankan Devin di latar belakang.
+const M = 'cognition.ai/';
+
+/** Memperbarui `tasks` (id → tugas) dari satu pembaruan langkah alat. `live` salah saat riwayat dimuat. */
+export function track(tasks, u, live, now = Date.now()) {
+  const meta = u._meta ?? {}, raw = meta[`${M}backgroundShellId`], id = raw == null ? null : String(raw);
+  if (id && meta[`${M}kill`]) return end(tasks.get(id), null, now);
+  // ID bisa terpakai lagi; penanda `background` membedakannya dari langkah yang hanya membaca keluarannya.
+  const before = tasks.get(id), reused = before?.end != null && before.call !== u.toolCallId && meta[`${M}background`] === true;
+  if (reused) { tasks.delete(id); tasks.set(`${id} ${before.call}`, before); }
+  if (id && !tasks.has(id)) {
+    const command = meta[`${M}backgroundCommand`] ?? u.rawInput?.command ?? u.title ?? 'Command';
+    tasks.set(id, { id, call: u.toolCallId, command, start: now, end: live ? null : now, code: null, stopping: false });
+  }
+  const exit = meta.terminal_exit;
+  if (!exit && u.status !== 'failed') return;
+  for (const t of tasks.values()) if (t.call === u.toolCallId) end(t, exit?.exit_code ?? null, now);
+}
+
+export function end(task, code = null, now = Date.now()) {
+  if (task && task.end === null) Object.assign(task, { end: now, code });
+}
+
+export const isBackground = (u) => u._meta?.[`${M}backgroundShellId`] != null || u._meta?.[`${M}background`] === true;
+
+/** Awalan pesan yang dikirim Duet sendiri; dipakai juga untuk mengenalinya saat riwayat dimuat. */
+export const AUTO = '[Automatic message from Duet]';
+const TAIL = 2000;
+
+/** Kabar untuk agent bahwa perintah latarnya selesai. list: { id, command, code, output }. */
+export function report(list) {
+  const one = ({ id, command, code, output }) => {
+    const tail = output.trim().split('\n').slice(-20).join('\n').slice(-TAIL);
+    return `Command: ${command}\nShell ID: ${id}\nExit code: ${code ?? 'unknown'}\n${tail ? `Last output:\n\`\`\`\n${tail}\n\`\`\`` : 'It printed nothing.'}`;
+  };
+  return `${AUTO} ${list.length === 1 ? 'A background command you started has finished.' : `${list.length} background commands you started have finished.`}\n\n${list.map(one).join('\n\n')}\n\nContinue the task if this result matters for it. Otherwise reply in one short sentence.`;
+}
+
+/** Baris singkat untuk percakapan, dari isi pesan yang sama. */
+export function describe(text) {
+  const names = [...text.matchAll(/^Command: (.*)\nShell ID: .*\nExit code: (.*)$/gm)].map((m) => `${m[1]} (exit ${m[2]})`);
+  return `Background command finished: ${names.join(', ')}`;
+}

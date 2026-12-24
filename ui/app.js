@@ -1,0 +1,701 @@
+import { el } from './render.js';
+import { icon } from './icons.js';
+import { menu, askText, confirmAction, searchDialog } from './ui.js';
+import { sidebar, folderName } from './sidebar.js';
+import { chat } from './chat.js';
+import { composer } from './composer.js';
+import { mention } from './match.js';
+import { changesPanel } from './changes.js';
+import { environment } from './environment.js';
+import { page } from './pages.js';
+import { terminals } from './terminal.js';
+import { sidePanel } from './side.js';
+import { taskView } from './taskview.js';
+import { track, end, report, describe } from './tasks.js';
+import { agent } from './agents.js';
+import { alarm, asksUser } from './alarm.js';
+import { settings, DEFAULTS as PREFERENCES } from './settings.js';
+import { parseAccount, parseModels } from './summary.js';
+
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const appWindow = window.__TAURI__.window.getCurrentWindow();
+const $ = (id) => document.getElementById(id);
+const store = {
+  get: (key, fallback) => JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback,
+  set: (key, value) => localStorage.setItem(key, JSON.stringify(value)),
+};
+for (const node of document.querySelectorAll('[data-icon]')) {
+  node.prepend(icon(node.dataset.icon));
+  if (node.title && !node.textContent) node.ariaLabel = node.title;
+}
+
+const scroll = $('scroll'), input = $('input'), send = $('send'), banner = $('banner');
+const sessions = new Map();
+// Daftar perintah bisa datang sebelum `new_session` selesai menjawab.
+const commands = new Map();
+let prices = new Map();
+let current = null;
+const folder = () => current?.cwd ?? store.get('folder', null);
+
+let focused = true;
+const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && focused, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
+const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
+const bell = alarm({ setting: preference, failed: (error) => guard(() => { throw error; }) });
+const box = composer({
+  input, menu: $('menu'), chips: $('chips'), submit,
+  folder: () => current?.cwd, commands: () => commands.get(current?.id) ?? [],
+  changed: refreshSend, failed: (message) => guard(() => { throw message; }),
+});
+const side = sidebar({ node: $('sessions'), select, create: startIn, rename, remove: confirmRemove });
+const env = environment({ node: $('environment'), guard, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
+  openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
+  continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); },
+  saved: (s) => same(s, startOptions(s.cwd)), save: (s) => store.set('saved', { ...store.get('saved', {}), [s.cwd.toLowerCase()]: keepable(s) }), handOff, kill,
+});
+const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill });
+const changes = changesPanel({ panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, found: (git) => { env.setGit(git); env.draw(current); } });
+const dock = sidePanel({
+  node: $('side'), views: { changes: { node: changesNode, refresh: () => changes.refresh() }, tasks: { node: taskPage.node, refresh: () => taskPage.draw(current) } }, folder: () => current?.cwd, guard,
+  mention: (path) => { if (current) box.insert(`${mention(path)} `); }, openTerminal: () => shells.toggle(true),
+  shown: () => panel('side'), hide: () => panel(null),
+});
+const shells = terminals({
+  panel: $('terminal'), guard, folder: () => current?.cwd, addToChat: (text) => { if (current) box.insert(text); },
+  visible: (shown) => { $('toggle-terminal').ariaPressed = String(shown); },
+});
+
+// ---- Sesi ----
+
+function session(id, cwd) {
+  let s = sessions.get(id);
+  if (!s) {
+    s = { id, cwd, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, empty: false, unread: false, queue: [], tasks: new Map(), auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null };
+    talk.reset(s);
+    sessions.set(id, s);
+  }
+  return s;
+}
+
+// Sesi yang dibuat tapi belum dipakai, supaya daftar sesi Devin tidak penuh sesi kosong.
+const unused = {
+  all: () => store.get('unused', []),
+  add: (id) => store.set('unused', [...unused.all(), id]),
+  remove: (id) => store.set('unused', unused.all().filter((x) => x !== id)),
+};
+
+async function loadList() {
+  const stale = unused.all();
+  for (const info of await invoke('list_sessions')) {
+    const used = info._meta?.['cognition.ai/hasUserMessages'] !== false;
+    if (used) Object.assign(session(info.sessionId, info.cwd), { title: info.title ?? '', updatedAt: info.updatedAt });
+    else if (stale.includes(info.sessionId) && !sessions.has(info.sessionId)) await invoke('delete_session', { session: info.sessionId });
+  }
+  for (const id of stale) if (!sessions.has(id)) unused.remove(id);
+}
+
+async function remove(s) {
+  await invoke('delete_session', { session: s.id });
+  sessions.delete(s.id);
+  commands.delete(s.id);
+  unused.remove(s.id);
+}
+
+/** Pilihan awal sesi baru: yang disimpan untuk folder ini, atau bawaan. */
+const startOptions = (cwd) => store.get('saved', {})[cwd.toLowerCase()] ?? agent.defaults;
+// Bypass dan kecepatan berbayar sengaja tidak ikut disimpan, supaya selalu dinyalakan secara sadar.
+const keepable = (s) => ['mode', 'model', 'thought_level'].flatMap((id) => s.options.filter((o) => o.id === id && o.currentValue !== 'bypass').map((o) => ({ id, currentValue: o.currentValue })));
+const same = (s, wanted) => {
+  const start = new Map(wanted.map((o) => [o.id, o.currentValue]));
+  return keepable(s).every((o) => (start.get(o.id) ?? (o.id === 'mode' ? 'accept-edits' : o.currentValue)) === o.currentValue);
+};
+
+async function create(cwd) {
+  const made = await invoke('new_session', { cwd });
+  const s = session(made.sessionId, cwd);
+  Object.assign(s, { empty: true, options: made.configOptions ?? [] });
+  unused.add(s.id);
+  await applyOptions(s, startOptions(cwd));
+  s.ready = true;
+  return s;
+}
+
+/** Sesi baru di `cwd`; sesi kosong yang sudah terbuka di folder itu dipakai lagi. */
+function startIn(cwd) {
+  if (!cwd) return pickFolder();
+  if (current?.empty && current.cwd === cwd) { if (!scroll.contains(current.log)) show(current); return input.focus(); }
+  return guard(async () => {
+    await leave();
+    store.set('folder', cwd);
+    store.set('recent', [cwd, ...store.get('recent', []).filter((x) => x !== cwd)].slice(0, 8));
+    side.reveal(cwd);
+    show(null, 'Starting a session…');
+    const s = await create(cwd);
+    // Pengguna bisa saja sudah membuka sesi lain sementara ini dibuat.
+    if (current) await remove(s); else show(s);
+  }, () => startIn(cwd));
+}
+
+async function pickFolder() {
+  const picked = await invoke('pick_folder');
+  if (picked) startIn(picked);
+}
+
+/** Menyiapkan sesi yang belum tersambung ke Devin; aman dipanggil berkali-kali. */
+function prepare(s) {
+  if (s.ready) return;
+  s.loading ??= (s.empty ? renew(s) : load(s)).finally(() => { s.loading = null; });
+  return s.loading;
+}
+
+async function load(s) {
+  talk.reset(s);
+  s.tasks.clear();
+  const loaded = await invoke('load_session', { session: s.id, cwd: s.cwd });
+  Object.assign(s, { ready: true, options: loaded.configOptions ?? s.options });
+}
+
+/** Devin tidak menyimpan sesi kosong, jadi setelah Devin mati sesinya dibuat lagi dengan pilihan yang sama. */
+async function renew(s) {
+  const wanted = s.options, old = s.id;
+  const made = await invoke('new_session', { cwd: s.cwd });
+  sessions.delete(old);
+  unused.remove(old);
+  s.id = made.sessionId;
+  s.options = made.configOptions ?? [];
+  sessions.set(s.id, s);
+  unused.add(s.id);
+  await applyOptions(s, wanted);
+  s.ready = true;
+}
+
+const choices = (o) => o.options.flatMap((c) => c.options ?? [c]);
+
+/** Memasang pilihan yang berbeda, asal memang tersedia untuk akun atau model ini. */
+async function applyOptions(s, wanted) {
+  for (const { id, currentValue } of wanted) {
+    const now = s.options.find((o) => o.id === id);
+    if (now && now.currentValue !== currentValue && choices(now).some((c) => c.value === currentValue)) await setOption(s, id, currentValue);
+  }
+}
+
+async function setOption(s, option, value) {
+  const result = await invoke('set_option', { session: s.id, option, value });
+  s.options = result.configOptions ?? s.options;
+}
+
+async function leave() {
+  const s = current;
+  current = null;
+  if (s?.empty) await remove(s).catch(() => {});
+}
+
+// Riwayat tombol kembali dan maju.
+const trail = { list: [], at: -1 };
+function reachable(step) {
+  // Sesi kosong tidak masuk riwayat, jadi dari sana "kembali" berarti ke sesi terakhir di riwayat.
+  const outside = step < 0 && current?.id !== trail.list[trail.at] ? 1 : 0;
+  for (let i = trail.at + step + outside; trail.list[i]; i += step) if (sessions.has(trail.list[i])) return i;
+  return -1;
+}
+function walk(step) {
+  const i = reachable(step);
+  if (i < 0) return;
+  trail.at = i;
+  select(sessions.get(trail.list[i]), false);
+}
+
+async function select(s, remember = true) {
+  if (s !== current) await leave();
+  if (remember && trail.list[trail.at] !== s.id) { trail.list.splice(trail.at + 1, Infinity, s.id); trail.at = trail.list.length - 1; }
+  s.unread = false;
+  side.reveal(s.cwd);
+  show(s);
+  if (!s.ready) await guard(() => prepare(s), () => select(s));
+  scroll.scrollTop = scroll.scrollHeight;
+  refresh();
+}
+
+function show(s, message = '') {
+  current = s;
+  banner.hidden = true;
+  scroll.replaceChildren(s ? s.log : el('div', { className: 'welcome', textContent: message }));
+  scroll.scrollTop = scroll.scrollHeight;
+  if (s) { input.focus(); changes.refresh(); }
+  refresh();
+}
+
+function openPage(kind) {
+  guard(async () => {
+    scroll.replaceChildren(el('div', { className: 'welcome', textContent: 'Loading…' }));
+    const node = await page(kind, {
+      guard, signIn: env.signIn, signedIn: (name) => env.needsSignIn(name, false), changed: () => env.loadConnectors().then(() => env.draw(current)),
+      useSkill: (name) => { if (!current) return; show(current); box.start('/'); input.setRangeText(`/${name} `, 0, input.value.length, 'end'); input.dispatchEvent(new Event('input')); },
+    });
+    scroll.replaceChildren(node);
+    scroll.scrollTop = 0;
+  }, () => openPage(kind));
+}
+
+function openSettings() {
+  scroll.replaceChildren(settings({
+    get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
+    continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom,
+  }));
+  scroll.scrollTop = 0;
+}
+
+async function rename(s) {
+  const title = await askText('Rename session', s.title);
+  if (title && title !== s.title) guard(async () => { await invoke('rename_session', { session: s.id, title }); s.title = title; refresh(); });
+}
+
+async function confirmRemove(s) {
+  if (s.busy) return guard(() => { throw `Stop ${agent.name} before deleting this session.`; });
+  if (!await confirmAction('Delete this session?', `“${s.title}” will be deleted from ${agent.name}. This can't be undone.`, 'Delete')) return;
+  guard(async () => {
+    await remove(s);
+    if (s === current) { current = null; await startIn(s.cwd); }
+    refresh();
+  });
+}
+
+/** Menjalankan aksi; kegagalannya tampil di atas percakapan. */
+async function guard(action, retry) {
+  try {
+    await action();
+  } catch (error) {
+    const hide = () => { banner.hidden = true; };
+    banner.replaceChildren(el('span', { textContent: String(error?.message ?? error) }), el('span', { className: 'space' }));
+    if (retry) banner.append(el('button', { textContent: 'Try again', onclick: () => { hide(); retry(); } }));
+    banner.append(el('button', { textContent: 'Dismiss', onclick: hide }));
+    banner.hidden = false;
+    const waiting = scroll.querySelector('.welcome');
+    if (waiting) waiting.textContent = '';
+  }
+}
+
+// ---- Kerangka ----
+
+let planned = false;
+function refresh() {
+  if (planned) return;
+  planned = true;
+  requestAnimationFrame(() => { planned = false; draw(); });
+}
+
+function draw() {
+  const s = current;
+  $('title').textContent = s ? s.title || 'New session' : 'Duet';
+  $('title-menu').hidden = $('share').disabled = !s || s.empty;
+  $('share').disabled = !s || s.empty;
+  $('back').disabled = reachable(-1) < 0;
+  $('forward').disabled = reachable(1) < 0;
+  input.disabled = $('attach').disabled = !s;
+  input.placeholder = s?.busy ? 'Ctrl+Enter to queue' : 'Describe a task or ask a question';
+  $('folder-name').textContent = folder() ? folderName(folder()) : 'Choose folder';
+  $('folder').title = folder() ?? '';
+  $('usage').hidden = !s?.usage?.size;
+  if (s?.usage?.size) {
+    const percent = Math.round((s.usage.used / s.usage.size) * 100);
+    $('usage').style.setProperty('--used', `${percent}%`);
+    $('usage').title = $('usage').ariaLabel = `${percent}% of context used`;
+  }
+  $('queue').hidden = !s?.queue.length;
+  $('queue').replaceChildren(...(s?.queue ?? []).map((message) => el('div', {},
+    el('small', { textContent: 'Queued' }), el('span', { textContent: message.text || 'Attachment' }),
+    el('button', { type: 'button', textContent: 'Send now', onclick: () => { s.queue = s.queue.filter((x) => x !== message); deliver(s, message); } }),
+    el('button', { type: 'button', textContent: '×', title: 'Remove', onclick: () => { s.queue = s.queue.filter((x) => x !== message); refresh(); } }))));
+  refreshSend();
+  drawOptions(s);
+  side.draw([...sessions.values()], s);
+  env.draw(s);
+  shells.sync();
+  dock.sync();
+  taskPage.draw(s);
+}
+
+/** Selama Devin bekerja, tombol menghentikan; kalau ada pesan baru, tombol mengirimnya. */
+const stops = () => Boolean(current?.busy) && box.isEmpty();
+function refreshSend() {
+  send.disabled = !current || (!current.busy && box.isEmpty());
+  if (send.dataset.stops === String(stops())) return;
+  send.dataset.stops = stops();
+  send.title = send.ariaLabel = stops() ? 'Stop (Esc)' : 'Send (Enter)';
+  send.replaceChildren(stops() ? el('i') : icon('send'));
+}
+
+const EFFORT = / (Low|Medium|High|XHigh|Max)$/;
+/** "SWE-2.1 Medium" membingungkan di sebelah pilihan effort yang sebenarnya, jadi akhirannya dilepas. */
+const modelName = (c, hasEffort) => (hasEffort && !c.value.startsWith('fusion') ? c.name.replace(EFFORT, '') : c.name);
+
+/** Menu model: empat model utama, lalu Effort dan semua model lain sebagai submenu. */
+function modelMenu(button, s, model, effort, change) {
+  const all = choices(model), start = startOptions(s.cwd).find((o) => o.id === 'model')?.currentValue;
+  const find = (test) => all.filter(test);
+  const top = [...new Set([
+    ...find((c) => c.value === start), ...find((c) => prices.get(c.value)?.free), ...agent.featured.flatMap((re) => find((c) => re.test(c.value)).slice(0, 1)), ...all,
+  ])].slice(0, 4);
+  // Model yang sedang dipakai selalu terlihat di menu utama.
+  const now = all.find((c) => c.value === model.currentValue);
+  if (now && !top.includes(now)) top[top.length - 1] = now;
+  const names = all.map((c) => modelName(c, effort));
+  const item = (c) => {
+    const price = prices.get(c.value), short = modelName(c, effort);
+    return { label: names.filter((n) => n === short).length > 1 ? c.name : short, hint: price && !price.free ? `${price.price} per 1M tokens` : c.description, checked: c === now, run: () => change(model, c.value), price };
+  };
+  menu(button, [
+    ...top.map((c, i) => { const x = item(c); return { ...x, key: String(i + 1), badges: [...(c.value === start ? ['Default'] : []), ...(x.price ? [x.price.free ? 'Free' : agent.paidBadge] : [])] }; }),
+    '-',
+    ...(effort ? [{ label: 'Effort', note: choices(effort).find((c) => c.value === effort.currentValue)?.name, sub: () => choices(effort).map((c, i) => ({ label: c.name, key: String(i + 1), checked: c.value === effort.currentValue, run: () => change(effort, c.value) })) }, '-'] : []),
+    { label: 'More models', sub: () => all.filter((c) => !top.includes(c)).map((c) => { const x = item(c); return { ...x, note: x.price?.price }; }) },
+  ]);
+}
+
+let shownOptions = null;
+function drawOptions(s) {
+  const list = (s?.options ?? []).filter((o) => o.type === 'select');
+  const key = JSON.stringify([s?.id, s?.ready, list.map((o) => [o.id, o.currentValue, o.options.length]), prices.size]);
+  if (key === shownOptions) return;
+  shownOptions = key;
+  const effort = list.find((o) => o.category === 'thought_level');
+  const change = (o, value) => guard(async () => {
+    try {
+      await setOption(s, o.id, value);
+      if (o.category === 'model' && effort) await applyOptions(s, [effort]);
+    } finally { shownOptions = null; refresh(); }
+  });
+  const control = (o) => {
+    const all = choices(o), now = all.find((c) => c.value === o.currentValue);
+    const common = { type: 'button', disabled: !s.ready, title: `${o.name}: ${now?.name ?? ''}` };
+    if (o.category === 'model') {
+      const button = el('button', { ...common, className: 'model' }, now ? modelName(now, effort) : o.name);
+      if (prices.get(o.currentValue)?.free) button.append(el('small', { className: 'free', textContent: 'Free' }));
+      if (effort) button.append(el('span', { className: 'effort', textContent: choices(effort).find((c) => c.value === effort.currentValue)?.name ?? '' }));
+      button.onclick = () => modelMenu(button, s, o, effort, change);
+      return button;
+    }
+    if (o.category !== 'mode' && all.length === 2) {
+      const other = all.find((c) => c.value !== o.currentValue);
+      const model = list.find((x) => x.category === 'model')?.currentValue, on = now === all[1];
+      const cost = prices.get(`${model}-lightning`) ?? prices.get(`${model}-fast`), base = prices.get(model);
+      const flip = async () => {
+        // Kecepatan tinggi bisa membuat model gratis jadi berbayar.
+        if (!on && !cost?.free && !await confirmAction(`Turn on ${all[1].name}?`, `${base?.free ? 'This model is free at standard speed. ' : ''}${all[1].name} costs ${cost ? `${cost.price} per 1M tokens` : 'more'} and uses your ${agent.name} quota.`, 'Turn on', false)) return;
+        change(o, other.value);
+      };
+      const toggle = el('button', { ...common, className: 'switch', role: 'switch', ariaLabel: all[1].name, ariaChecked: String(on), onclick: flip });
+      toggle.title = `${all[1].name}: ${on ? 'on' : 'off'}${cost ? ` (${cost.price} per 1M tokens)` : ''}`;
+      return on ? el('span', { className: 'paid' }, all[1].name, toggle) : toggle;
+    }
+    const button = el('button', { ...common, className: `${o.category ?? ''} ${o.currentValue === 'bypass' ? 'danger' : ''}`, textContent: now?.name ?? o.name });
+    if (o.category === 'mode') button.prepend(icon('mode'));
+    button.onclick = () => menu(button, all.map((c, i) => ({ label: c.name, hint: c.description, key: String(i + 1), checked: c === now, danger: c.value === 'bypass', run: () => change(o, c.value) })));
+    return button;
+  };
+  $('mode').replaceChildren(...list.filter((o) => o.category === 'mode').map(control));
+  $('options').replaceChildren(...list.filter((o) => o.category !== 'mode' && !(o === effort && list.some((x) => x.category === 'model'))).map(control));
+}
+
+// ---- Mengirim ----
+
+const STOP = {
+  cancelled: 'Stopped.',
+  max_tokens: `${agent.name} stopped because it reached the token limit.`,
+  max_turn_requests: `${agent.name} stopped because it reached the step limit.`,
+  refusal: 'The model declined this request.',
+};
+
+async function submit(queue = false) {
+  const s = current;
+  if (!s || box.isEmpty() || s.reading) return;
+  s.reading = true;
+  try {
+    const message = await box.read();
+    if (!scroll.contains(s.log) && s === current) show(s);
+    // Isi kotak dibiarkan sampai sesi siap, supaya tidak hilang kalau Devin gagal menyambung.
+    s.running++;
+    refresh();
+    try { await prepare(s); } finally { s.running--; }
+    box.clear();
+    if (queue && s.busy) s.queue.push(message); else deliver(s, message);
+  } catch (error) {
+    talk.note(s, String(error), 'error');
+  } finally {
+    s.reading = false;
+    refresh();
+  }
+}
+
+// Sesudah sebanyak ini giliran otomatis tanpa pesan pengguna, Duet berhenti supaya tidak berputar tanpa akhir.
+const AUTO_LIMIT = 10;
+function continues() { return store.get('auto-continue', true); }
+
+/** Perintah latar selesai sendiri: kabari agent, digabung dengan yang selesai hampir bersamaan. */
+function announce(s, task) {
+  if (!s.auto || !continues()) return;
+  s.finished.push(task);
+  clearTimeout(s.timer);
+  s.timer = setTimeout(() => {
+    const list = s.finished.splice(0);
+    if (!s.auto || !continues() || !s.ready || !sessions.has(s.id)) return;
+    if (s.autoTurns >= AUTO_LIMIT) {
+      s.auto = false;
+      talk.note(s, `Paused after ${AUTO_LIMIT} automatic turns. Send a message to continue.`);
+      return;
+    }
+    const output = (t) => (s.tools.get(t.call)?.data.content ?? []).map((c) => c.content?.text ?? '').join('\n');
+    const text = report(list.map((t) => ({ id: t.id, command: t.command, code: t.code, output: output(t) })));
+    deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] });
+  }, 1500);
+}
+
+async function deliver(s, message) {
+  s.running++;
+  if (message.auto) s.autoTurns++;
+  else { s.auto = true; s.autoTurns = 0; }
+  if (s.empty) { s.empty = false; unused.remove(s.id); s.title ||= (message.text || 'Attachment').slice(0, 80); trail.list.splice(++trail.at, Infinity, s.id); }
+  s.updatedAt = new Date().toISOString();
+  if (message.auto) talk.note(s, describe(message.text)); else talk.user(s, message);
+  talk.begin(s);
+  if (s === current) scroll.scrollTop = scroll.scrollHeight;
+  refresh();
+  s.lastText = '';
+  let reason = null, failed = null;
+  try {
+    // Pesan yang dikirim saat Devin bekerja digabungkan Devin ke giliran yang sedang berjalan.
+    reason = (await invoke('prompt', { session: s.id, blocks: message.blocks })).stopReason;
+  } catch (error) {
+    failed = String(error);
+    s.auto = false;
+    talk.note(s, String(error), 'error');
+  }
+  s.running--;
+  if (s.busy) return;
+  talk.finish(s);
+  if (STOP[reason]) talk.note(s, STOP[reason]);
+  if (s === current) { changes.soon(); dock.reload(); }
+  // Antrean ditahan kalau giliran ini dihentikan atau gagal, supaya pengguna yang memutuskan.
+  if (s.queue.length && !failed && reason !== 'cancelled') { deliver(s, s.queue.shift()); return; }
+  s.unread = s !== current;
+  tellUser(s, reason, failed);
+  refresh();
+}
+
+function tellUser(s, reason, failed) {
+  const name = s.title || 'Session';
+  if (reason === 'cancelled') return;
+  if (failed) bell.needsUser(s, `${agent.name} stopped with an error`, failed);
+  else if (STOP[reason]) bell.needsUser(s, name, STOP[reason]);
+  else if (asksUser(s.lastText)) bell.needsUser(s, `${agent.name} is asking you`, s.lastText.trim().split(/\n\s*\n/).pop());
+  else bell.finished(s, `${agent.name} finished`, name);
+}
+
+async function handOff(s) {
+  if (!await confirmAction('Hand off to Devin Cloud?', 'Devin uploads this conversation and your current git branch, then continues the task in a cloud session you can open from any browser. Cloud sessions use your Devin quota.', 'Hand off', false)) return;
+  deliver(s, { text: '/handoff', blocks: [{ type: 'text', text: '/handoff' }] });
+}
+
+async function kill(s, task) {
+  task.stopping = true;
+  refresh();
+  // Devin menjawab "ok" bahkan untuk perintah yang tidak dikenalnya, jadi yang dipercaya hanya kabar bahwa prosesnya keluar.
+  await guard(async () => {
+    try {
+      await invoke('kill_task', { session: s.id, task: task.id });
+      for (let i = 0; i < 50 && task.end === null; i++) await new Promise((r) => setTimeout(r, 100));
+      if (task.end === null) throw `${agent.name} could not stop “${task.command}”. It is still running.`;
+    } finally { task.stopping = false; refresh(); }
+  });
+}
+
+function stop(s) {
+  // Sesudah dihentikan pengguna, tugas latar yang selesai tidak boleh menjalankan agent lagi.
+  s.auto = false;
+  for (const answer of [...s.asks.values()]) answer(null);
+  invoke('cancel', { session: s.id }).catch((e) => talk.note(s, String(e), 'error'));
+}
+
+// ---- Kejadian dari Devin ----
+
+await listen('update', ({ payload: { sessionId, update: u } }) => {
+  if (u.sessionUpdate === 'available_commands_update') { commands.set(sessionId, u.availableCommands); return; }
+  const s = sessions.get(sessionId);
+  // Sesi yang baru dibuat atau baru dihapus; yang penting sudah ada di jawaban `new_session`.
+  if (!s) return;
+  switch (u.sessionUpdate) {
+    // Devin hanya mengirim pesan pengguna saat sesi lama dimuat, bukan untuk pesan baru.
+    case 'user_message_chunk': return talk.stream(s, 'user', u.content, u._meta?.['cognition.ai/clientMessageId']);
+    case 'agent_message_chunk': return talk.stream(s, 'agent', u.content);
+    case 'agent_thought_chunk': return talk.stream(s, 'thought', u.content);
+    case 'tool_call':
+    case 'tool_call_update':
+      talk.tool(s, u);
+      // Penanda latar bisa datang belakangan, tanpa perintahnya.
+      const running = [...s.tasks.values()].filter((t) => t.end === null);
+      track(s.tasks, { ...s.tools.get(u.toolCallId).data, ...u }, !s.loading);
+      for (const task of running) if (task.end !== null && !task.stopping && u._meta?.terminal_exit) announce(s, task);
+      if (s.tasks.size) refresh();
+      if (u.status !== 'completed') return;
+      if (s === current && !s.loading) { changes.soon(); dock.reload(); }
+      break;
+    case 'plan': return talk.plan(s, u.entries);
+    case 'config_option_update': s.options = u.configOptions; break;
+    case 'session_info_update': if (!u.title) return; s.title = u.title; break;
+    case 'usage_update': if (u._meta?.['cognition.ai/subagent_context']) return; s.usage = u; break;
+    default: return;
+  }
+  refresh();
+});
+
+await listen('permission', ({ payload: { id, params } }) => {
+  const s = sessions.get(params.sessionId);
+  const reply = (option) => invoke('answer_permission', { id, option }).catch((e) => s && talk.note(s, String(e), 'error'));
+  if (!s) return reply(null);
+  talk.ask(s, id, params, reply);
+  const command = params.toolCall?._meta?.['cognition.ai/editableCommand'];
+  bell.needsUser(s, `${agent.name} needs your permission`, command ? `Run: ${command}` : s.title);
+  refresh();
+});
+
+await listen('question', ({ payload: { id, params } }) => {
+  const s = sessions.get(params.sessionId);
+  const reply = (answer) => invoke('answer_question', { id, answer }).catch((e) => s && talk.note(s, String(e), 'error'));
+  // Hanya formulir di dalam sesi yang bisa ditampilkan.
+  if (!s || (params.mode ?? 'form') !== 'form') return reply({ action: 'cancel' });
+  talk.question(s, id, params, reply);
+  bell.needsUser(s, `${agent.name} is asking you`, params.message || s.title);
+  refresh();
+});
+
+await listen('notice', ({ payload: { name, params } }) => {
+  if (params?.serverName && name !== 'mcp/authorizationPending') env.needsSignIn(params.serverName, name === 'mcp/authorizationRequired');
+});
+
+await listen('closed', () => {
+  for (const s of sessions.values()) {
+    s.ready = false;
+    for (const task of s.tasks.values()) end(task);
+    for (const answer of [...s.asks.values()]) answer(null);
+  }
+  refresh();
+});
+
+const focus = (now) => { focused = now; bell.focus(now); };
+await listen('tauri://focus', () => focus(true));
+await listen('tauri://blur', () => focus(false));
+await listen('ring', () => bell.ring());
+await listen('open-session', ({ payload }) => { const s = sessions.get(payload); if (s) select(s); });
+
+await listen('terminal-exit', ({ payload: [id, code] }) => shells.ended(id, code));
+
+await listen('tauri://drag-drop', ({ payload }) => { if (current) box.addPaths(payload.paths); });
+
+// ---- Tombol ----
+
+function panel(name) {
+  for (const id of ['environment', 'side']) {
+    $(id).hidden = id !== name;
+    $(`toggle-${id}`).ariaPressed = String(id === name);
+  }
+  store.set('panel', name);
+  if (name !== 'side') dock.collapse();
+  refresh();
+}
+const togglePanel = (name) => { panel($(name).hidden ? name : null); if (name === 'side' && !$('side').hidden) dock.start(); };
+
+function toggleSidebar(hidden = !document.body.classList.contains('no-sidebar')) {
+  document.body.classList.toggle('no-sidebar', hidden);
+  store.set('no-sidebar', hidden);
+}
+
+let zoom = store.get('zoom', 0.8);
+function setZoom(value) {
+  zoom = Math.min(2, Math.max(0.5, Math.round(value * 10) / 10));
+  store.set('zoom', zoom);
+  window.__TAURI__.webview.getCurrentWebview().setZoom(zoom);
+}
+
+const search = () => searchDialog([...sessions.values()].filter((s) => !s.empty)
+  .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+  .map((s) => ({ label: s.title || 'New session', hint: folderName(s.cwd), run: () => select(s) })));
+
+const folders = (anchor) => menu(anchor, [
+  ...store.get('recent', []).map((x) => ({ label: folderName(x), hint: x, icon: 'folder', checked: x === folder(), run: () => startIn(x) })),
+  ...(store.get('recent', []).length ? ['-'] : []), { label: 'Open folder…', icon: 'plus', run: pickFolder }]);
+
+const transcript = (s) => [...s.log.children].map((n) => (n.matches('.user') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');
+
+const more = (anchor) => menu(anchor, [
+  { label: 'Settings', icon: 'gear', run: openSettings }, '-',
+  { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, '-',
+  { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
+
+$('new').onclick = () => startIn(folder());
+$('search').onclick = search;
+$('projects').onclick = () => folders($('projects'));
+$('folder').onclick = () => folders($('folder'));
+$('skills').onclick = () => openPage('skills');
+$('connectors').onclick = () => openPage('connectors');
+$('more').onclick = () => more($('more'));
+$('app-menu').onclick = () => more($('app-menu'));
+$('back').onclick = () => walk(-1);
+$('forward').onclick = () => walk(1);
+$('toggle-sidebar').onclick = $('show-sidebar').onclick = () => toggleSidebar();
+$('toggle-environment').onclick = () => togglePanel('environment');
+$('toggle-terminal').onclick = () => shells.toggle();
+$('toggle-side').onclick = () => togglePanel('side');
+$('title-menu').onclick = () => { const s = current; menu($('title-menu'), [{ label: 'Rename', run: () => rename(s) }, { label: 'Delete', danger: true, run: () => confirmRemove(s) }]); };
+$('share').onclick = () => {
+  const s = current;
+  menu($('share'), [
+    { label: 'Copy transcript', icon: 'copy', run: () => navigator.clipboard.writeText(transcript(s)) },
+    { label: 'Share with your Devin team…', icon: 'share', run: async () => {
+      if (await confirmAction('Share this session?', 'Devin uploads the conversation and people in your Devin team can open it.', 'Share')) deliver(s, { text: '/share', blocks: [{ type: 'text', text: '/share' }] });
+    } }]);
+};
+$('attach').onclick = () => menu($('attach'), [
+  { label: 'Add files or photos', icon: 'plus', run: async () => box.addPaths(await invoke('pick_files')) },
+  { label: 'Mention a file', icon: 'note', run: () => box.start('@') },
+  { label: 'Commands and skills', icon: 'skill', run: () => box.start('/') }]);
+$('composer').onsubmit = (e) => { e.preventDefault(); if (stops()) stop(current); else submit(); };
+for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => appWindow[b.dataset.window]();
+
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key === '`') { e.preventDefault(); return shells.toggle(); }
+  // Di dalam terminal, tombol lain milik programnya, termasuk Esc dan Ctrl+D.
+  if (e.target.closest?.('.screens')) return;
+  if (e.key === 'Escape' && current?.busy) stop(current);
+  if (!e.ctrlKey || e.altKey) return;
+  const run = {
+    n: () => startIn(folder()), k: search, ',': openSettings, b: () => toggleSidebar(), d: () => togglePanel('side'),
+    '=': () => setZoom(zoom + 0.1), '+': () => setZoom(zoom + 0.1), '-': () => setZoom(zoom - 0.1), 0: () => setZoom(0.8),
+  }[e.key.toLowerCase()];
+  if (run) { e.preventDefault(); run(); }
+});
+document.addEventListener('click', (e) => {
+  const link = e.target.closest('a'), copy = e.target.closest('.copy');
+  if (link) { e.preventDefault(); guard(() => invoke('open_url', { url: link.getAttribute('href') })); }
+  if (copy) navigator.clipboard.writeText(copy.nextSibling.textContent).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500); });
+});
+
+// ---- Mulai ----
+
+focus(await appWindow.isFocused());
+document.body.style.setProperty('--agent', JSON.stringify(agent.name));
+setZoom(zoom);
+toggleSidebar(store.get('no-sidebar', false));
+panel(store.get('panel', 'environment'));
+invoke('devin_info', { kind: 'account' }).then((text) => {
+  const { name, email, plan } = parseAccount(text);
+  $('avatar').textContent = (name || 'D')[0].toUpperCase();
+  $('account-name').textContent = name || 'Not signed in';
+  $('account-plan').textContent = plan && `· ${plan}`;
+  $('account').onclick = () => menu($('account'), [{ label: 'Settings', icon: 'gear', run: openSettings }, { label: 'Open Devin account', hint: email, run: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) }]);
+}).catch(() => { $('account-name').textContent = 'Not signed in'; });
+env.loadConnectors().then(() => env.draw(current));
+invoke('devin_info', { kind: 'models' }).then((text) => { prices = parseModels(text); refresh(); }).catch(() => {});
+guard(loadList).then(refresh);
+const first = (await invoke('initial_folder')) ?? folder();
+if (first) startIn(first);
+else show(null, 'Choose a project folder to start.');

@@ -1,0 +1,130 @@
+// Fungsi murni untuk Markdown dan diff. Hasil Markdown selalu berupa simpul DOM,
+// tidak pernah HTML mentah, jadi isi jawaban tidak bisa menyisipkan elemen.
+
+/** Baris diff: { kind: 'same' | 'add' | 'del' | 'gap', text }. */
+export function diffLines(before, after, context = 3) {
+  const split = (t) => (t ? t.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n') : []);
+  const a = split(before), b = split(after);
+  let start = 0, end = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  const x = a.slice(start, a.length - end), y = b.slice(start, b.length - end);
+
+  const line = (kind) => (text) => ({ kind, text });
+  const lines = a.slice(0, start).map(line('same'));
+  if (x.length * y.length > 1_000_000) {
+    lines.push(...x.map(line('del')), ...y.map(line('add')));
+  } else {
+    // Panjang urutan sama terpanjang dari setiap posisi ke akhir.
+    const w = y.length + 1, lcs = new Uint32Array((x.length + 1) * w);
+    for (let i = x.length - 1; i >= 0; i--)
+      for (let j = y.length - 1; j >= 0; j--)
+        lcs[i * w + j] = x[i] === y[j] ? lcs[(i + 1) * w + j + 1] + 1 : Math.max(lcs[(i + 1) * w + j], lcs[i * w + j + 1]);
+    let i = 0, j = 0;
+    while (i < x.length || j < y.length) {
+      if (i < x.length && j < y.length && x[i] === y[j]) { lines.push(line('same')(x[i++])); j++; }
+      else if (i < x.length && (j === y.length || lcs[(i + 1) * w + j] >= lcs[i * w + j + 1])) lines.push(line('del')(x[i++]));
+      else lines.push(line('add')(y[j++]));
+    }
+  }
+  lines.push(...a.slice(a.length - end).map(line('same')));
+
+  const near = new Uint8Array(lines.length);
+  lines.forEach((l, i) => { if (l.kind !== 'same') near.fill(1, Math.max(0, i - context), i + context + 1); });
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (near[i]) { out.push(lines[i]); continue; }
+    let n = i;
+    while (n < lines.length && !near[n]) n++;
+    out.push({ kind: 'gap', text: `⋯ ${n - i} unchanged line${n - i === 1 ? '' : 's'}` });
+    i = n - 1;
+  }
+  return out;
+}
+
+const BLOCK = /^(\s*```|#{1,6} |\s*([-*+]|\d+[.)]) |\s*\|)/;
+
+/** Markdown sederhana menjadi daftar blok. */
+export function parse(text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n'), blocks = [];
+  for (let i = 0; i < lines.length;) {
+    const l = lines[i];
+    let m;
+    if (!l.trim()) { i++; }
+    else if ((m = l.match(/^\s*(`{3,})/))) {
+      const code = [];
+      for (i++; i < lines.length && !lines[i].trim().startsWith(m[1]); i++) code.push(lines[i]);
+      i++;
+      blocks.push({ type: 'code', text: code.join('\n') });
+    } else if ((m = l.match(/^#{1,6} +(.*)/))) { blocks.push({ type: 'heading', text: m[1] }); i++; }
+    else if ((m = l.match(/^\s*([-*+]|\d+[.)]) /))) {
+      const ordered = /\d/.test(m[1]), items = [], first = parseInt(m[1]) || 1;
+      for (; i < lines.length && lines[i].trim(); i++) {
+        const item = lines[i].match(/^\s*([-*+]|\d+[.)]) +(.*)/);
+        if (item && /\d/.test(item[1]) !== ordered && !/^\s/.test(lines[i])) break;
+        if (item) items.push(item[2]);
+        else if (/^\s*```/.test(lines[i])) break;
+        else items[items.length - 1] += '\n' + lines[i].trim();
+      }
+      blocks.push({ type: ordered ? 'ol' : 'ul', items, first });
+    } else if (l.trim().startsWith('|') && /^\s*\|?[\s:|-]+$/.test(lines[i + 1] ?? '') && lines[i + 1].includes('-')) {
+      const cells = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      const head = cells(l), rows = [];
+      for (i += 2; i < lines.length && lines[i].trim().startsWith('|'); i++) rows.push(cells(lines[i]));
+      blocks.push({ type: 'table', head, rows });
+    } else {
+      const p = [l];
+      for (i++; i < lines.length && lines[i].trim() && !BLOCK.test(lines[i]); i++) p.push(lines[i]);
+      blocks.push({ type: 'p', text: p.join('\n') });
+    }
+  }
+  return blocks;
+}
+
+/** Potongan teks: { kind: 'text' | 'code' | 'strong' | 'em' | 'link', text, url? }. */
+export function inline(text) {
+  const out = [], re = /`([^`]+)`|\*\*(.+?)\*\*|(?<![\w*])\*([^*\s][^*\n]*?)\*(?![\w*])|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+  let at = 0;
+  for (const m of text.matchAll(re)) {
+    if (m.index > at) out.push({ kind: 'text', text: text.slice(at, m.index) });
+    if (m[1]) out.push({ kind: 'code', text: m[1] });
+    else if (m[2]) out.push({ kind: 'strong', text: m[2] });
+    else if (m[3]) out.push({ kind: 'em', text: m[3] });
+    else out.push({ kind: 'link', text: m[4], url: m[5] });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) out.push({ kind: 'text', text: text.slice(at) });
+  return out;
+}
+
+export function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+export const diffView = (before, after) => el('pre', { className: 'diff' }, ...diffLines(before, after).map((l) =>
+  el('div', { className: l.kind, textContent: ({ add: '+ ', del: '- ', same: '  ', gap: '' })[l.kind] + l.text })));
+
+const spans = (text) => inline(text).map((s) => {
+  if (s.kind === 'text') return s.text;
+  if (s.kind === 'link') return el('a', { href: s.url, title: s.url, textContent: s.text });
+  if (s.kind === 'code') return el('code', { textContent: s.text });
+  return el(s.kind, {}, ...spans(s.text));
+});
+
+export function markdown(text) {
+  return parse(text).map((b) => {
+    switch (b.type) {
+      case 'code': return el('div', { className: 'code' }, el('button', { className: 'copy', textContent: 'Copy' }), el('pre', {}, el('code', { textContent: b.text })));
+      case 'heading': return el('h3', {}, ...spans(b.text));
+      case 'ul': return el('ul', {}, ...b.items.map((t) => el('li', {}, ...spans(t))));
+      case 'ol': return el('ol', { start: b.first }, ...b.items.map((t) => el('li', {}, ...spans(t))));
+      case 'table': {
+        const row = (tag) => (cells) => el('tr', {}, ...cells.map((c) => el(tag, {}, ...spans(c))));
+        return el('table', {}, row('th')(b.head), ...b.rows.map(row('td')));
+      }
+      default: return el('p', {}, ...spans(b.text));
+    }
+  });
+}
