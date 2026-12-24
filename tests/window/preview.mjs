@@ -10,7 +10,7 @@ const page = `<!doctype html><title>Uji</title><body style="margin:0;font:20px s
 <select id=s style="position:absolute;top:330px"><option>Merah<option>Biru</select><p id=o style="position:absolute;top:360px"></p><a href="/dua" target=_blank style="position:absolute;top:420px">Halaman dua</a><script>let n=0;console.log('mulai');setTimeout(()=>{throw new Error('rusak sengaja')},50)</script>`;
 const server = createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(q.url === '/dua' ? '<title>Dua</title><h1>Ini halaman dua</h1>' : page); }); await new Promise((r) => server.listen(0, '127.0.0.1', r)); const port = server.address().port;
 const h = await start('tes b'), { until, js, id, key, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes) => { if (!yes) throw new Error(`GAGAL: ${name}`); console.log('OK  ', name); };
-const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && !document.querySelector('#mode button').disabled`, img = `document.querySelector('.preview .stage img')`;
+const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && document.querySelector('#mode button')?.disabled === false`, img = `document.querySelector('.preview .stage img')`;
 let child;
 await h.run(async () => {
   await js(`['panel', 'saved', 'only', 'agent-preview'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"claude"'); location.reload()`); await sleep(1000); await until('sesi Claude', `${ready} && ${id('agent-name')}.textContent === 'Claude'`);

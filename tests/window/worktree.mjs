@@ -8,7 +8,7 @@ const h = await start('tes j'), { until, js, id, key, type, idle, click } = h, s
 rmSync(`${h.repo}.worktrees`, { recursive: true, force: true });
 const ok = (name, yes) => { if (!yes) throw new Error(`GAGAL: ${name}`); console.log('OK  ', name); };
 const send = async (t) => { await type(t); await key('Enter'); }, last = `[...document.querySelectorAll('#scroll .log > .agent')].at(-1)?.innerText ?? ''`, git = (args, cwd = h.repo) => execSync(`git ${args}`, { cwd, encoding: 'utf8' }).trim();
-const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && !document.querySelector('#mode button').disabled`, app = (dir) => readFileSync(`${dir}\\src\\app.js`, 'utf8'), where = `${id('where-name')}.textContent`, env = `${id('environment')}.innerText`;
+const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && document.querySelector('#mode button')?.disabled === false`, app = (dir) => readFileSync(`${dir}\\src\\app.js`, 'utf8'), where = `${id('where-name')}.textContent`, env = `${id('environment')}.innerText`;
 const drop = async (n) => { await js(`(${h.mine}).querySelectorAll('li .act')[${n}].click()`); await h.item('Delete'); await until('dialog hapus', `!!document.querySelector('.dialog')`); const text = await js(`document.querySelector('.dialog').innerText`); await js(`document.querySelector('.dialog .danger-fill').click()`); await sleep(1800); return text; };
 await h.run(async () => {
   await js(`['panel', 'saved', 'agent', 'only', 'worktrees'].forEach((k) => localStorage.removeItem(k)); location.reload()`); await sleep(1000); await until('siap', ready);

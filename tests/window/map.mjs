@@ -6,7 +6,7 @@ for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]
 const h = await start('tes v'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (name, yes) => { if (!yes) throw new Error(`GAGAL: ${name}`); console.log('OK  ', name); };
 const send = async (t) => { await type(t); await key('Enter'); }, last = `[...document.querySelectorAll('#scroll .log > .agent')].at(-1)?.innerText ?? ''`;
-const row = `[...document.querySelectorAll('#environment .row, #environment div')].find((x) => /^\\s*Code map/.test(x.innerText))?.innerText`, ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && !document.querySelector('#mode button').disabled`;
+const row = `[...document.querySelectorAll('#environment .row, #environment div')].find((x) => /^\\s*Code map/.test(x.innerText))?.innerText`, ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && document.querySelector('#mode button')?.disabled === false`;
 const toggle = `document.querySelector('.settings [aria-label="Code map"]')`;
 await h.run(async () => {
   await js(`['panel', 'saved', 'agent', 'only', 'code-map'].forEach((k) => localStorage.removeItem(k)); location.reload()`); await sleep(1000);

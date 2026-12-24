@@ -2,7 +2,7 @@
 import { rmSync } from 'node:fs'; import { start } from './lib.mjs';
 for (const f of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(f, { force: true });
 const h = await start('toko'), { until, js, id, key, type, idle, click, shot } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && !document.querySelector('#mode button').disabled`, send = async (t) => { await type(t); await key('Enter'); };
+const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && document.querySelector('#mode button')?.disabled === false`, send = async (t) => { await type(t); await key('Enter'); };
 const both = async (name) => { for (const t of ['dark', 'light']) { await js(`document.documentElement.style.colorScheme = '${t}'`); await sleep(350); await shot(`${name}-${t}`); } };
 await h.run(async () => {
   await js(`['panel', 'saved', 'only', 'schedules'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"claude"'); location.reload()`); await sleep(1200); await until('siap', ready); await sleep(600); await both('kosong');

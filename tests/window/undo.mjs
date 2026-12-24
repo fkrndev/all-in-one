@@ -6,7 +6,7 @@ for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]
 const h = await start('tes r'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (name, yes) => { if (!yes) throw new Error(`GAGAL: ${name}`); console.log('OK  ', name); };
 const send = async (t) => { await type(t); await key('Enter'); }, last = `[...document.querySelectorAll('#scroll .log > .agent')].at(-1)?.innerText ?? ''`, app = `${h.repo}\\src\\app.js`, made = `${h.repo}\\src\\new.txt`;
-const users = `[...document.querySelectorAll('#scroll .user .text')].map((x) => x.innerText.trim()).join('|')`, able = `[...document.querySelectorAll('.step-actions')].filter((x) => !x.hidden).length`, ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && !document.querySelector('#mode button').disabled`;
+const users = `[...document.querySelectorAll('#scroll .user .text')].map((x) => x.innerText.trim()).join('|')`, able = `[...document.querySelectorAll('.step-actions')].filter((x) => !x.hidden).length`, ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && document.querySelector('#mode button')?.disabled === false`;
 const act = (n, title) => js(`document.querySelectorAll('.message')[${n}].querySelector('[title^="${title}"]').click()`), confirm = () => js(`document.querySelector('.dialog .danger-fill').click()`), empty = () => js(`(()=>{const i=${id('input')};i.value='';i.dispatchEvent(new Event('input'))})()`);
 await h.run(async () => {
   await js(`['panel', 'saved', 'only'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"claude"'); location.reload()`); await sleep(1000);

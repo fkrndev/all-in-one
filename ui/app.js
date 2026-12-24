@@ -572,7 +572,8 @@ function walk(step) {
 let second = null;
 const pane = split({
   node: $('beside'), stop: (s) => stop(s), swap: () => select(second), close: () => closeBeside(),
-  send: (s, text) => guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }),
+  queueRows: (s) => queueRows(s),
+  send: (s, text, queue) => guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (queue && s.busy) s.queue.push(message); else deliver(s, message); refresh(); }),
 });
 for (const box of [scroll, pane.scroll]) box.addEventListener('scroll', () => { if (box.scrollTop < 500) older(box === scroll ? (scroll.contains(current?.log) ? current : null) : second); }, { passive: true });
 const scrollerOf = (s) => (s === current ? scroll : s === second ? pane.scroll : null);
@@ -871,6 +872,11 @@ function refresh() {
   requestAnimationFrame(() => { planned = false; draw(); });
 }
 
+/** Pesan yang menunggu giliran: dikirim sekarang juga ke pekerjaan yang berjalan, atau dibatalkan. */
+const queueRows = (s) => (s?.queue ?? []).map((message) => el('div', {},
+    el('small', { textContent: 'Queued' }), el('span', { textContent: message.text || 'Attachment' }),
+    el('button', { type: 'button', textContent: 'Send now', onclick: () => { s.queue = s.queue.filter((x) => x !== message); deliver(s, message); } }),
+    el('button', { type: 'button', textContent: '×', title: 'Remove', onclick: () => { s.queue = s.queue.filter((x) => x !== message); refresh(); } })));
 function draw() {
   const s = current;
   $('title').textContent = s ? s.title || 'New session' : 'All in One Code';
@@ -893,10 +899,7 @@ function draw() {
     $('usage').title = $('usage').ariaLabel = `${percent}% of context used`;
   }
   $('queue').hidden = !s?.queue.length;
-  $('queue').replaceChildren(...(s?.queue ?? []).map((message) => el('div', {},
-    el('small', { textContent: 'Queued' }), el('span', { textContent: message.text || 'Attachment' }),
-    el('button', { type: 'button', textContent: 'Send now', onclick: () => { s.queue = s.queue.filter((x) => x !== message); deliver(s, message); } }),
-    el('button', { type: 'button', textContent: '×', title: 'Remove', onclick: () => { s.queue = s.queue.filter((x) => x !== message); refresh(); } }))));
+  $('queue').replaceChildren(...queueRows(s));
   refreshSend();
   drawOptions(s);
   drawAccount(s ? agentOf(s) : chosen());

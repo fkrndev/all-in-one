@@ -5,7 +5,7 @@ import { start } from './lib.mjs';
 
 for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(file, { force: true });
 const h = await start('tes l'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`GAGAL: ${name} ${info}`); console.log('OK  ', name); };
-const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && !document.querySelector('#mode button').disabled`, send = async (t) => { await type(t); await key('Enter'); }, users = `[...document.querySelectorAll('#scroll .user .text')].map((x) => x.innerText.trim())`, box = id('scroll'), log = `document.querySelector('#scroll .log')`;
+const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && document.querySelector('#mode button')?.disabled === false`, send = async (t) => { await type(t); await key('Enter'); }, users = `[...document.querySelectorAll('#scroll .user .text')].map((x) => x.innerText.trim())`, box = id('scroll'), log = `document.querySelector('#scroll .log')`;
 const open = async (title) => js(`[...document.querySelectorAll('#sessions li .open')].find((x) => x.textContent === ${JSON.stringify(title)}).click()`);
 await h.run(async () => {
   await js(`['panel', 'saved', 'only', 'turns'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"devin"'); location.reload()`); await sleep(1000); await until('siap', ready); await send('awal'); await until('sesi pertama', `${idle} && ${users}.length === 1`);

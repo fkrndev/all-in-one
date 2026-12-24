@@ -4,7 +4,7 @@ import { start } from './lib.mjs';
 
 for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(file, { force: true });
 const h = await start('tes j'), { until, js, id, key, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`GAGAL: ${name} ${info}`); console.log('OK  ', name); };
-const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && !document.querySelector('#mode button').disabled`, view = `(document.querySelector('.scheduled')?.innerText ?? '')`, tasks = () => js(`JSON.parse(localStorage.getItem('schedules') ?? '[]')`);
+const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && document.querySelector('#mode button')?.disabled === false`, view = `(document.querySelector('.scheduled')?.innerText ?? '')`, tasks = () => js(`JSON.parse(localStorage.getItem('schedules') ?? '[]')`);
 const set = (label, value) => js(`(() => { const f = document.querySelector('.dialog [aria-label="${label}"]'); f.value = ${JSON.stringify(value)}; f.dispatchEvent(new Event('change')); return f.value; })()`), press = (text) => js(`[...document.querySelectorAll('.scheduled button')].find((b) => b.textContent === ${JSON.stringify(text)}).click()`), save = () => js(`document.querySelector('.dialog [type=submit]').click()`);
 const rows = `[...(${h.mine})?.querySelectorAll('li .open') ?? []].map((x) => x.textContent).join('|')`, db = () => JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8')), at = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 /** Seolah-olah waktunya baru tiba: jadwalnya menit ini, dan terakhir diperiksa sejam lalu. */

@@ -10,7 +10,7 @@ const send = async (t) => { await type(t); await key('Enter'); }, log = `documen
 const last = `[...document.querySelectorAll('#scroll .log > .agent')].at(-1)?.innerText ?? ''`, lines = `[...document.querySelectorAll('.switched span')].map((x) => x.textContent).join()`;
 const users = `[...document.querySelectorAll('#scroll .user .text')].map((x) => x.innerText.trim()).join('|')`, mode = `document.querySelector('#mode button').textContent`;
 const press = (box, label) => js(`[...document.querySelectorAll('${box} button')].findLast((b) => b.textContent.trim().startsWith(${JSON.stringify(label)})).click()`);
-const to = async (agent, count) => { await click('#agent'); await h.item(agent); await until(`pindah ke ${agent}`, `${idle} && ${id('agent-name')}.textContent === '${agent}' && document.querySelectorAll('.switched').length === ${count} && !document.querySelector('#mode button').disabled`); };
+const to = async (agent, count) => { await click('#agent'); await h.item(agent); await until(`pindah ke ${agent}`, `${idle} && ${id('agent-name')}.textContent === '${agent}' && document.querySelectorAll('.switched').length === ${count} && document.querySelector('#mode button')?.disabled === false`); };
 const git = (args) => execSync(`git ${args}`, { cwd: h.repo, encoding: 'utf8' });
 
 await h.run(async () => {
@@ -42,7 +42,7 @@ await h.run(async () => {
 
   const before = await js(users);
   await js(`location.reload()`); await sleep(1000); await until('aplikasi dibuka lagi', `!${id('input')}.disabled && (${h.mine})?.querySelectorAll('li').length === 1`); await js(`(${h.mine}).querySelector('.open').click()`);
-  await until('percakapan utuh dan urut', `${users} === ${JSON.stringify(before)} && ${lines} === 'Devin → Claude,Claude → Devin' && ${log}.indexOf('Echo: WORK') < ${log}.indexOf('Claude echo: SHOWNOTE halo') && ${log}.indexOf('SHOWNOTE kedua') < ${log}.indexOf('Echo: SHOWNOTE balik') && !document.querySelector('#mode button').disabled`);
+  await until('percakapan utuh dan urut', `${users} === ${JSON.stringify(before)} && ${lines} === 'Devin → Claude,Claude → Devin' && ${log}.indexOf('Echo: WORK') < ${log}.indexOf('Claude echo: SHOWNOTE halo') && ${log}.indexOf('SHOWNOTE kedua') < ${log}.indexOf('Echo: SHOWNOTE balik') && document.querySelector('#mode button')?.disabled === false`);
   await until('revert tetap dibatasi', `${undoable} === 1`); await shot('pindah-dimuat');
   await send('setelah muat'); await until('Devin melanjutkan', `${idle} && (${last}).includes('Echo: setelah muat')`);
 

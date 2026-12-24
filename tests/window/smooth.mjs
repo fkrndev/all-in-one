@@ -5,7 +5,7 @@ import { start } from './lib.mjs';
 rmSync(process.env.FAKE_DEVIN_STATE, { force: true });
 const h = await start('tes q'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`GAGAL: ${name} ${info}`); console.log('OK  ', name, info); };
 await h.run(async () => {
-  await js(`['panel', 'agent'].forEach((k) => localStorage.removeItem(k)); location.reload()`); await sleep(1000); await until('siap', `!${id('input')}.disabled && !document.querySelector('#mode button').disabled`); await type('SLOW'); await key('Enter'); await until('bekerja', `!!document.querySelector('.status .spark') && !!document.querySelector('.orbit')`); await sleep(1200);
+  await js(`['panel', 'agent'].forEach((k) => localStorage.removeItem(k)); location.reload()`); await sleep(1000); await until('siap', `!${id('input')}.disabled && document.querySelector('#mode button')?.disabled === false`); await type('SLOW'); await key('Enter'); await until('bekerja', `!!document.querySelector('.status .spark') && !!document.querySelector('.orbit')`); await sleep(1200);
   // Jawaban 60 KB dengan kode, tabel, dan daftar, dalam potongan kecil seperti aslinya.
   const sid = Object.keys(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8')))[0];
   const r = JSON.parse(await js(`(async (sessionId) => {

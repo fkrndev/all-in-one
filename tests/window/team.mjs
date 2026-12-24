@@ -4,7 +4,7 @@ import { connect, disconnect, start } from './lib.mjs';
 
 for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(file, { force: true });
 const h = await start('tes m'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes) => { if (!yes) throw new Error(`GAGAL: ${name}`); console.log('OK  ', name); };
-const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && !document.querySelector('#mode button').disabled`, env = `${id('environment')}.innerText`, log = `document.querySelector('#scroll .log').innerText`, dialog = `document.querySelector('.dialog')?.innerText`;
+const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && document.querySelector('#mode button')?.disabled === false`, env = `${id('environment')}.innerText`, log = `document.querySelector('#scroll .log').innerText`, dialog = `document.querySelector('.dialog')?.innerText`;
 const db = () => JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'));
 await h.run(async () => {
   await js(`['panel', 'saved', 'only', 'teamwork'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"claude"'); localStorage.setItem('team-within', '4000'); location.reload()`); await sleep(1000); await until('sesi Claude', `${ready} && ${id('agent-name')}.textContent === 'Claude'`);

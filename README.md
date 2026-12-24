@@ -62,6 +62,14 @@ Sesi bisa **disematkan** dan **diarsipkan** lewat menu "⋯". Urutan folder dan 
 masing-masing dengan kotak pesan dan izinnya sendiri. **More → View** mengatur seberapa banyak langkah agent yang ditampilkan:
 Summary, Normal, atau Verbose.
 
+## Banyak sesi, antrean, dan menunggu sesuatu
+
+- Beberapa sesi Devin dan Claude bisa bekerja sekaligus; yang sedang bekerja ditandai cahaya di sekeliling barisnya di sidebar.
+- Saat agent bekerja, **Enter** menyisipkan pesan ke pekerjaan yang berjalan, dan **Ctrl+Enter** menaruhnya di antrean. Pesan yang
+  mengantre bisa dikirim paksa dengan **Send now**.
+- Minta agent menjalankan penunggu sebagai perintah latar yang berhenti saat keadaannya berubah. Begitu berhenti, agent melanjutkan
+  sendiri, termasuk Devin.
+
 ## Perubahan setiap giliran
 
 Setiap kali agent selesai, kartunya menyebut file yang berubah, termasuk oleh perintah terminal. **Undo** mengembalikan filenya saja
