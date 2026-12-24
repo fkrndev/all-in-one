@@ -36,6 +36,25 @@ Klik nama agent di bawah kotak pesan, lalu pilih yang lain. Percakapannya tetap 
 - Di repositori git, kondisi file dicatat setiap kali berganti agent (`refs/all-in-one/`, di luar cabang mana pun) dan bisa dikembalikan
   lewat **Restore files**.
 
+## Devin dan Claude saling membantu
+
+Minta saja di percakapan, misalnya "tanya Devin soal ini" atau "suruh Claude mengerjakan bagian tes". Agent yang diminta bekerja sebagai
+subagent di folder yang sama: langkahnya terlihat di **Background tasks**, izinnya ditanyakan di percakapan itu juga, dan hasilnya
+kembali ke agent yang meminta. Pemakaiannya memotong kuota agent yang membantu, jadi aplikasi minta persetujuan sekali per sesi.
+Agent pembantu tidak bisa memanggil yang lain lagi.
+
+## Bekerja dengan git
+
+- **Komentar di diff:** arahkan mouse ke baris di panel Changes, tulis komentarnya, lalu kirim semuanya sekaligus ke agent.
+- **Commit, push, dan pull request** dari panel yang sama, dengan status pemeriksaannya. Pull request perlu [GitHub CLI](https://cli.github.com).
+- **Worktree:** pilih di bawah kotak pesan supaya sesinya bekerja di salinan proyek pada cabang baru (`<proyek>.worktrees`). Salinan yang
+  masih menyimpan pekerjaan tidak pernah dihapus otomatis.
+
+## Pratinjau browser
+
+Panel Preview menampilkan halaman yang sama untukmu dan agent: agent bisa membuka, melihat, mengklik, dan mengetik di sana. Mesinnya
+Microsoft Edge tanpa jendela dengan profil sendiri. Situs selain `localhost` ditanyakan dulu, sekali per situs.
+
 ## Peta kode
 
 Setiap sesi membawa [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) (MIT), supaya agent bisa mencari di indeks
@@ -78,7 +97,7 @@ Suara alarm berasal dari [Pixabay](https://pixabay.com/sound-effects/). Pembuat 
 
 - `crates/acp` – pengendali agent lewat [Agent Client Protocol](https://agentclientprotocol.com), tanpa tampilan
 - `crates/claude` – pengendali Claude Code lewat mode `stream-json` resminya, beserta catatan percakapan milik aplikasi
-- `src-tauri` – jendela, terminal, notifikasi, sesi gabungan (`combined.rs`, `handoff.rs`, `snapshot.rs`), dan perintah yang dipanggil tampilan
+- `src-tauri` – jendela, git, pratinjau, server MCP bawaan (`relay.rs`), terminal, notifikasi, sesi gabungan (`combined.rs`, `handoff.rs`, `snapshot.rs`), dan perintah yang dipanggil tampilan
 - `ui` – tampilan; yang berbeda antar-agent ada di `ui/agents.js`, dan `ui/vendor` berisi xterm.js (MIT)
 - `tests` – termasuk `fake-devin.cmd` dan `fake-claude.cmd`, CLI tiruan untuk mencoba All in One Code tanpa memakai kuota
 
