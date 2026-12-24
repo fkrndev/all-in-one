@@ -7,7 +7,7 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "title": "All in One Code", "width": 1280, "height": 800, "minWidth": 640, "minHeight": 420, "decorations": false, "backgroundColor": "#15171e" }
+      { "create": false, "title": "All in One Code", "width": 1280, "height": 800, "minWidth": 640, "minHeight": 420, "decorations": false, "backgroundColor": "#15171e" }
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:*; style-src 'self' 'unsafe-inline'; script-src 'self'",

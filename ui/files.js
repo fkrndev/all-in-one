@@ -1,6 +1,6 @@
 // Menu klik kanan untuk file, di mana pun namanya muncul: percakapan, Changes, Outputs, dan tab file.
 import { el } from './render.js';
-import { menu } from './ui.js';
+import { menu, clipboard } from './ui.js';
 
 const { invoke } = window.__TAURI__?.core ?? {};
 /** Tulisan yang bentuknya seperti nama file; benar tidaknya diperiksa belakangan. */
@@ -16,19 +16,19 @@ export function fileAt(node) {
 
 export function fileMenu({ folder, open, mention, guard }) {
   let editors = null;
-  document.addEventListener('contextmenu', (e) => {
+  return (doc) => doc.addEventListener('contextmenu', (e) => {
     const text = fileAt(e.target), cwd = folder();
-    if (!text || !cwd || String(getSelection())) return;
+    if (!text || !cwd || String(doc.getSelection())) return;
     e.preventDefault();
     const { clientX: x, clientY: y } = e;
     guard(async () => {
       const [found, list] = await Promise.all([invoke('find_file', { cwd, text }), editors ??= invoke('editors')]);
       if (!found) throw `“${text}” is not in this project any more.`;
-      const { path, line } = found, home = `${cwd.replace(/[\\/]+$/, '')}\\`, short = path.toLowerCase().startsWith(home.toLowerCase()) ? path.slice(home.length) : path, copy = (value) => () => navigator.clipboard.writeText(value);
+      const { path, line } = found, home = `${cwd.replace(/[\\/]+$/, '')}\\`, short = path.toLowerCase().startsWith(home.toLowerCase()) ? path.slice(home.length) : path, copy = (value) => () => clipboard().writeText(value);
       // Menunya menempel pada titik yang diklik.
       const anchor = el('span', { className: 'point' });
       Object.assign(anchor.style, { left: `${x}px`, top: `${y}px` });
-      document.body.append(anchor);
+      doc.body.append(anchor);
       const box = menu(anchor, [
         { label: 'Open', icon: 'file', run: () => open(path) },
         ...list.map((x) => ({ label: `Open in ${x.name}`, icon: 'external', note: line ? `line ${line}` : '', run: () => guard(() => invoke('open_in_editor', { editor: x.id, path, line })) })),

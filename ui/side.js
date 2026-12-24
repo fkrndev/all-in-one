@@ -1,27 +1,57 @@
 // Panel kanan bertab: perubahan git, tugas latar, dan isi file. Setiap folder proyek punya tabnya sendiri.
 import { el, markdown, parse } from './render.js';
 import { icon } from './icons.js';
-import { menu, confirmAction } from './ui.js';
+import { menu, confirmAction, clipboard } from './ui.js';
 import { editor, unsafe } from './editor.js';
 import { MAX, langOf, lines, paint as colored } from './highlight.js';
 import { folderName } from './sidebar.js';
+import { floating } from './windows.js';
+import { docking } from './docking.js';
 
 const { invoke } = window.__TAURI__.core;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i, MARKDOWN = /\.(md|mdx|markdown)$/i;
 const FIXED = { changes: { title: 'Changes', icon: 'branch' }, tasks: { title: 'Background tasks', icon: 'stack' }, side: { title: 'Side chat', icon: 'chat' }, usage: { title: 'Usage', icon: 'chart' }, preview: { title: 'Preview', icon: 'globe' } };
 
-export function sidePanel({ node, views, folder, guard, mention, openTerminal, preview, shown, hide, saved, unsaved }) {
+export function sidePanel({ node, views, folder, guard, mention, openTerminal, preview, shown, hide, saved, unsaved, attach, zoom }) {
   const tabs = el('div', { className: 'tabs', role: 'tablist' }), body = el('div', { className: 'side-body' });
   const plus = el('button', { className: 'tool-button', title: 'Open…', ariaLabel: 'Open' }, icon('plus'));
   const wide = el('button', { className: 'tool-button', title: 'Expand', ariaLabel: 'Expand' }, icon('expand'));
-  node.append(el('div', { className: 'side-bar' }, tabs, plus, el('span', { className: 'space' }), wide, el('button', { className: 'tool-button', title: 'Close panel (Ctrl+D)', ariaLabel: 'Close panel', onclick: hide }, icon('close'))), body);
+  const away = el('button', { className: 'tool-button', title: 'Move', ariaLabel: 'Move' }, icon('outward')), bar = el('div', { className: 'side-bar' }, tabs, plus, el('span', { className: 'space' }), away, wide, el('button', { className: 'tool-button', title: 'Close panel (Ctrl+D)', ariaLabel: 'Close panel', onclick: hide }, icon('close')));
+  node.append(bar, body);
 
   let all = [];
   const active = new Map(), key = () => folder()?.toLowerCase();
   const here = () => all.filter((t) => t.key === key()), now = () => active.get(key());
 
+  // ---- Jendela sendiri ----
+
+  /** Tab yang sudah dilepas. Changes dan sejenisnya mengikuti sesi yang terbuka; file dan Preview milik satu folder. */
+  const out = [], loose = (id) => out.find((x) => x.tab.id === id && (FIXED[id] && id !== 'preview' ? true : x.tab.key === key()));
+  function detach(t) {
+    if (!t || !all.includes(t)) return;
+    guard(() => {
+      const mine = here(), at = mine.indexOf(t), one = FIXED[t.id] && t.id !== 'preview';
+      const entry = { tab: t, win: null };
+      entry.win = floating({ title: one ? t.title : `${t.title} · ${folderName(folder())}`, node: t.node, ready: attach, zoom, resized: t.resized, closed() {
+        out.splice(out.indexOf(entry), 1);
+        // Kembali ke panel, supaya suntingan yang belum disimpan tidak hilang.
+        if (!one || key()) { if (one) t.key = key(); if (!all.some((x) => x.id === t.id && x.key === t.key)) all.push(t); active.set(t.key, t); }
+        if (!node.hidden || t.dirty?.()) { shown(); draw(); t.refresh?.(); }
+      } });
+      // Halaman tunggal seperti Changes hanya punya satu isi untuk semua folder.
+      all = all.filter((x) => (one ? x.id !== t.id : x !== t));
+      out.push(entry);
+      if (now() === t) active.set(t.key, mine[at + 1] ?? mine[at - 1]);
+      for (const [k, x] of active) if (x && !all.includes(x)) active.set(k, all.find((y) => y.key === k));
+      if (!here().length) hide(); else { draw(); now().refresh?.(); }
+      setTimeout(() => { t.resized?.(); t.refresh?.(); }, 300);
+    });
+  }
+
   function open(id, make) {
     if (!key()) return;
+    const gone = loose(id);
+    if (gone) { gone.win.focus(); return gone.tab.refresh?.(); }
     let t = here().find((x) => x.id === id);
     if (id === 'preview') make = () => preview(folder());
     if (!t) { t = { id, key: key(), ...FIXED[id], ...views[id], ...make?.() }; all.push(t); }
@@ -42,13 +72,14 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
     if (!here().length) hide(); else draw();
   }
   /** Nama file yang suntingannya belum disimpan, di semua folder. */
-  const pending = () => all.filter((t) => t.dirty?.()).map((t) => t.title);
+  const pending = () => [...all, ...out.map((x) => x.tab)].filter((t) => t.dirty?.()).map((t) => t.title);
 
   function draw() {
     const mine = here(), current = now();
+    for (const { tab, win } of out) win.rename(`${tab.dirty?.() ? '● ' : ''}${tab.title}`);
     tabs.replaceChildren(...mine.map((t) => { const tab = el('div', { className: `tab ${t === current ? 'on' : ''}` },
       el('button', { role: 'tab', ariaSelected: String(t === current), title: t.path ?? t.title, onclick: () => { active.set(t.key, t); draw(); t.refresh?.(); } }, icon(t.icon), t.title, ...(t.dirty?.() ? [el('span', { className: 'unsaved', title: 'Not saved', ariaLabel: 'Not saved' })] : [])),
-      el('button', { className: 'x', title: 'Close tab', ariaLabel: `Close ${t.title}`, onclick: () => close(t) }, icon('close'))); if (t.path) tab.dataset.file = t.path; return tab; }));
+      el('button', { className: 'x', title: 'Close tab', ariaLabel: `Close ${t.title}`, onclick: () => close(t) }, icon('close'))); if (t.path) tab.dataset.file = t.path; tab.tab = t; return tab; }));
     if (current && body.firstChild !== current.node) body.replaceChildren(current.node);
     if (!current) body.replaceChildren();
   }
@@ -102,7 +133,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
       const more = press('more', 'More', () => menu(more, [
         { label: 'Mention in chat', run: () => mention(short.replaceAll('\\', '/')) },
         { label: 'Show in Explorer', run: () => guard(() => invoke('reveal', { path })) }]));
-      const copy = press('copy', 'Copy contents', () => navigator.clipboard.writeText(text).then(() => { copy.replaceChildren(icon('check')); setTimeout(() => copy.replaceChildren(icon('copy')), 1200); }));
+      const copy = press('copy', 'Copy contents', () => clipboard().writeText(text).then(() => { copy.replaceChildren(icon('check')); setTimeout(() => copy.replaceChildren(icon('copy')), 1200); }));
       copy.disabled = text === null;
       const change = press('edit', 'Edit', start);
       change.disabled = text === null;
@@ -149,13 +180,18 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
       { label: 'Changes', icon: 'branch', run: () => open('changes') }, { label: 'Preview', icon: 'globe', run: () => open('preview') }, { label: 'Background tasks', icon: 'stack', run: () => open('tasks') }, { label: 'Side chat', icon: 'chat', run: () => open('side') }, { label: 'Usage', icon: 'chart', run: () => open('usage') }, { label: 'Terminal', icon: 'terminal', run: openTerminal },
       { label: 'File', icon: 'file', sub: () => files.slice(0, 3000).map((path) => ({ label: folderName(path), hint: path, note: path.split('/').slice(0, -1).join('/'), run: () => openFile(path) })) }]);
   };
+  const dock = docking({ node, middle: document.getElementById('middle'), terminal: document.getElementById('terminal'), bar, tabAt: (n) => n.closest?.('.tab')?.tab ?? null, detach,
+    reorder(t, before) { all = all.filter((x) => x !== t); if (before) all.splice(all.indexOf(before), 0, t); else all.push(t); active.set(t.key, t); draw(); t.refresh?.(); } });
+  away.onclick = () => menu(away, [
+    { label: 'Open this tab in its own window', icon: 'external', hint: 'You can also drag the tab out of the window', run: () => detach(now()) }, '-',
+    ...dock.spots.map(([id, name]) => ({ label: `Panel ${id === 'bottom' ? 'at the bottom' : `on the ${id}`}`, checked: dock.spot === id, run: () => dock.place(id) }))]);
   wide.onclick = () => {
     const on = document.body.classList.toggle('side-full');
     wide.replaceChildren(icon(on ? 'shrink' : 'expand'));
     wide.title = wide.ariaLabel = on ? 'Shrink' : 'Expand';
   };
 
-  let last = null;
+  let last = null, followed = null;
   return {
     open, openFile,
     /** Menutup tab yang sedang terlihat. */
@@ -163,10 +199,13 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
     /** Panel dibuka lewat tombolnya: pakai tab terakhir, atau perubahan git. */
     start: () => (now() ? draw() : open('changes')),
     /** Folder bisa saja berganti. */
-    sync() { if (node.hidden || !key() || key() === last) return; last = key(); if (now()) { draw(); now().refresh?.(); } else open('changes'); },
+    sync() { if (key() && key() !== followed) { followed = key(); for (const { tab } of out) if (FIXED[tab.id] && tab.id !== 'preview') tab.refresh?.(); } if (node.hidden || !key() || key() === last) return; last = key(); if (now()) { draw(); now().refresh?.(); } else open('changes'); },
     /** Isi file mungkin baru diubah agent. */
-    reload() { if (!node.hidden) now()?.refresh?.(); },
-    showing: (id) => !node.hidden && now()?.id === id,
+    reload() { for (const { tab } of out) tab.refresh?.(); if (!node.hidden) now()?.refresh?.(); },
+    /** `floating: false` hanya menanyakan panelnya sendiri. */
+    showing: (id, floating = true) => (!node.hidden && now()?.id === id) || (floating && out.some((x) => x.tab.id === id)),
+    /** Tema, ukuran, dan mode tampilan jendela yang dilepas menyusul. */
+    follow() { for (const { win } of out) win.follow(); },
     collapse() { document.body.classList.remove('side-full'); wide.replaceChildren(icon('expand')); },
   };
 }

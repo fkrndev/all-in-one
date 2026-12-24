@@ -2,7 +2,7 @@
 import { el, markdown, markdownInto, diffView } from './render.js';
 import { icon } from './icons.js';
 import { langOf } from './highlight.js';
-import { menu } from './ui.js';
+import { menu, clipboard } from './ui.js';
 import { agents, agentOf } from './agents.js';
 import { describe, isAuto, isBackground } from './tasks.js';
 import { questionCard } from './questions.js';
@@ -108,7 +108,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     // Tombol hanya muncul kalau pesannya memang terpotong.
     new ResizeObserver(() => { if (!bubble.classList.contains('full')) more.hidden = body.scrollHeight <= body.clientHeight + 1; bubble.classList.toggle('cut', !more.hidden); }).observe(body);
     const act = (name, title, run) => el('button', { type: 'button', className: 'tool-button', title, ariaLabel: title, onclick: run }, icon(name));
-    const copy = act('copy', 'Copy', () => navigator.clipboard.writeText(s.said.get(bubble) ?? ''));
+    const copy = act('copy', 'Copy', () => clipboard().writeText(s.said.get(bubble) ?? ''));
     const steps = el('span', { className: 'step-actions', hidden: true }, act('fork', 'Fork: continue from here in a new session', () => fork(s, bubble.dataset.step)), act('revert', 'Revert: undo this message and everything after it', () => revert(s, bubble.dataset.step, s.said.get(bubble) ?? '')));
     s.said.set(bubble, text);
     if (id) bubble.dataset.step = id;

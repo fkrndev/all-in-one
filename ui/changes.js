@@ -3,7 +3,7 @@ import { el } from './render.js';
 import { diffTable } from './diff.js';
 import { icon } from './icons.js';
 import { langOf } from './highlight.js';
-import { form, menu } from './ui.js';
+import { form, menu, clipboard } from './ui.js';
 import { folderName } from './sidebar.js';
 import { anchor, inline, numbered } from './review.js';
 
@@ -216,7 +216,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     const act = (name, label, run) => el('button', { type: 'button', className: 'tool-button', title: label, ariaLabel: label, onclick: (e) => { e.preventDefault(); run(e.currentTarget); } }, icon(name));
     const check = el('button', { type: 'button', className: 'seen', title: done ? 'Reviewed. Click to undo' : 'Mark as reviewed', ariaLabel: `Reviewed ${file.path}`, ariaPressed: String(done), onclick: (e) => { e.preventDefault(); if (done) seen.delete(key); else { seen.set(key, sign); shut.add(key); opened.delete(key); } refresh(); } }, ...(done ? [icon('check')] : []));
     const more = act('more', 'More', () => menu(more, [
-      { label: 'Copy path', run: () => navigator.clipboard.writeText(file.path) }, { label: 'Mention in chat', run: () => mention(file.path) }, ...(file.kind === 'deleted' ? [] : [{ label: 'Show in Explorer', run: () => guard(() => invoke('reveal', { path: full })) }])]));
+      { label: 'Copy path', run: () => clipboard().writeText(file.path) }, { label: 'Mention in chat', run: () => mention(file.path) }, ...(file.kind === 'deleted' ? [] : [{ label: 'Show in Explorer', run: () => guard(() => invoke('reveal', { path: full })) }])]));
     const node = el('details', { className: `change ${done ? 'done' : ''}` },
       el('summary', { title: file.old ? `${file.old} → ${file.path}` : file.path }, icon('right'), el('strong', { textContent: parts.at(-1) }), el('small', { className: 'dir', textContent: file.old ? `from ${file.old}` : parts.slice(0, -1).join('/') }), ...(file.kind === 'modified' ? [] : [el('span', { className: `kind ${file.kind}`, textContent: file.kind })]), el('span', { className: 'space' }),
         ...(file.added ? [el('span', { className: 'plus', textContent: `+${file.added}` })] : []), ...(file.removed ? [el('span', { className: 'minus', textContent: `−${file.removed}` })] : []), check, ...(file.kind === 'deleted' ? [] : [act('outward', 'Open file', () => openFile(full))]), more), body);

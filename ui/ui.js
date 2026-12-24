@@ -3,6 +3,11 @@ import { el } from './render.js';
 import { icon } from './icons.js';
 import { rank } from './match.js';
 
+/** Dokumen yang sedang dipakai pengguna: jendela utama, atau panel yang dilepas. Dialog muncul di sana. */
+export const stage = { doc: globalThis.document };
+/** Papan klip hanya menerima jendela yang sedang aktif. */
+export const clipboard = () => stage.doc.defaultView.navigator.clipboard;
+
 /**
  * items: { label, detail?, hint?, badges?, note?, icon?, checked?, danger?, key?, run } atau { label, note?, sub } untuk submenu,
  * atau '-' untuk garis. `key` adalah angka pintasan selama menu terbuka.
@@ -25,7 +30,7 @@ export function menu(anchor, items, parent = null) {
     return b;
   }));
   const move = (step) => {
-    const all = [...list.querySelectorAll('button')], now = all.indexOf(document.activeElement);
+    const all = [...list.querySelectorAll('button')], now = all.indexOf(box.ownerDocument.activeElement);
     all[(now + step + all.length) % all.length]?.focus();
   };
   if (items.length > 12) {
@@ -44,7 +49,7 @@ export function menu(anchor, items, parent = null) {
   };
   box.ontoggle = (e) => { if (e.newState === 'closed') box.remove(); };
   draw(items);
-  document.body.append(box);
+  anchor.ownerDocument.body.append(box);
   box.showPopover({ source: anchor });
   (box.querySelector('input') ?? list.querySelector('.icon-check')?.parentNode ?? list.querySelector('button'))?.focus();
   list.querySelector('.icon-check')?.scrollIntoView({ block: 'nearest' });
@@ -57,7 +62,7 @@ function dialog(build) {
     build(form, (value) => { resolve(value); box.close(); });
     box.onclose = () => { resolve(null); box.remove(); };
     box.onkeydown = (e) => { if (e.key === 'Escape') e.stopPropagation(); };
-    document.body.append(box);
+    stage.doc.body.append(box);
     box.showModal();
   });
 }

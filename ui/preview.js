@@ -1,5 +1,6 @@
 // Pratinjau browser di panel kanan. Pengguna dan agent memakai halaman yang sama; satu halaman untuk setiap folder.
 import { el } from './render.js';
+import { clipboard } from './ui.js';
 import { icon } from './icons.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -206,7 +207,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
       e.stopPropagation();
       e.preventDefault();
       if (p.picking) { if (e.key === 'Escape') picking(p, false); return; }
-      if (e.ctrlKey && e.key.toLowerCase() === 'v') { if (e.type === 'keydown') navigator.clipboard.readText().then((text) => quietly(() => tell(p, 'Input.insertText', { text }))).catch(() => {}); return; }
+      if (e.ctrlKey && e.key.toLowerCase() === 'v') { if (e.type === 'keydown') clipboard().readText().then((text) => quietly(() => tell(p, 'Input.insertText', { text }))).catch(() => {}); return; }
       const text = e.type === 'keydown' && !e.ctrlKey && !e.altKey ? (e.key.length === 1 ? e.key : e.key === 'Enter' ? '\r' : undefined) : undefined;
       quietly(() => tell(p, 'Input.dispatchKeyEvent', { type: e.type === 'keyup' ? 'keyUp' : text ? 'keyDown' : 'rawKeyDown', key: e.key, code: e.code, windowsVirtualKeyCode: e.keyCode, modifiers: keys(e), text }));
     };
@@ -282,7 +283,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
   }
 
   function drawBar(p) {
-    if (document.activeElement !== p.field) p.field.value = p.url === 'about:blank' ? '' : p.url;
+    if (p.field.ownerDocument.activeElement !== p.field) p.field.value = p.url === 'about:blank' ? '' : p.url;
     const n = p.logs.filter((x) => x.kind === 'error').length;
     p.errors.hidden = !n;
     p.errors.textContent = `${n} error${n === 1 ? '' : 's'}`;
@@ -356,7 +357,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
 
   return {
     /** Tab untuk panel kanan. */
-    tab(cwd) { const p = pageOf(cwd); return { node: p.node, refresh: () => { look(p); if (p.session) cast(p, true).catch(() => {}); } }; },
+    tab(cwd) { const p = pageOf(cwd); return { title: 'Preview', node: p.node, resized: () => { if (p.session && !p.phone) fit(p).catch(() => {}); }, refresh: () => { look(p); if (p.session) cast(p, true).catch(() => {}); } }; },
     heardServer,
     pick(cwd) { const p = pageOf(cwd); if (p.url) picking(p, true); },
     answer({ folder: cwd, tool, args }) {

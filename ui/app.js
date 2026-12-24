@@ -1,6 +1,6 @@
 import { el } from './render.js';
 import { icon } from './icons.js';
-import { menu, askText, confirmAction, searchDialog } from './ui.js';
+import { menu, askText, confirmAction, searchDialog, clipboard, stage } from './ui.js';
 import { sidebar, folderName, markOf } from './sidebar.js';
 import { split } from './split.js';
 import { KINDS, markIn, merge, past } from './past.js';
@@ -234,7 +234,7 @@ const dock = sidePanel({
   node: $('side'), views: { changes: { node: changesNode, refresh: () => changes.refresh() }, tasks: { node: taskPage.node, refresh: () => taskPage.draw(current) }, side: { node: sidePage.node, refresh: () => { sidePage.draw(current); sidePage.focus(); } }, usage: { node: usagePage.node, refresh: () => usagePage.refresh(current) } }, folder: () => current?.cwd, guard,
   saved: () => changes.soon(), unsaved: (names) => holdWindow(names),
   mention: (path) => { if (current) box.insert(`${mention(path)} `); }, openTerminal: () => shells.toggle(true),
-  shown: () => panel('side'), hide: () => panel(null),
+  shown: () => panel('side'), hide: () => panel(null), attach: (doc) => equip(doc), zoom: () => zoom,
 });
 // Tanpa sesi, terminal terbuka di folder home, supaya login tidak perlu menunggu folder proyek.
 const home = await window.__TAURI__.path.homeDir();
@@ -768,6 +768,7 @@ document.body.dataset.view = store.get('view', 'normal');
 function setTheme(value) {
   store.set('theme', value);
   document.documentElement.style.colorScheme = value === 'system' ? '' : value;
+  dock.follow();
   shells.recolor?.();
 }
 setTheme(store.get('theme', 'system'));
@@ -1844,6 +1845,7 @@ let zoom = store.get('zoom', 0.8);
 function setZoom(value) {
   zoom = Math.min(2, Math.max(0.5, Math.round(value * 10) / 10));
   store.set('zoom', zoom);
+  dock.follow();
   window.__TAURI__.webview.getCurrentWebview().setZoom(zoom);
 }
 
@@ -1886,7 +1888,7 @@ $('title-menu').onclick = () => { const s = current; menu($('title-menu'), actio
 $('share').onclick = () => {
   const s = current;
   menu($('share'), [
-    { label: 'Copy transcript', icon: 'copy', run: async () => navigator.clipboard.writeText(await transcript(s)) },
+    { label: 'Copy transcript', icon: 'copy', run: async () => clipboard().writeText(await transcript(s)) },
     ...(!agentOf(s).extras ? [] : [{ label: 'Share with your Devin team…', icon: 'share', run: async () => {
       if (s.link?.pending) return guard(() => settled(s));
       if (await confirmAction('Share this session?', 'Devin uploads the conversation and people in your Devin team can open it.', 'Share')) deliver(s, { text: '/share', blocks: [{ type: 'text', text: '/share' }] });
@@ -1911,13 +1913,13 @@ function closePane() {
   if (!$('side').hidden) return dock.closeTab();
   if (!$('terminal').hidden) shells.toggle(false);
 }
-function showTab(id) { if (!current) return; if (dock.showing(id)) panel(null); else dock.open(id); }
+function showTab(id) { if (!current) return; if (dock.showing(id, false)) panel(null); else dock.open(id); }
 function cycleView() { const all = Object.keys(VIEWS), next = all[(all.indexOf(store.get('view', 'normal')) + 1) % all.length]; setView(next); if (current) talk.note(current, `View: ${VIEWS[next][0]}`); }
 function effortMenu() {
   const s = current, effort = s?.options.find((o) => o.category === 'thought_level'), anchor = $('options').querySelector('.model');
   if (effort && anchor) menu(anchor, choices(effort).map((c, i) => ({ label: c.name, key: String(i + 1), checked: c.value === effort.currentValue, run: () => guard(async () => { try { await setOption(s, effort.id, c.value); } finally { shownOptions = null; refresh(); } }) })));
 }
-const shortcutPage = shortcuts([
+const keysOf = shortcuts([
   { group: 'Sessions', keys: ['Ctrl+N'], label: 'New session', run: () => startIn(folder()) },
   { group: 'Sessions', keys: ['Ctrl+K'], label: 'Search sessions', run: search },
   { group: 'Sessions', keys: ['Ctrl+Tab', 'Ctrl+Shift+]'], label: 'Next session', anywhere: true, repeats: true, run: () => step(1) },
@@ -1940,14 +1942,23 @@ const shortcutPage = shortcuts([
   { group: 'View', keys: ['Ctrl+=', 'Ctrl++', 'Ctrl+Shift+='], label: 'Zoom in', repeats: true, run: () => setZoom(zoom + 0.1) }, { group: 'View', keys: ['Ctrl+-'], label: 'Zoom out', repeats: true, run: () => setZoom(zoom - 0.1) }, { group: 'View', keys: ['Ctrl+0'], label: 'Normal size', run: () => setZoom(0.8) },
   { group: 'View', keys: ['Ctrl+,'], label: 'Settings', run: openSettings }, { group: 'View', keys: ['Ctrl+/'], label: 'This list', run: () => openShortcuts() },
 ]);
-function openShortcuts() { scroll.replaceChildren(shortcutPage()); scroll.scrollTop = 0; }
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && current?.busy && !e.target.closest?.('.screens')) stop(current); });
-fileMenu({ folder: () => current?.cwd, guard, mention: (path) => { if (current) box.insert(`${mention(path)} `); }, open: (path) => { panel('side'); dock.openFile(path); } });
-document.addEventListener('click', (e) => {
+function openShortcuts() { scroll.replaceChildren(keysOf.page()); scroll.scrollTop = 0; }
+const fileMenus = fileMenu({ folder: () => current?.cwd, guard, mention: (path) => { if (current) box.insert(`${mention(path)} `); }, open: (path) => { panel('side'); dock.openFile(path); } });
+/** Yang berlaku di setiap jendela: pintasan, menu file, tautan, dan tanda bahwa pengguna ada. */
+function equip(doc) {
+  keysOf.attach(doc);
+  fileMenus(doc);
+  doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && current?.busy && !e.target.closest?.('.screens')) stop(current); });
+  if (doc !== document) for (const kind of ['pointerdown', 'keydown', 'wheel']) doc.addEventListener(kind, back, { capture: true, passive: true });
+  doc.addEventListener('click', followLink);
+}
+function followLink(e) {
   const link = e.target.closest('a'), copy = e.target.closest('.copy');
   if (link) { e.preventDefault(); guard(() => invoke('open_url', { url: link.getAttribute('href') })); }
-  if (copy) navigator.clipboard.writeText(copy.nextSibling.textContent).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500); });
-});
+  if (copy) clipboard().writeText(copy.nextSibling.textContent).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500); });
+}
+equip(document);
+window.addEventListener('focus', () => { stage.doc = document; });
 
 // ---- Mulai ----
 

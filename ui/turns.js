@@ -1,5 +1,6 @@
 // Penutup setiap giliran: kartu file yang berubah, tombol di bawah jawaban, dan saran langkah berikutnya.
 import { el } from './render.js';
+import { clipboard } from './ui.js';
 import { icon } from './icons.js';
 import { folderName } from './sidebar.js';
 import { counts } from './summary.js';
@@ -81,7 +82,7 @@ export function turnView({ openFile, openChanges, swap, fork, speak }) {
     const time = el('small', at ? { textContent: ago(at, Date.now()), title: new Date(at).toLocaleString() } : {});
     if (at) time.dataset.at = at;
     return el('div', { className: 'foot' },
-      act('copy', 'Copy this answer', (b) => navigator.clipboard.writeText(answer.raw?.text ?? answer.innerText).then(() => { b.replaceChildren(icon('check')); setTimeout(() => b.replaceChildren(icon('copy')), 1200); })),
+      act('copy', 'Copy this answer', (b) => clipboard().writeText(answer.raw?.text ?? answer.innerText).then(() => { b.replaceChildren(icon('check')); setTimeout(() => b.replaceChildren(icon('copy')), 1200); })),
       ...(speak.able() ? [act('sound', 'Read aloud', (b) => speak.toggle(answer.innerText, (on) => { b.ariaPressed = String(on); }))] : []),
       ...(s.link ? [] : [act('fork', 'Fork: continue from here in a new session', () => fork(s, step()))]), time);
   }

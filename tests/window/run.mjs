@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..'), here = import.meta.dirname;
-const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'compare', 'review', 'pulls', 'worktree', 'signin', 'auto', 'wake', 'alarm', 'term', 'letters', 'tones', 'dictate', 'map', 'connect', 'plugins', 'rules', 'split', 'keys', 'many', 'long', 'smooth', 'preview', 'server', 'team', 'outside', 'schedule', 'propose', 'cross', 'console'];
+const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'compare', 'review', 'pulls', 'worktree', 'signin', 'auto', 'wake', 'alarm', 'term', 'letters', 'tones', 'dictate', 'map', 'connect', 'plugins', 'rules', 'split', 'keys', 'windows', 'many', 'long', 'smooth', 'preview', 'server', 'team', 'outside', 'schedule', 'propose', 'cross', 'console'];
 // Di luar layar dan tanpa mengambil fokus, supaya tidak mengganggu orang yang sedang memakai komputernya. LIHAT=1 menampilkannya.
 const away = process.env.LIHAT ? {} : { x: -4000, y: 0, focus: false, skipTaskbar: true };
 // Port debug hanya ada di build tes; aplikasi rilis tidak membukanya.
-const window = { title: 'All in One Code (tes)', width: 1366, height: 729, decorations: false, backgroundColor: '#15171e', additionalBrowserArgs: '--remote-debugging-port=9333 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding', ...away };
+const window = { create: false, title: 'All in One Code (tes)', width: 1366, height: 729, decorations: false, backgroundColor: '#15171e', additionalBrowserArgs: '--remote-debugging-port=9333 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding', ...away };
 // Hanya di build tes: tes alarm menyembunyikan jendelanya supaya tidak terpilih lewat Alt+Tab.
 const hiding = { identifier: 'tes', windows: ['main'], permissions: ['core:window:allow-hide'] };
 const now = new Date();

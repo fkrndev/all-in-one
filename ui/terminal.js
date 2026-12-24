@@ -2,6 +2,7 @@
 import { Terminal } from './vendor/xterm.mjs';
 import { FitAddon } from './vendor/addon-fit.mjs';
 import { el } from './render.js';
+import { clipboard } from './ui.js';
 import { icon } from './icons.js';
 
 const { invoke, Channel } = window.__TAURI__.core;
@@ -51,7 +52,7 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
       // Tempel lewat peristiwa bawaan browser; Ctrl+C menyalin hanya kalau ada teks yang dipilih.
       if (letter === 'v') return false;
       if (letter === 'c' && (e.shiftKey || term.hasSelection())) {
-        if (e.type === 'keydown') { e.preventDefault(); navigator.clipboard.writeText(term.getSelection()); term.clearSelection(); }
+        if (e.type === 'keydown') { e.preventDefault(); clipboard().writeText(term.getSelection()); term.clearSelection(); }
         return false;
       }
       return true;

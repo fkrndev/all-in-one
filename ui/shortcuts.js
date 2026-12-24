@@ -13,17 +13,18 @@ export function comboOf(e) {
 /** `list`: { keys: ['Ctrl+N'], label, group, run?, anywhere? }. Tanpa `run`, hanya untuk ditampilkan. */
 export function shortcuts(list) {
   const byKey = new Map(list.filter((x) => x.run).flatMap((x) => x.keys.map((k) => [k, x])));
-  document.addEventListener('keydown', (e) => {
+  const attach = (doc) => doc.addEventListener('keydown', (e) => {
     const found = byKey.get(comboOf(e));
     // Di dalam terminal, tombol lain milik programnya, termasuk Esc dan Ctrl+D.
     if (!found || (e.target.closest?.('.screens') && !found.anywhere) || (e.repeat && !found.repeats)) return;
-    if (document.querySelector('dialog[open]') && !found.anywhere) return;
+    if (doc.querySelector('dialog[open]') && !found.anywhere) return;
     e.preventDefault();
     found.run(e);
   });
-  return () => {
+  const page = () => {
     const groups = Map.groupBy(list, (x) => x.group);
     return el('div', { className: 'page shortcuts' }, el('h2', { textContent: 'Keyboard shortcuts' }), ...[...groups].flatMap(([title, items]) => [el('h3', { textContent: title }),
       ...items.map((x) => el('div', { className: 'item' }, el('div', { textContent: x.label }), el('span', { className: 'keys' }, ...x.keys.slice(0, 2).flatMap((k, i) => [...(i ? [' or '] : []), ...k.replace(/\+$/, '+Plus').split('+').map((p) => el('kbd', { textContent: { Escape: 'Esc', Plus: '+', ArrowUp: '↑' }[p] ?? p }))]))))]));
   };
+  return { attach, page };
 }

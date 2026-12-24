@@ -23,6 +23,7 @@ mod servers;
 mod snapshot;
 mod team;
 mod terminal;
+mod windows;
 mod workspace;
 
 use acp::{Agent, Client, Event};
@@ -457,6 +458,16 @@ fn main() {
         .manage(team::Team::default())
         .manage(crossing::Crossing::default())
         .manage(devserver::Servers::default())
+        .setup(|app| {
+            windows::open(app.handle())?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Panel yang dilepas ikut tertutup bersama jendela utamanya.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
         .manage(outside::Outside::default())
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,

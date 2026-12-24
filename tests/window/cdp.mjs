@@ -38,6 +38,6 @@ export async function launch(exe, folder, dir, env = {}) {
   };
   const say = async (text) => { await js(`document.getElementById('input').focus()`); await cdp('Input.insertText', { text }); await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }); };
   const shot = async (name) => { const r = await cdp('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${dir}\\${name}.png`, Buffer.from(r.result.data, 'base64')); };
-  const close = async () => { const t0 = Date.now(); spawn('taskkill', ['/PID', String(app.pid)]); const t = setTimeout(() => { console.log('DIPAKSA'); app.kill(); }, 8000); const code = await exited; clearTimeout(t); ws.close(); return code + ' setelah ' + (Date.now() - t0) + ' ms'; };
+  const close = async () => { const t0 = Date.now(); const ask = () => spawn('taskkill', ['/PID', String(app.pid)]), again = setInterval(ask, 1500); ask(); /* Hanya satu jendela yang ditutup setiap kali, sedangkan panel yang dilepas punya jendela sendiri. */ const t = setTimeout(() => { console.log('DIPAKSA'); app.kill(); }, 8000); const code = await exited; clearTimeout(t); clearInterval(again); ws.close(); return code + ' setelah ' + (Date.now() - t0) + ' ms'; };
   return { js, until, say, shot, close, errors, pid: app.pid, cdp };
 }
