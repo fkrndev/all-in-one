@@ -2,9 +2,9 @@
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { agent } from './agents.js';
-import { RINGTONES } from './sounds.js';
+import { SOUNDS } from './sounds.js';
 
-export const DEFAULTS = { sound: true, toast: true, repeat: true, ringtone: 'horizon', volume: 0.8 };
+export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
 export function settings({ get, set, preview, continues, setContinues, zoom, setZoom }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
@@ -15,13 +15,13 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
   };
   const option = (title, detail, key) => item(title, detail, toggle(title, () => get(key), (v) => set(key, v)));
 
-  const tunes = Object.entries(RINGTONES).map(([id, r]) => {
-    const row = el('label', { className: 'tune' }), radio = el('input', { type: 'radio', name: 'ringtone', value: id, checked: get('ringtone') === id });
-    radio.onchange = () => { set('ringtone', id); preview('urgent', id); };
-    const listen = (kind, text) => el('button', { type: 'button', title: `Play the ${text.toLowerCase()} sound`, onclick: (e) => { e.preventDefault(); preview(kind, id); } }, icon('play'), text);
-    row.append(radio, el('span', { className: 'about' }, el('strong', { textContent: r.name }), el('small', { textContent: r.about })), listen('urgent', 'Urgent'), listen('done', 'Done'));
-    return row;
-  });
+  const group = (kind, title) => el('fieldset', { className: 'tunes' }, el('legend', { textContent: title }), ...SOUNDS[kind].map((sound) => {
+    const radio = el('input', { type: 'radio', name: kind, value: sound.id, checked: get(kind) === sound.id });
+    radio.onchange = () => { set(kind, sound.id); preview(kind, sound.id); };
+    return el('label', { className: 'tune' }, radio, el('span', { className: 'about' }, el('strong', { textContent: sound.name }), el('small', {}, `${sound.about} · `, el('a', { href: sound.page, title: 'Open on Pixabay', textContent: sound.by }))),
+      el('button', { type: 'button', ariaLabel: `Play ${sound.name}`, onclick: (e) => { e.preventDefault(); preview(kind, sound.id); } }, icon('play'), 'Play'));
+  }));
+  const urgent = group('urgent', `When ${agent.name} needs you · repeats`), done = group('done', 'When a task is finished · once');
   const volume = el('input', { type: 'range', min: 0.1, max: 1, step: 0.05, value: get('volume'), ariaLabel: 'Volume' });
   volume.onchange = () => { set('volume', Number(volume.value)); preview('done'); };
   const size = el('div', { className: 'stepper' }), showSize = () => size.replaceChildren(
@@ -29,14 +29,13 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
     el('button', { textContent: '+', ariaLabel: 'Larger', onclick: () => { setZoom(zoom() + 0.1); showSize(); } }));
   showSize();
 
-  const sounds = el('fieldset', { className: 'tunes' }, el('legend', { textContent: 'Ringtone' }), ...tunes);
-  function sync() { sounds.disabled = volume.disabled = !get('sound'); }
+  function sync() { urgent.disabled = done.disabled = volume.disabled = !get('sound'); }
   sync();
 
   return el('div', { className: 'page settings' }, el('h2', { textContent: 'Settings' }),
     el('h3', { textContent: 'Sound and notifications' }),
     option('Alarm sound', `Rings when ${agent.name} needs you, and once when a task is finished.`, 'sound'),
-    sounds,
+    urgent, done,
     item('Volume', 'Your Windows volume applies on top of this.', volume),
     option('Keep ringing when it is urgent', `Permission, questions and errors ring until you open Duet, for up to 5 minutes.`, 'repeat'),
     option('Windows notifications', 'Shown when Duet is not in front. Click one to open its session.', 'toast'),

@@ -39,9 +39,13 @@ let current = null;
 const folder = () => current?.cwd ?? store.get('folder', null);
 
 let focused = true;
-const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && focused, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
+const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && present(), answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
-const bell = alarm({ setting: preference, failed: (error) => guard(() => { throw error; }) });
+// Duet yang terbuka tapi tidak disentuh selama ini dianggap ditinggal pergi.
+const AWAY = 60_000;
+let touched = Date.now();
+const present = () => focused && Date.now() - touched < AWAY;
+const bell = alarm({ setting: preference, present, failed: (error) => guard(() => { throw error; }) });
 const box = composer({
   input, menu: $('menu'), chips: $('chips'), submit,
   folder: () => current?.cwd, commands: () => commands.get(current?.id) ?? [],
@@ -581,9 +585,13 @@ await listen('closed', () => {
   refresh();
 });
 
-const focus = (now) => { focused = now; bell.focus(now); };
-await listen('tauri://focus', () => focus(true));
-await listen('tauri://blur', () => focus(false));
+const back = () => { focused = true; touched = Date.now(); bell.back(); };
+await listen('tauri://blur', () => { focused = false; });
+// Windows kadang mengirim sinyal fokus padahal jendelanya tidak dibuka, misalnya saat notifikasi menutup.
+await listen('tauri://focus', async () => { if (await appWindow.isFocused() && !await appWindow.isMinimized()) back(); });
+for (const kind of ['pointerdown', 'keydown', 'wheel']) addEventListener(kind, back, { capture: true, passive: true });
+// Browser juga mengirim gerakan palsu saat isi di bawah kursor berubah; yang palsu tidak punya jarak.
+addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back(); }, { capture: true, passive: true });
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { const s = sessions.get(payload); if (s) select(s); });
 
@@ -681,7 +689,7 @@ document.addEventListener('click', (e) => {
 
 // ---- Mulai ----
 
-focus(await appWindow.isFocused());
+focused = await appWindow.isFocused();
 document.body.style.setProperty('--agent', JSON.stringify(agent.name));
 setZoom(zoom);
 toggleSidebar(store.get('no-sidebar', false));

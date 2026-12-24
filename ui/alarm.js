@@ -9,22 +9,31 @@ export function asksUser(text) {
   return /\?[\s"'”’)*_`]*$/.test(last) || /\?/.test(last.split('\n').pop());
 }
 
-export function alarm({ setting, failed }) {
-  let sound = null, ringing = false, focused = true;
+export function alarm({ setting, failed, present }) {
+  let sound = null, playing = null, ringing = false;
   // Sesi yang masih menunggu pengguna; alarm berbunyi selama daftar ini berisi dan Duet tidak dilihat.
   const waiting = new Set();
 
-  async function sing(kind, ringtone = setting('ringtone')) {
+  /** Memutar satu suara, menggantikan yang sedang berbunyi. Hasilnya panjang suaranya dalam detik. */
+  async function sing(kind, id = setting(kind)) {
     sound ??= new AudioContext();
+    playing?.stop();
+    playing = null;
     // Tanpa menunggu, awal nada pertama terpotong saat perangkat suara baru dibangunkan.
     await sound.resume();
-    play(sound, kind, ringtone, setting('volume'));
+    const now = await play(sound, kind, id, setting('volume'));
+    playing?.stop();
+    playing = now;
+    return now.length;
   }
-  const urgentSound = () => setting('sound') && sing('urgent'), doneSound = () => setting('sound') && sing('done');
+  const ring = async (kind) => (setting('sound') ? sing(kind) : 0);
 
   function quiet() {
-    if (ringing) invoke('stop_ring');
+    if (!ringing) return;
     ringing = false;
+    invoke('stop_ring');
+    playing?.stop();
+    playing = null;
   }
 
   function send(s, title, body, urgent) {
@@ -33,30 +42,31 @@ export function alarm({ setting, failed }) {
 
   return {
     /** Agent tidak bisa lanjut tanpa pengguna: bunyi berulang sampai Duet dibuka. */
-    needsUser(s, title, body) {
-      urgentSound();
-      if (focused) return;
+    async needsUser(s, title, body) {
+      if (present()) return ring('urgent');
       waiting.add(s);
       send(s, title, body, true);
-      if (!setting('repeat')) return;
-      // Kejadian baru memulai hitungan lima menit dari awal lagi.
       ringing = true;
-      invoke('start_ring');
+      const length = await ring('urgent');
+      // Selama suaranya disiapkan, pengguna bisa saja sudah kembali.
+      if (!ringing) { playing?.stop(); return; }
+      // Kejadian baru memulai hitungan lima menit dari awal lagi.
+      if (setting('repeat') && length) invoke('start_ring', { seconds: length + 1.5 });
     },
-    /** Tugas selesai: bunyi sekali. */
+    /** Tugas selesai: bunyi sekali, dan tidak memotong alarm yang sedang berbunyi. */
     finished(s, title, body) {
-      doneSound();
-      if (!focused) send(s, title, body, false);
+      if (!ringing) ring('done');
+      if (!present()) send(s, title, body, false);
     },
     answered(s) { waiting.delete(s); if (!waiting.size) quiet(); },
-    focus(now) {
-      focused = now;
-      if (!now) return;
+    /** Pengguna kembali ke Duet. */
+    back() {
+      if (!waiting.size) return;
       waiting.clear();
       quiet();
       invoke('calm');
     },
-    ring() { if (ringing) urgentSound(); },
+    ring() { if (ringing) ring('urgent'); },
     preview: sing,
   };
 }

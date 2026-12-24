@@ -5,23 +5,23 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WebviewWindow};
 
-const REPEAT: Duration = Duration::from_secs(4);
 /// Alarm berhenti sendiri setelah sekitar lima menit.
-const RINGS: u32 = 75;
+const GIVE_UP: f64 = 300.0;
 
 /// Nomor alarm yang sedang berbunyi; alarm lama berhenti begitu nomornya berubah.
 #[derive(Default)]
 pub struct Alarm(Arc<AtomicU32>);
 
-/// Meminta tampilan berbunyi berkala. Waktunya dihitung di sini karena timer di jendela yang
+/// Meminta tampilan berbunyi setiap `seconds` detik. Waktunya dihitung di sini karena timer di jendela yang
 /// diperkecil diperlambat sampai sekali semenit.
 #[tauri::command]
-pub fn start_ring(app: AppHandle, alarm: State<'_, Alarm>) {
+pub fn start_ring(app: AppHandle, alarm: State<'_, Alarm>, seconds: f64) {
+    let seconds = seconds.clamp(4.0, 60.0);
     let current = alarm.0.clone();
     let mine = current.fetch_add(1, Ordering::Relaxed) + 1;
     tauri::async_runtime::spawn(async move {
-        for _ in 0..RINGS {
-            tokio::time::sleep(REPEAT).await;
+        for _ in 0..(GIVE_UP / seconds) as u32 {
+            tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
             if current.load(Ordering::Relaxed) != mine || app.emit("ring", ()).is_err() {
                 break;
             }

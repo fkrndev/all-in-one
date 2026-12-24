@@ -27,7 +27,7 @@ export async function start(name) {
     },
     async run(steps) {
       let code = 0;
-      try { await w.until('siap', `!${id('input')}.disabled && !!document.querySelector('#options .model')`); await steps(); } catch (e) { code = 1; console.log(String(e.message)); await w.shot('gagal-' + name.replace(/ /g, '')); }
+      try { await w.until('senyap', `(['volume', 'toast'].forEach((k) => localStorage.setItem('notify-' + k, k === 'volume' ? '0' : 'false')), true)`); await w.until('siap', `!${id('input')}.disabled && !!document.querySelector('#options .model')`); await steps(); } catch (e) { code = 1; console.log(String(e.message)); await w.shot('gagal-' + name.replace(/ /g, '')); }
       if (!await w.js(h.idle)) { await w.js(`${id('input')}.value=''; ${id('send')}.click()`); await new Promise((r) => setTimeout(r, 1500)); }
       console.log('sisa sesi tes:', await h.clean().catch((e) => e.message), '| galat konsol:', w.errors, '| keluar', await w.close());
       process.exit(code || w.errors.length);
