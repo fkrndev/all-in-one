@@ -26,7 +26,7 @@ pub struct Servers {
 }
 
 /// Menghapus komentar `//` dan `/* */` di luar teks, karena berkas ini boleh berkomentar.
-fn plain_json(text: &str) -> String {
+pub fn plain_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
     let mut inside = false;

@@ -17,6 +17,7 @@ import { pullWatch } from './pulls.js';
 import { card as reviewCard, fixText, parse as parseReview, request as reviewRequest } from './review.js';
 import { environment } from './environment.js';
 import { page } from './pages.js';
+import { rulesPage } from './rules.js';
 import { terminals } from './terminal.js';
 import { sidePanel } from './side.js';
 import { taskView } from './taskview.js';
@@ -24,7 +25,7 @@ import { track, end, report, describe, wakesItself } from './tasks.js';
 import { category } from './summary.js';
 import { ownerOf, trackAgent } from './subagents.js';
 import { sideChat, RECAP } from './sidechat.js';
-import { usageView, isReport } from './usage.js';
+import { usageView, usageCard, isReport } from './usage.js';
 import { agents, agentOf, agentsOf, otherThan, outOfQuota } from './agents.js';
 import { contextOf, sessionOf, limitsOf, freshen, resetText, limitText, connectorsOf, accountOf } from './claude.js';
 import { alarm, asksUser } from './alarm.js';
@@ -687,6 +688,13 @@ async function reconnected() {
 
 function openPage(kind) {
   guard(async () => {
+    if (kind === 'permissions' || kind === 'hooks') {
+      if (!folder()) throw 'Open a project folder first.';
+      const agent = current ? agentOf(current) : chosen(), top = scroll.scrollTop, again = scroll.querySelector('.rule, .page-head'), node = await rulesPage(kind, { agent, cwd: current?.cwd ?? folder(), guard, reload: () => openPage(kind) });
+      scroll.replaceChildren(node);
+      scroll.scrollTop = again ? top : 0;
+      return;
+    }
     scroll.replaceChildren(waitScreen('Loading…'));
     const node = await page(kind, {
       guard, removed: reconnected, added: reconnected, signIn: env.signIn, signedIn: (name) => env.needsSignIn(name, false), changed: () => env.loadConnectors().then(() => env.draw(current)),
@@ -962,11 +970,11 @@ function draw() {
   $('where-name').textContent = s?.branch || s?.apart ? 'Worktree' : 'Local';
   $('where').disabled = !s?.empty;
   $('where').title = s?.branch ? `In its own worktree, on ${s.branch}` : s?.empty ? 'Choose where this session works' : 'Works in the project folder';
-  $('usage').hidden = !s?.usage?.size;
-  if (s?.usage?.size) {
-    const percent = Math.round((s.usage.used / s.usage.size) * 100);
+  $('usage').hidden = !s?.usage?.size && !(s && plan(s).limits.length);
+  if (!$('usage').hidden) {
+    const percent = s.usage?.size ? Math.round((s.usage.used / s.usage.size) * 100) : 0;
     $('usage').style.setProperty('--used', `${percent}%`);
-    $('usage').title = $('usage').ariaLabel = `${percent}% of context used`;
+    $('usage').ariaLabel = `${percent}% of context used. Open usage`;
   }
   $('queue').hidden = !s?.queue.length;
   $('queue').replaceChildren(...queueRows(s));
@@ -1850,7 +1858,7 @@ const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: openSettings }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
-  { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, '-',
+  { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, '-',
   { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
 
 $('new').onclick = () => startIn(folder());
@@ -1882,6 +1890,7 @@ $('share').onclick = () => {
       if (await confirmAction('Share this session?', 'Devin uploads the conversation and people in your Devin team can open it.', 'Share')) deliver(s, { text: '/share', blocks: [{ type: 'text', text: '/share' }] });
     } }])]);
 };
+usageCard({ ring: $('usage'), open: () => dock.open('usage'), read: () => ({ ...plan(current), title: ['Plan usage limits', accounts.get(agentOf(current).id)?.plan].filter(Boolean).join(' · '), used: current?.usage?.size ? current.usage : null }) });
 $('attach').onclick = () => menu($('attach'), [
   { label: 'Add files or photos', icon: 'plus', run: async () => box.addPaths(await invoke('pick_files')) },
   { label: 'Mention a file', icon: 'note', run: () => box.start('@') },

@@ -1,5 +1,6 @@
 // Tab "Usage": pemakaian konteks dan token sesi ini, dari perintah Devin yang tidak memakai model.
 import { el, markdown } from './render.js';
+import { icon } from './icons.js';
 
 const NAMES = { systemPrompt: 'System prompt', tools: 'Tools', messages: 'Messages', files: 'Files', rules: 'Rules', skills: 'Skills' };
 const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
@@ -20,6 +21,48 @@ export function totals(requests) {
     for (const d of r.responseDimensions ?? []) if (NAME[d.uid]) sum[NAME[d.uid]] += d.kind?.value ?? 0;
   }
   return sum;
+}
+
+/** Seberapa jauh periodenya sudah berjalan, dalam persen; dibandingkan dengan pemakaiannya terlihat apakah terlalu cepat. */
+export function elapsedShare({ kind, resets }, now = Date.now()) {
+  const span = /^(session|five_hour)$/.test(kind) ? 5 * 3600_000 : /^(weekly|seven)/.test(kind) ? 7 * 86_400_000 : 0, left = resets - now;
+  return span && resets && left > 0 && left <= span ? Math.round((1 - left / span) * 100) : null;
+}
+
+const quotaBar = (x) => {
+  const past = elapsedShare(x), bar = el('div', { className: `quota ${x.percent >= 90 ? 'full' : x.percent >= 75 ? 'high' : ''}` }, el('i'));
+  bar.firstChild.style.width = `${Math.min(100, x.percent)}%`;
+  if (past !== null) { const tick = el('b', { title: `${past}% of this period has passed` }); tick.style.left = `${past}%`; bar.append(tick); }
+  return bar;
+};
+
+/** Kotak kecil di atas lingkaran pemakaian. `read()` mengembalikan { title, used, limits, link }. */
+export function usageCard({ ring, read, open }) {
+  const card = el('div', { id: 'usage-card', popover: 'manual' });
+  let timer = null;
+  const draw = () => {
+    const { title, used, limits, link } = read(), all = el('button', { type: 'button', className: 'link', onclick: () => { hide(); open(); } }, 'See all', icon('right'));
+    const row = (name, note, value) => el('div', { className: 'usage-row' }, el('strong', { textContent: name }), el('small', { textContent: note }), el('small', { textContent: value }));
+    card.replaceChildren(el('div', { className: 'usage-head' }, el('span', { textContent: title }), all),
+      ...limits.flatMap((x) => [row(x.name, x.reset && x.reset[0].toUpperCase() + x.reset.slice(1), `${x.percent}%`), quotaBar(x)]),
+      ...(used ? [row('Context', `${short(used.used)} of ${short(used.size)} tokens`, `${Math.round((used.used / used.size) * 100)}%`), quotaBar({ percent: (used.used / used.size) * 100 })] : []),
+      ...(link ? [el('p', {}, `${link.text} `, ...(link.url ? [el('a', { href: link.url, textContent: link.label })] : []))] : []));
+  };
+  function show() {
+    clearTimeout(timer);
+    draw();
+    if (!card.matches(':popover-open')) card.showPopover({ source: ring });
+    const r = ring.getBoundingClientRect(), c = card.getBoundingClientRect();
+    card.style.left = `${Math.max(8, Math.min(r.right - c.width + 12, innerWidth - c.width - 8))}px`;
+    card.style.top = `${Math.max(8, r.top - c.height - 10)}px`;
+  }
+  function hide() { clearTimeout(timer); if (card.matches(':popover-open')) card.hidePopover(); }
+  const later = (run, ms) => () => { clearTimeout(timer); timer = setTimeout(run, ms); };
+  for (const x of [ring, card]) { x.onpointerenter = x === ring ? later(show, 150) : () => clearTimeout(timer); x.onpointerleave = later(hide, 250); }
+  ring.onfocus = () => { if (ring.matches(':focus-visible')) show(); };
+  ring.onblur = later(hide, 250);
+  ring.onclick = () => { hide(); open(); };
+  document.body.append(card);
 }
 
 export function usageView({ ask, plan }) {
@@ -49,9 +92,7 @@ export function usageView({ ask, plan }) {
   function quota(s) {
     const { limits, link } = plan(s);
     return [el('h2', { textContent: 'Plan' }), ...limits.flatMap((x) => {
-      const bar = el('div', { className: `quota ${x.percent >= 90 ? 'full' : x.percent >= 75 ? 'high' : ''}` }, el('i'));
-      bar.firstChild.style.width = `${Math.min(100, x.percent)}%`;
-      return [el('div', { className: 'usage-row' }, el('span', { textContent: x.name }), el('small', { textContent: `${x.percent}% used · ${x.reset}` })), bar];
+      return [el('div', { className: 'usage-row' }, el('span', { textContent: x.name }), el('small', { textContent: `${x.percent}% used · ${x.reset}` })), quotaBar(x)];
     }), ...(link ? [el('p', {}, `${link.text} `, el('a', { href: link.url, textContent: link.label }))] : [])];
   }
 
