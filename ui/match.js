@@ -1,9 +1,9 @@
 // Fungsi murni untuk saran perintah dan sebutan file.
 
-/** Alat peta kode yang hanya membaca, menurut judul langkah Devin. Judul lain, atau perintah, tetap ditanyakan. */
-export function isMapLookup(title, kind, harmless = []) {
-  const tool = /^Calling (\w+) from code-map$/.exec(title ?? '')?.[1];
-  return Boolean(tool) && harmless.includes(tool) && !['execute', 'edit', 'delete', 'move'].includes(kind);
+/** Alat bawaan aplikasi yang tidak perlu izin, menurut judul langkah Devin. `free`: nama alat per server. Judul lain, atau perintah, tetap ditanyakan. */
+export function isOwnTool(title, kind, free) {
+  const [, tool, server] = /^Calling (\w+) from ([\w-]+)$/.exec(title ?? '') ?? [];
+  return Boolean(tool) && Object.hasOwn(free, server) && free[server].includes(tool) && !['execute', 'edit', 'delete', 'move'].includes(kind);
 }
 
 /** Saran apa yang cocok dengan posisi kursor, atau null. */

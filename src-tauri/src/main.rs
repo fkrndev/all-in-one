@@ -8,6 +8,8 @@ mod dictation;
 mod git;
 mod handoff;
 mod notify;
+mod preview;
+mod servers;
 mod snapshot;
 mod terminal;
 mod workspace;
@@ -86,7 +88,7 @@ impl Devin {
     /// Riwayat satu sesi beserta jawaban `session/load`. Sesinya sekaligus siap dipakai.
     async fn replay(&self, app: &AppHandle, session: &str, cwd: &Value, folders: &Value) -> Result<(Vec<Value>, Value), String> {
         self.1.lock().unwrap().insert(session.to_owned(), Vec::new());
-        let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": code_map::for_devin(app), "additionalDirectories": folders });
+        let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers::for_devin(app, cwd.as_str().unwrap_or_default()).await, "additionalDirectories": folders });
         let answer = self.request(app, "session/load", params).await;
         let history = self.1.lock().unwrap().remove(session).unwrap_or_default();
         Ok((history, answer?))
@@ -291,7 +293,7 @@ async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, 
     if agent == "claude" {
         return claude.create(&app, &cwd, "", Vec::new()).await;
     }
-    devin.request(&app, "session/new", json!({ "cwd": cwd, "mcpServers": code_map::for_devin(&app) })).await
+    devin.request(&app, "session/new", json!({ "cwd": cwd, "mcpServers": servers::for_devin(&app, &cwd).await })).await
 }
 
 #[tauri::command]
@@ -299,7 +301,7 @@ async fn load_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_,
     if let Some(id) = own(&session) {
         return claude.load(&app, id).await;
     }
-    let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": code_map::for_devin(&app), "additionalDirectories": folders });
+    let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers::for_devin(&app, &cwd).await, "additionalDirectories": folders });
     devin.request(&app, "session/load", params).await
 }
 
@@ -400,6 +402,9 @@ async fn answer_question(devin: State<'_, Devin>, claude: State<'_, Sessions>, s
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(preview::FLAG) {
+        return preview::serve();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -410,11 +415,12 @@ fn main() {
         .manage(notify::Alarm::default())
         .manage(dictation::Dictation::default())
         .manage(code_map::CodeMap::default())
+        .manage(preview::Preview::default())
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
+            preview::start_preview, preview::preview_for_agents, preview::preview_reply, code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, sign_in_connector, kill_task,
@@ -427,6 +433,7 @@ fn main() {
                 app.state::<terminal::Terminals>().close_all();
                 tauri::async_runtime::block_on(async {
                     app.state::<dictation::Dictation>().close().await;
+                    app.state::<preview::Preview>().close().await;
                     app.state::<Sessions>().close_all().await;
                     if let Some(agent) = app.state::<Devin>().0.lock().await.take() {
                         agent.stop().await;

@@ -4,7 +4,8 @@ import { menu, askText, confirmAction, searchDialog } from './ui.js';
 import { sidebar, folderName } from './sidebar.js';
 import { chat } from './chat.js';
 import { composer } from './composer.js';
-import { mention, isMapLookup } from './match.js';
+import { mention, isOwnTool } from './match.js';
+import { previews, TOOLS as PREVIEW_TOOLS } from './preview.js';
 import { changesPanel } from './changes.js';
 import { environment } from './environment.js';
 import { page } from './pages.js';
@@ -105,7 +106,18 @@ const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ k
 const sidePage = sideChat({ talk, view: subview, send: (s, text) => invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true }) });
 const changes = changesPanel({ panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
   send: (text) => { const s = current; if (!s) return; guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }); }, found: (git) => { env.setGit(git); env.draw(current); } });
+function agentPreview() { return store.get('agent-preview', true); }
+const browser = previews({
+  guard, folder: () => current?.cwd, toChat: (text) => { if (current) box.insert(text); }, addImage: (image) => { if (current) box.addImage(image); }, openUrl: (url) => invoke('open_url', { url }),
+  reveal: (cwd) => { if (current?.cwd.toLowerCase() === cwd.toLowerCase()) dock.open('preview'); },
+  approve(key, host) {
+    const s = [...sessions.values()].find((x) => x.busy && x.cwd.toLowerCase() === key) ?? current, who = s ? agentOf(s).name : 'The agent';
+    if (s) bell.needsUser(s, `${who} wants to open a website`, host);
+    return confirmAction(`Let ${who} use ${host}?`, `${who} can then open this site in the Preview panel, read it, click and type there. The preview has its own profile, so you are not signed in to anything unless you signed in there.`, 'Allow', false).finally(() => { if (s) bell.answered(s); });
+  },
+});
 const dock = sidePanel({
+  preview: (cwd) => browser.tab(cwd),
   node: $('side'), views: { changes: { node: changesNode, refresh: () => changes.refresh() }, tasks: { node: taskPage.node, refresh: () => taskPage.draw(current) }, side: { node: sidePage.node, refresh: () => { sidePage.draw(current); sidePage.focus(); } }, usage: { node: usagePage.node, refresh: () => usagePage.refresh(current) } }, folder: () => current?.cwd, guard,
   mention: (path) => { if (current) box.insert(`${mention(path)} `); }, openTerminal: () => shells.toggle(true),
   shown: () => panel('side'), hide: () => panel(null),
@@ -367,7 +379,7 @@ function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -1024,7 +1036,7 @@ await listen('permission', ({ payload: { id, params } }) => {
   }
   // Judulnya biasanya sudah datang bersama langkahnya, bukan bersama permintaan izinnya.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
-  if (once && !command && codeMap.on && isMapLookup(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, codeMap.harmless)) return reply(once.optionId);
+  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [] })) return reply(once.optionId);
   talk.ask(s, id, params, reply, (text) => runEdited(s, text));
   bell.needsUser(s, `${agentOf(s).name} needs your permission`, command ? `Run: ${command}` : s.title);
   refresh();
@@ -1096,6 +1108,7 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { const s = sessions.get(payload); if (s) select(s); });
 
+await listen('preview-call', ({ payload }) => browser.answer(payload));
 await listen('code-map', ({ payload }) => mapped(payload));
 
 await listen('terminal-exit', ({ payload: [id, code] }) => shells.ended(id, code));
@@ -1200,6 +1213,7 @@ document.addEventListener('click', (e) => {
 focused = await appWindow.isFocused();
 // Sebelum sesi pertama dibuat, supaya sesi itu sudah membawanya.
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
+await invoke('preview_for_agents', { on: agentPreview() });
 setZoom(zoom);
 toggleSidebar(store.get('no-sidebar', false));
 panel(store.get('panel', 'environment'));

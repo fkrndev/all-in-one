@@ -5,7 +5,6 @@
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,9 +15,9 @@ const VERSION: &str = "0.13.0";
 const ARCHIVE: &str = "codebase-memory-mcp-windows-amd64.zip";
 const CHECKSUM: &str = "8b73424bf60e94f74ab8a87476d69f999c6285400ef9e3e42cf391e7ad5f5f1e";
 const PROGRAM: &str = "codebase-memory-mcp.exe";
-const SERVER: &str = "code-map";
+pub const SERVER: &str = "code-map";
 /// Hanya membaca, atau hanya menulis ke indeksnya sendiri, jadi tidak perlu ditanyakan setiap kali.
-const HARMLESS: [&str; 13] = [
+pub const HARMLESS: [&str; 13] = [
     "index_repository", "index_status", "list_projects", "search_graph", "search_code", "query_graph", "trace_path",
     "get_code_snippet", "get_file_outline", "get_graph_schema", "get_architecture", "check_index_coverage", "detect_changes",
 ];
@@ -69,32 +68,9 @@ fn environment(app: &AppHandle) -> Result<Vec<(&'static str, String)>, String> {
 }
 
 /// Program dan lingkungannya, kalau dinyalakan dan sudah terpasang.
-fn ready(app: &AppHandle) -> Option<(PathBuf, Vec<(&'static str, String)>)> {
+pub fn ready(app: &AppHandle) -> Option<(PathBuf, Vec<(&'static str, String)>)> {
     let program = program(app).ok().filter(|path| path.is_file())?;
     app.state::<CodeMap>().on.load(Ordering::Relaxed).then(|| environment(app).ok()).flatten().map(|environment| (program, environment))
-}
-
-/// Daftar server untuk `session/new` dan `session/load` Devin.
-pub fn for_devin(app: &AppHandle) -> Value {
-    let Some((program, environment)) = ready(app) else { return json!([]) };
-    let environment: Vec<_> = environment.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect();
-    json!([{ "name": SERVER, "command": program, "args": [], "env": environment }])
-}
-
-/// Argumen tambahan untuk Claude Code.
-pub fn for_claude(app: &AppHandle) -> Vec<OsString> {
-    let Some((program, environment)) = ready(app) else { return Vec::new() };
-    let environment: serde_json::Map<_, _> = environment.into_iter().map(|(name, value)| (name.to_owned(), value.into())).collect();
-    let config = json!({ "mcpServers": { SERVER: { "command": program, "args": [], "env": environment } } });
-    // Lewat berkas, karena tanda kutip di baris perintah Windows mudah rusak.
-    // Program pengganti saat tes punya berkas sendiri, supaya tidak menimpa milik aplikasi yang sedang dipakai.
-    let name = if std::env::var_os("AIO_CODE_MAP").is_some() { "claude-test.json" } else { "claude.json" };
-    let Ok(path) = data(app).map(|dir| dir.join("code-map").join(name)) else { return Vec::new() };
-    if std::fs::write(&path, config.to_string()).is_err() {
-        return Vec::new();
-    }
-    let allowed = HARMLESS.map(|tool| format!("mcp__{SERVER}__{tool}")).join(",");
-    vec!["--mcp-config".into(), path.into(), "--allowedTools".into(), allowed.into()]
 }
 
 fn report(app: &AppHandle) -> Value {

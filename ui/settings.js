@@ -6,7 +6,7 @@ import { LANGUAGES } from './dictation.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap }) {
+export function settings({ get, set, preview, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -53,6 +53,7 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
     el('h3', { textContent: 'General' }),
     item('Continue when background commands finish', 'Tells Devin the result so it can continue on its own. Each time uses one turn. Claude always does this.', toggle('Continue when background commands finish', continues, setContinues)),
     mapItem,
+    item('Let agents use the preview', 'Agents can open pages in the Preview panel, see them, click and type. Sites other than localhost ask you first. Applies to sessions you open from now on.', toggle('Let agents use the preview', agentPreview, setAgentPreview)),
     item('Dictation language', 'Speak with the microphone button or Ctrl+M. Google Chrome turns your voice into text online.', spoken),
     item('Interface size', 'You can also use Ctrl + and Ctrl −.', size));
 }
