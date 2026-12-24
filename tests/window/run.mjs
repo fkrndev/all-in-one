@@ -2,7 +2,7 @@
 //   node tests/window/run.mjs            semua tes
 //   node tests/window/run.mjs main env   hanya yang disebut
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, copyFileSync, mkdirSync, realpathSync, utimesSync } from 'node:fs';
+import { mkdtempSync, copyFileSync, mkdirSync, realpathSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -26,5 +26,7 @@ for (const name of names) {
     ...(process.env.REAL_CODE_MAP ? {} : { AIO_CODE_MAP: join(root, 'tests/fake-devin.cmd') }), ...(process.env.REAL_CHROME ? {} : { AIO_CHROME: join(root, 'tests/fake-chrome.cmd') }), FAKE_CLAUDE_STATE: join(dir, 'fake-claude.json') };
   if (spawnSync(process.execPath, [join(here, `${name}.mjs`), exe, dir], { stdio: 'inherit', env }).status) failed++;
 }
+// Gambar dan datanya hanya berguna untuk mencari penyebab kegagalan. KEEP=1 menyimpannya juga saat lolos.
+if (!failed && !process.env.KEEP) try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { console.log(`Folder tes tidak terhapus: ${e.message}`); }
 console.log(failed ? `\n${failed} tes gagal. Gambar jendelanya ada di ${dir}` : '\nSemua tes lolos.');
 process.exit(failed ? 1 : 0);
