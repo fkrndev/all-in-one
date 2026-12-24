@@ -1,19 +1,19 @@
-//! Memberi tahu pengguna saat jendela All in One Code tidak sedang dilihat.
+//! Tells the user something while they are not looking at the All in One Code window.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WebviewWindow};
 
-/// Alarm berhenti sendiri setelah sekitar lima menit.
+/// The alarm stops by itself after about five minutes.
 const GIVE_UP: f64 = 300.0;
 
-/// Nomor alarm yang sedang berbunyi; alarm lama berhenti begitu nomornya berubah.
+/// The number of the alarm that is ringing; an older one stops as soon as the number changes.
 #[derive(Default)]
 pub struct Alarm(Arc<AtomicU32>);
 
-/// Meminta tampilan berbunyi setiap `seconds` detik. Waktunya dihitung di sini karena timer di jendela yang
-/// diperkecil diperlambat sampai sekali semenit.
+/// Asks the interface to ring every `seconds` seconds. The time is kept here, because timers in a minimized
+/// window are slowed down to once a minute.
 #[tauri::command]
 pub fn start_ring(app: AppHandle, alarm: State<'_, Alarm>, seconds: f64) {
     let seconds = seconds.clamp(4.0, 60.0);
@@ -34,7 +34,7 @@ pub fn stop_ring(alarm: State<'_, Alarm>) {
     alarm.0.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Notifikasi Windows dan kedipan taskbar. Suaranya dimainkan tampilan, jadi notifikasinya sendiri senyap.
+/// The Windows notification and the flashing taskbar button. The interface plays the sound, so the notification itself is silent.
 #[tauri::command(async)]
 pub fn notify(window: WebviewWindow, session: String, title: String, body: String, urgent: bool, toast: bool) -> Result<(), String> {
     let kind = if urgent { UserAttentionType::Critical } else { UserAttentionType::Informational };
@@ -42,7 +42,7 @@ pub fn notify(window: WebviewWindow, session: String, title: String, body: Strin
     if toast { show(window.app_handle(), session, &title, &body, urgent) } else { Ok(()) }
 }
 
-/// Menghentikan kedipan setelah pengguna kembali.
+/// Stops the flashing once the user is back.
 #[tauri::command]
 pub fn calm(window: WebviewWindow) {
     let _ = window.request_user_attention(None);
@@ -66,7 +66,7 @@ fn show(app: &AppHandle, session: String, title: &str, body: &str, urgent: bool)
         open_session(&app, &session);
         Ok(())
     });
-    // Skenario pengingat tetap di layar sampai ditutup, tapi Windows mensyaratkan sebuah tombol.
+    // The reminder scenario stays on the screen until it is closed, but Windows requires a button for that.
     let toast = if urgent { toast.scenario(Scenario::Reminder).add_button("Open All in One Code", "open") } else { toast };
     toast.show().map_err(|e| format!("Could not show a notification: {e}"))
 }
@@ -76,15 +76,15 @@ fn show(_: &AppHandle, _: String, _: &str, _: &str, _: bool) -> Result<(), Strin
     Ok(())
 }
 
-/// Windows hanya menampilkan notifikasi dari aplikasi yang dikenalnya. Mendaftar di sini membuat
-/// All in One Code muncul dengan nama dan ikonnya sendiri tanpa perlu dipasang lewat installer.
+/// Windows only shows notifications from applications it knows. Registering here makes
+/// All in One Code appear with its own name and icon, without an installer.
 #[cfg(windows)]
 fn register(app: &AppHandle) -> Result<String, Box<dyn std::error::Error>> {
-    // Pengenalnya sengaja tetap memakai nama lama: mengubahnya menghapus pengaturan yang sudah disimpan.
+    // The identifier keeps the old name on purpose: changing it would lose the settings already stored.
     let id = app.config().identifier.clone();
     let folder = app.path().app_local_data_dir()?;
     std::fs::create_dir_all(&folder)?;
-    // Windows mengingat gambar menurut nama berkasnya, jadi ikon baru perlu nama baru.
+    // Windows remembers pictures by file name, so a new icon needs a new name.
     let icon = folder.join("notification-2.png");
     if !icon.is_file() {
         let _ = std::fs::remove_file(folder.join("notification.png"));

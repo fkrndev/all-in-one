@@ -1,4 +1,4 @@
-// Panel terminal di bawah: satu kelompok tab untuk setiap folder proyek.
+// The terminal panel at the bottom: one group of tabs for every project folder.
 import { Terminal } from './vendor/xterm.mjs';
 import { FitAddon } from './vendor/addon-fit.mjs';
 import { el } from './render.js';
@@ -8,8 +8,8 @@ import { icon } from './icons.js';
 const { invoke, Channel } = window.__TAURI__.core;
 
 /**
- * Windows menerjemahkan huruf di luar ASCII menjadi Alt+angka dan kadang membuangnya, misalnya "✓".
- * Mode masukan win32 mengirim hurufnya langsung: turun lalu naik, untuk setiap satuan UTF-16.
+ * Windows translates characters outside ASCII into Alt+digits and sometimes drops them, for example "✓".
+ * The win32 input mode sends the character directly: down and then up, for every UTF-16 unit.
  */
 const direct = (data) => data.replace(/[^\x00-\x7f]/g, (c) => { const u = c.charCodeAt(0); return `\x1b[0;0;${u};1;0;1_\x1b[0;0;${u};0;0;1_`; });
 
@@ -49,7 +49,7 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
       const letter = e.key.toLowerCase();
       if (!e.ctrlKey || e.altKey) return true;
       if (e.key === '`') return false;
-      // Tempel lewat peristiwa bawaan browser; Ctrl+C menyalin hanya kalau ada teks yang dipilih.
+      // Pasting goes through the browser's own event; Ctrl+C only copies when text is selected.
       if (letter === 'v') return false;
       if (letter === 'c' && (e.shiftKey || term.hasSelection())) {
         if (e.type === 'keydown') { e.preventDefault(); clipboard().writeText(term.getSelection()); term.clearSelection(); }
@@ -73,7 +73,7 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
     if (now() === t) term.focus();
   }
 
-  /** Mengirim ketikan satu per satu supaya urutannya tidak tertukar. */
+  /** Sends what is typed one after another, so the order cannot get mixed up. */
   async function send(t) {
     if (t.sending || t.id === null) return;
     t.sending = true;
@@ -130,7 +130,7 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
   }
 
   let lastKey = null;
-  /** Dipanggil saat folder bisa saja berganti; panel yang terbuka selalu berisi terminal folder itu. */
+  /** Called when the folder may have changed; the open panel always holds that folder's terminals. */
   function sync() {
     const k = key();
     if (panel.hidden || !k) return;
@@ -163,7 +163,7 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
   const setHeight = (value) => { panel.style.height = `${Math.max(120, Math.min(value, panel.parentNode.clientHeight * 0.75))}px`; };
   panel.style.height = `${Number(localStorage.getItem('terminal-height')) || 280}px`;
 
-  /** Membuka tab baru yang langsung menjalankan satu perintah. */
+  /** Opens a new tab that runs one command right away. */
   function run(command) {
     if (!folder()) return;
     panel.hidden = false;

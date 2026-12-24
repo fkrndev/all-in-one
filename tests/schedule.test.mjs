@@ -6,7 +6,7 @@ const { slot, due, describe, when, proposal } = await import('../ui/schedule.js'
 const at = (text) => new Date(text).getTime(), task = (more) => ({ on: true, repeat: 'daily', time: '09:00', day: 1, seen: 0, catchUp: true, ...more }), show = (ms) => (ms === null ? null : new Date(ms).toString().slice(0, 21));
 
 test('the nearest slots before and after a moment', () => {
-  // 2026-12-24 adalah hari Kamis.
+  // 2026-12-24 is a Thursday.
   const now = at('2026-12-24T08:30:00'), both = (t, n = now) => [show(slot(t, n, -1)), show(slot(t, n, 1))];
   assert.deepEqual(both(task()), ['Wed Dec 23 2026 09:00', 'Thu Dec 24 2026 09:00']);
   assert.deepEqual(both(task(), at('2026-12-24T09:00:00')), ['Thu Dec 24 2026 09:00', 'Fri Dec 25 2026 09:00']);

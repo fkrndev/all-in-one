@@ -1,5 +1,5 @@
-//! Sesi Claude: satu proses CLI per sesi, dengan catatan percakapan milik aplikasi.
-//! Di tampilan, ID-nya diberi awalan supaya setiap perintah tahu agent mana yang dituju.
+//! Claude sessions: one CLI process per session, with the app's own record of the conversation.
+//! In the interface their IDs carry a prefix, so every command knows which agent is meant.
 
 use acp::Event;
 use claude::store::Store;
@@ -18,7 +18,7 @@ const DEFAULT: &str = "default";
 
 type Answer = Result<Value, String>;
 
-/// UUID sesi kalau sesi ini milik Claude.
+/// The session's UUID when it belongs to Claude.
 pub fn own(session: &str) -> Option<&str> {
     session.strip_prefix(PREFIX)
 }
@@ -31,11 +31,11 @@ pub fn named(id: &str) -> String {
 pub struct Sessions {
     running: Mutex<HashMap<String, Arc<Claude>>>,
     store: OnceLock<Store>,
-    /// Sesi yang dibuat sejak aplikasi dibuka. Belum dipakai bukan berarti sisa, jadi tidak ikut dibersihkan.
+    /// Sessions made since the app opened. Not used yet does not mean left over, so they are not cleaned up.
     made: std::sync::Mutex<HashSet<String>>,
-    /// Minta Claude menebak pesan berikutnya setelah setiap jawaban.
+    /// Ask Claude to guess the next message after each answer.
     pub suggest: AtomicBool,
-    /// Apakah pengguna login dengan langganannya. Diingat supaya CLI tidak ditanya setiap kali sesi dibuka.
+    /// Whether the user is signed in with a subscription. Remembered, so the CLI is not asked for every session.
     own_login: Mutex<Option<bool>>,
 }
 
@@ -57,7 +57,7 @@ impl Sessions {
         Ok(about)
     }
 
-    /// Status akun menurut CLI. Login langganan didahulukan; kunci API di lingkungan hanya dipakai kalau login itu tidak ada.
+    /// The account according to the CLI. A subscription comes first; an API key in the environment is only used without one.
     pub async fn account(&self) -> Result<Value, String> {
         let status = |own_login| async move {
             let text = crate::run_clean(program(), &["auth", "status"], 30, &claude::unwanted(own_login)).await?;
@@ -87,7 +87,7 @@ impl Sessions {
         self.running.lock().await.get(id).filter(|c| !c.client.is_closed()).cloned()
     }
 
-    /// Proses yang hidup untuk sesi ini; dijalankan lagi kalau belum ada atau sudah berhenti.
+    /// The live process of this session; started again when there is none or it has stopped.
     async fn ensure(&self, app: &AppHandle, id: &str) -> Result<Arc<Claude>, String> {
         let place = Place::of(self.store(app)?.about(id)?["cwd"].as_str().unwrap_or_default());
         // The sign-in of this computer says nothing about another one.
@@ -127,8 +127,8 @@ impl Sessions {
             options.extra.push("--prompt-suggestions=true".into());
         }
         let claude = match start(app, &store, id, &options).await {
-            // Pesan pertama yang gagal, misalnya karena belum login, bisa membuat Claude tidak menyimpan sesinya.
-            // Cabangnya ternyata sudah tersimpan oleh percobaan sebelumnya.
+            // A first message that failed, for example without a sign-in, can leave Claude without a stored session.
+            // The branch turns out to have been stored by the attempt before.
             Err(e) if options.from.is_some() && e.contains("already in use") => {
                 (options.from, options.at, options.resume) = (None, None, true);
                 start(app, &store, id, &options).await?
@@ -149,7 +149,7 @@ impl Sessions {
     pub fn list(&self, app: &AppHandle) -> Answer {
         let store = self.store(app)?;
         let (used, empty): (Vec<_>, Vec<_>) = store.list().into_iter().partition(|about| about["started"] == true && about["helper"] != true);
-        // Sesi yang tidak pernah dipakai, misalnya karena aplikasi ditutup, dan sesi pembantu dari agent lain yang sudah selesai.
+        // Sessions never used, for example because the app was closed, and helper sessions of the other agent that are done.
         for about in empty {
             let id = about["id"].as_str().unwrap_or_default();
             if self.made.lock().unwrap().contains(id) {
@@ -168,18 +168,18 @@ impl Sessions {
         Ok(shown.collect())
     }
 
-    /// ID percakapan Claude yang sudah menjadi milik aplikasi ini.
+    /// IDs of Claude conversations that already belong to this app.
     pub fn known(&self, app: &AppHandle) -> Result<HashSet<String>, String> {
         let used = self.store(app)?.list().into_iter().filter(|about| about["started"] == true);
         Ok(used.flat_map(|about| ["id", "native"].map(|key| about[key].as_str().map(str::to_owned))).flatten().collect())
     }
 
-    /// Apakah sesi luar ini belum disentuh di sini, sehingga isinya boleh diambil ulang.
+    /// Whether this outside session is still untouched here, so that its content may be fetched again.
     pub fn refreshable(&self, app: &AppHandle, id: &str) -> Result<bool, String> {
         Ok(self.store(app)?.about(id).map_or(true, |about| about["started"] != true && about["from"] == id && about["at"].is_null()))
     }
 
-    /// Mencatat sesi luar. Pesan pertama di sini melanjutkannya sebagai cabang, jadi yang asli tidak berubah.
+    /// Notes an outside session. The first message sent here continues it as a branch, so the original does not change.
     pub async fn copy_in(&self, app: &AppHandle, id: &str, cwd: &str, title: &str, history: &[Value]) -> Result<(), String> {
         self.close(id).await;
         let store = self.store(app)?;
@@ -190,7 +190,7 @@ impl Sessions {
         store.describe(id, json!({ "cwd": cwd, "title": title, "folders": [], "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false, "native": native, "from": id }))
     }
 
-    /// Dipakai sesi gabungan: catatannya jangan dibuang walaupun belum pernah menerima pesan di sini.
+    /// Used by combined sessions: keep the record even though it never received a message here.
     pub fn keep(&self, app: &AppHandle, id: &str) -> Result<(), String> {
         self.change(app, id, |about| about["started"] = true.into()).map(drop)
     }
@@ -209,7 +209,7 @@ impl Sessions {
         }
     }
 
-    /// Menampilkan lagi percakapan dari catatan aplikasi, lalu menyiapkan prosesnya.
+    /// Shows the conversation again from the app's record, then prepares its process.
     pub async fn load(&self, app: &AppHandle, id: &str) -> Answer {
         let store = self.store(app)?;
         for update in self.history(app, id)? {
@@ -224,14 +224,14 @@ impl Sessions {
         Ok(rewound(self.store(app)?.read(id)?))
     }
 
-    /// Pesan yang bisa dibatalkan atau dicabangkan, dalam bentuk yang sama dengan milik Devin.
+    /// Messages that can be undone or branched from, in the same shape Devin uses.
     fn tell_steps(&self, app: &AppHandle, id: &str) {
         let Ok(history) = self.history(app, id) else { return };
         let steps: Vec<_> = steps(&history).iter().enumerate().map(|(i, step)| json!({ "stepId": step.id, "stepNumber": i + 1, "summary": step.summary })).collect();
         let _ = app.emit("notice", json!({ "name": "revert/stepsUpdated", "params": { "sessionId": format!("{PREFIX}{id}"), "steps": steps } }));
     }
 
-    /// `preview`, `execute`, atau `forkFromStep`, dengan jawaban seperti milik Devin.
+    /// `preview`, `execute` or `forkFromStep`, answered the way Devin does.
     pub async fn revert(&self, app: &AppHandle, id: &str, action: &str, step: &str) -> Answer {
         let history = self.history(app, id)?;
         let found = steps(&history).into_iter().find(|s| s.id == step).ok_or("This message cannot be undone.")?;
@@ -241,7 +241,7 @@ impl Sessions {
         let claude = self.ensure(app, id).await?;
         let rewind = |dry| claude.client.control(json!({ "subtype": "rewind_files", "user_message_id": step, "dry_run": dry }));
         let plan = rewind(true).await?;
-        // Sesi lama yang dibuat sebelum cadangan file dinyalakan: percakapannya saja yang bisa dibatalkan.
+        // An old session from before file backups were turned on: only the conversation can be undone.
         let files = plan["filesChanged"].as_array().cloned().unwrap_or_default();
         if action == "preview" {
             let mut warnings: Vec<_> = history[found.at..]
@@ -266,12 +266,12 @@ impl Sessions {
                 outcomes.push(json!({ "status": "skipped", "path": format!("{} file(s)", done["skippedLinks"]), "reason": "could not be restored safely" }));
             }
         }
-        // Percakapannya dipotong saat prosesnya dibuka lagi.
+        // The conversation is cut when its process opens again.
         self.close(id).await;
         self.store(app)?.append(id, &json!({ "sessionUpdate": "rewind", "to": step }))?;
         self.change(app, id, |about| match &found.before {
             Some(leaf) => about["at"] = leaf.clone().into(),
-            // Tidak ada yang tersisa, jadi Claude mulai dari sesi baru di balik catatan yang sama.
+            // Nothing is left, so Claude starts a new session behind the same record.
             None => {
                 about["native"] = uuid::Uuid::new_v4().to_string().into();
                 about["fresh"] = true.into();
@@ -282,7 +282,7 @@ impl Sessions {
         Ok(json!({ "outcomes": outcomes }))
     }
 
-    /// Sesi baru yang tahu semuanya sampai jawaban untuk pesan ini.
+    /// A new session that knows everything up to the answer to this message.
     fn fork(&self, app: &AppHandle, id: &str, history: &[Value], step: &Step) -> Answer {
         let store = self.store(app)?;
         let end = history[step.at..].iter().position(|u| u["sessionUpdate"] == "turn_end").map(|i| step.at + i).ok_or("Wait until Claude is done.")?;
@@ -303,7 +303,7 @@ impl Sessions {
         Ok(json!({ "forkedSessionId": format!("{PREFIX}{new}") }))
     }
 
-    /// Untuk sesi gabungan: riwayatnya dikembalikan, bukan dikirim ke tampilan.
+    /// For combined sessions: the history is returned instead of sent to the interface.
     pub async fn reopen(&self, app: &AppHandle, id: &str, list: Vec<String>) -> Result<(Vec<Value>, Value), String> {
         if folders(&self.store(app)?.about(id)?) != list {
             self.set_folders(app, id, list).await?;
@@ -333,7 +333,7 @@ impl Sessions {
         self.tell_steps(app, id);
         let reason = answer.map_err(explain)?;
         if ["at", "from", "fresh"].iter().any(|key| !about[*key].is_null() && about[*key] != false) {
-            // Potongan atau cabangnya sekarang sudah menjadi percakapan yang tersimpan.
+            // The cut or the branch is now a stored conversation of its own.
             self.change(app, id, |about| {
                 about["at"] = Value::Null;
                 about["from"] = Value::Null;
@@ -357,7 +357,7 @@ impl Sessions {
         Ok(json!({ "configOptions": options(&about, &claude.hello) }))
     }
 
-    /// Mode bisa berubah dari dalam, misalnya setelah rencana disetujui.
+    /// The mode can change from within, for example once a plan is approved.
     pub async fn mode_changed(&self, app: &AppHandle, id: &str, mode: &str) {
         let Some(claude) = self.live(id).await else { return };
         if let Ok(about) = self.change(app, id, |about| about["mode"] = mode.into()) {
@@ -366,7 +366,7 @@ impl Sessions {
         }
     }
 
-    /// Folder tambahan hanya bisa diatur saat prosesnya mulai, jadi prosesnya diganti.
+    /// Extra folders can only be set when the process starts, so the process is replaced.
     pub async fn set_folders(&self, app: &AppHandle, id: &str, list: Vec<String>) -> Result<(), String> {
         self.change(app, id, |about| about["folders"] = list.into())?;
         self.close(id).await;
@@ -381,8 +381,8 @@ impl Sessions {
         Ok(Value::Null)
     }
 
-    /// Menghapus sesinya di sini beserta catatan yang disimpan Claude Code untuknya. `left` berisi alasannya kalau yang
-    /// kedua gagal; sesi asli dari Claude Desktop tidak ikut dihapus.
+    /// Deletes the session here, and the copy Claude Code keeps of it. `left` holds the reason when the
+    /// second part fails; an original from Claude Desktop is not deleted.
     pub async fn delete(&self, app: &AppHandle, id: &str) -> Answer {
         self.close(id).await;
         let store = self.store(app)?;
@@ -392,7 +392,7 @@ impl Sessions {
             return Ok(json!({}));
         }
         let native = about["native"].as_str();
-        // Tanpa tanda `own`, ID-nya bisa saja milik sesi Claude Desktop yang dilanjutkan di sini.
+        // Without the mark `own`, the ID may be that of a Claude Desktop session continued here.
         let mine = (about["own"] == true || native.is_none()).then_some(id);
         let cwd = about["cwd"].as_str().unwrap_or_default();
         let mut left = Value::Null;
@@ -413,7 +413,7 @@ impl Sessions {
         Ok(json!({ "left": left }))
     }
 
-    /// Salinan sementara dari sesi luar yang hanya pernah dibuka.
+    /// A temporary copy of an outside session that was only ever looked at.
     pub async fn forget_copy(&self, app: &AppHandle, id: &str) -> Result<(), String> {
         self.close(id).await;
         self.store(app)?.delete(id)
@@ -447,7 +447,7 @@ impl Sessions {
     }
 
     pub async fn close_all(&self) {
-        // Akunnya mungkin baru berganti.
+        // The account may just have changed.
         *self.own_login.lock().await = None;
         let all: Vec<_> = self.running.lock().await.drain().map(|(_, claude)| claude).collect();
         for claude in &all {
@@ -464,7 +464,7 @@ pub enum Reply {
     Question(Value),
 }
 
-/// Catatan tidak pernah ditimpa: yang dibatalkan hanya ditandai, lalu dilewati saat dibaca.
+/// The record is never overwritten: what was undone is only marked, and skipped when reading.
 fn rewound(updates: Vec<Value>) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::with_capacity(updates.len());
     for update in updates {
@@ -477,7 +477,7 @@ fn rewound(updates: Vec<Value>) -> Vec<Value> {
     out
 }
 
-/// ID pesan pengguna.
+/// The ID of a user message.
 fn mark(update: &Value) -> Option<&str> {
     update["_meta"]["cognition.ai/clientMessageId"].as_str().filter(|_| update["sessionUpdate"] == "user_message_chunk")
 }
@@ -485,12 +485,12 @@ fn mark(update: &Value) -> Option<&str> {
 struct Step {
     id: String,
     summary: String,
-    /// Letaknya di catatan, dan pesan terakhir Claude sebelum pesan ini.
+    /// Its place in the record, and Claude's last message before it.
     at: usize,
     before: Option<String>,
 }
 
-/// Pesan yang memulai giliran. Pesan susulan di tengah giliran tidak punya titik potong sendiri.
+/// Messages that start a turn. A message sent during a turn has no cutting point of its own.
 fn steps(history: &[Value]) -> Vec<Step> {
     let (mut out, mut idle, mut leaf) = (Vec::<Step>::new(), true, None);
     for (at, update) in history.iter().enumerate() {
@@ -526,7 +526,7 @@ async fn start(app: &AppHandle, store: &Store, id: &str, options: &Options) -> R
     Claude::start(program(), &session, options, on_event, on_record).await
 }
 
-/// `AIO_CLAUDE`, lalu PATH, lalu lokasi pemasangan bawaan.
+/// `AIO_CLAUDE`, then PATH, then the default install location.
 pub fn program() -> PathBuf {
     if let Some(path) = std::env::var_os("AIO_CLAUDE") {
         return path.into();
@@ -553,7 +553,7 @@ fn explain(error: String) -> String {
     }
 }
 
-/// Blok ACP menjadi isi pesan Claude. Berkas yang ditautkan disebut dengan jalurnya, dan Claude membacanya sendiri.
+/// ACP blocks as the content of a Claude message. Linked files are named by path, and Claude reads them itself.
 fn content(blocks: &[Value]) -> Value {
     let mut out = Vec::new();
     let mut files = Vec::new();
@@ -584,7 +584,7 @@ fn path(uri: &str) -> String {
     if path.as_bytes().get(1) == Some(&b':') { path } else { format!("/{}", path.trim_start_matches('/')) }
 }
 
-/// Pilihan mode, model, dan effort, dalam bentuk yang sama dengan milik Devin.
+/// The mode, model and effort choices, in the same shape Devin uses.
 fn options(about: &Value, hello: &Value) -> Value {
     let choice = |value: &str, name: &str, description: &str| json!({ "value": value, "name": name, "description": description });
     let modes = [

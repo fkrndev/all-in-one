@@ -1,4 +1,4 @@
-// Agent SDK tiruan: hanya tiga fungsi yang dipakai aplikasi, dengan bentuk dari definisi resminya (0.3.357).
+// A stand-in for the Agent SDK: only the three functions the app uses, in the shape of the official definitions (0.3.357).
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const all = () => { const file = process.env.FAKE_SDK_STATE; return file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []; };

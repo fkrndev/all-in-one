@@ -1,4 +1,4 @@
-// Tab "Side chat": pertanyaan sampingan yang memakai konteks percakapan tanpa masuk ke dalamnya.
+// The "Side chat" tab: side questions that use the conversation's context without entering it.
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { agentOf } from './agents.js';
@@ -21,7 +21,7 @@ export function sideChat({ talk, view, send }) {
     bottom();
   }
 
-  /** `shown`: yang tampil sebagai pertanyaan, kalau berbeda dari yang dikirim. */
+  /** `shown`: what appears as the question, when that differs from what is sent. */
   async function ask(s, text, shown = text) {
     s.side ??= view(s.cwd);
     current = null;

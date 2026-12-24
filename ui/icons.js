@@ -1,4 +1,4 @@
-// Ikon garis 16×16 yang digambar sendiri.
+// 16×16 line icons, drawn for this app.
 const SHAPES = {
   plus: 'M8 3v10M3 8h10', search: 'M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9ZM10.3 10.3l3.2 3.2',
   folder: 'M2 12.5v-9h4l1.5 2H14v7H2Z', skill: 'M3 2.5h3v11H3zM6 2.5h3v11H6zM10 3.2l2.8-.7 1.7 10.3-2.8.7z',

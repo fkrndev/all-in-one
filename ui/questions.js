@@ -1,9 +1,9 @@
-// Pertanyaan dari agent (ACP `elicitation/create`): dari skema menjadi kartu, lalu menjadi jawaban.
+// Questions from agents (ACP `elicitation/create`): from a schema to a card, and then to an answer.
 import { el } from './render.js';
 
 const option = (o) => (typeof o === 'object' ? { value: o.const, label: o.title ?? o.const, detail: o.description ?? '' } : { value: o, label: o, detail: '' });
 
-/** Isian dari skema: { name, kind: 'choice' | 'text' | 'number' | 'boolean', multi, title, detail, options, required, ... }. */
+/** Fields from the schema: { name, kind: 'choice' | 'text' | 'number' | 'boolean', multi, title, detail, options, required, ... }. */
 export function fields(schema) {
   const required = new Set(schema?.required ?? []);
   return Object.entries(schema?.properties ?? {}).map(([name, p]) => {
@@ -16,7 +16,7 @@ export function fields(schema) {
   });
 }
 
-/** Jawaban siap kirim, atau null kalau masih ada yang wajib atau tidak sah. `values`: nama → nilai mentah. */
+/** The answer ready to send, or null while something required is missing or invalid. `values`: name → raw value. */
 export function collect(list, values) {
   const content = {};
   for (const f of list) {
@@ -36,7 +36,7 @@ export function collect(list, values) {
   return content;
 }
 
-/** Jawaban dalam satu baris untuk percakapan. */
+/** The answer in one line for the conversation. */
 export function describeAnswer(list, content) {
   return list.filter((f) => f.name in content).map((f) => {
     const name = (v) => f.options.find((o) => o.value === v)?.label ?? (v === true ? 'Yes' : v === false ? 'No' : String(v));

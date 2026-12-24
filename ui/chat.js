@@ -1,4 +1,4 @@
-// Menggambar percakapan satu sesi. Semua fungsi menerima sesi `s` dengan `s.log` sebagai wadahnya.
+// Draws the conversation of one session. All functions take the session `s`, with `s.log` as its container.
 import { el, markdown, markdownInto, diffView } from './render.js';
 import { icon } from './icons.js';
 import { langOf } from './highlight.js';
@@ -13,7 +13,7 @@ const DONE = new Set(['completed', 'failed', 'stopped']);
 
 const plain = (text) => text.replace(/\s+/g, ' ').trim();
 
-/** `scroller(s)`: wadah gulir tempat sesi ini sedang terlihat, atau `null`. `expanded()`: langkah-langkahnya langsung terbuka. */
+/** `scroller(s)`: the scrolling element where this session is visible, or `null`. `expanded()`: steps start unfolded. */
 export function chat({ openSession = () => {}, scroller, expanded = () => false, watched, answered, fork, revert, restore }) {
   function reset(s) {
     s.log ??= el('div', { className: 'log' });
@@ -21,7 +21,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     s.log.replaceChildren();
   }
 
-  /** Mengubah isi tanpa menggeser layar kalau pengguna sedang membaca ke atas. */
+  /** Changes content without moving the screen while the user reads further up. */
   function edit(s, change) {
     const scroll = scroller(s), follow = scroll && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
     change();
@@ -30,7 +30,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
 
   const split = (s) => { s.block = null; s.group = null; };
   const add = (s, node) => edit(s, () => {
-    // Garis "New" di atas hal pertama yang muncul selagi pengguna tidak melihat sesi ini.
+    // The "New" line above the first thing that appears while the user is not looking at this session.
     if (!s.marker && !s.loading && !s.helperOf && !watched(s) && node.matches('.agent, .group, .ask')) {
       s.marker = el('div', { className: 'new', role: 'separator' }, el('span', { textContent: 'New' }));
       s.log.append(s.marker);
@@ -38,19 +38,19 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     s.log.append(node);
     if (!s.loading && scroller(s)) node.classList.add('enter');
   });
-  /** Menyisipkan sesuatu yang baru siap setelah hal lain mungkin sudah menyusul di bawahnya. */
+  /** Inserts something that only became ready after other things may have followed below it. */
   const after = (s, anchor, ...nodes) => edit(s, () => (anchor?.isConnected || anchor?.parentNode === s.log ? anchor.after(...nodes) : s.log.append(...nodes)));
-  /** Tebakan Claude tentang pesan berikutnya; hilang begitu ada pesan baru. */
+  /** Claude's guess at the next message; disappears with any new message. */
   function suggest(s, text, use) {
     s.log.querySelector('.suggest')?.remove();
     add(s, el('button', { type: 'button', className: 'suggest', title: 'Put this in the message box', onclick: () => use(text) }, el('span', { textContent: text }), icon('right')));
   }
   const note = (s, text, kind = '') => { split(s); add(s, el('div', { className: `note ${kind}`, textContent: text })); };
 
-  /** Keterangan dengan satu tombol, misalnya untuk login. */
+  /** A remark with one button, for example to sign in. */
   const offer = (s, text, label, run) => { split(s); add(s, el('div', { className: 'offer' }, el('span', { textContent: text }), el('button', { type: 'button', textContent: label, onclick: run }))); };
 
-  /** Usulan tugas dari agent. Setiap tombol: [label, aksi, utama?]. Kartunya diganti satu baris begitu diputuskan. */
+  /** A task suggested by the agent. Each button: [label, action, primary?]. The card becomes one line once decided. */
   function suggestion(s, { title, why }, buttons) {
     split(s);
     const card = el('div', { className: 'ask idea', role: 'group' }, el('small', { textContent: 'Suggested task' }), el('strong', { textContent: title }), ...(why ? [el('p', { textContent: why })] : []));
@@ -59,14 +59,14 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     add(s, card);
   }
 
-  /** Pesan dari sesi lain: judul asalnya di atas, isinya tanpa kalimat untuk agent. */
+  /** A message from another session: the title it came from on top, and the content without the sentence meant for the agent. */
   function relayed(body, text) {
     const from = unrelay(text), bubble = body.parentNode;
     if (from && !bubble.querySelector('.from')) bubble.prepend(el('button', { type: 'button', className: 'from', title: 'Open that session', onclick: () => openSession(from.id) }, icon('chat'), `From “${from.title}”`));
     return from?.text ?? text;
   }
 
-  /** Batas antara dua agent di sesi yang sama. */
+  /** The border between two agents in the same session. */
   function switched(s, { from, to, point }) {
     split(s);
     s.plan = null;
@@ -78,10 +78,10 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
 
   const picture = (image) => el('img', { src: `data:${image.mimeType};base64,${image.data}`, alt: 'Attached image' });
 
-  /** Memasang tombol fork dan revert pada pesan yang dikenal Devin sebagai langkah. */
+  /** Puts the fork and revert buttons on messages the agent knows as steps. */
   function mark(s) {
     const steps = new Map((s.steps ?? []).map((x) => [x.stepId, x])), bubbles = [...s.log.querySelectorAll('.user')], taken = new Set(bubbles.map((b) => b.dataset.step));
-    // Pesan baru belum punya ID, jadi dicocokkan dengan ringkasan langkahnya.
+    // A new message has no ID yet, so it is matched by the summary of its step.
     for (const x of steps.values()) if (!taken.has(x.stepId)) {
       const start = plain(x.summary ?? '').replace(/(\.\.\.|…)$/, ''), bubble = bubbles.findLast((b) => !b.dataset.step && start && plain(s.said.get(b) ?? '').startsWith(start));
       if (bubble) bubble.dataset.step = x.stepId;
@@ -89,14 +89,14 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     for (const b of bubbles) {
       const actions = b.parentNode.querySelector('.step-actions');
       actions.hidden = !steps.has(b.dataset.step);
-      // Cabangnya hanya akan berisi bagian milik satu agent.
+      // The branch would only hold the part of one agent.
       actions.firstChild.hidden = Boolean(s.link);
     }
   }
 
   function user(s, { text = '', images = [], files = [], id = null }) {
     split(s);
-    // Pesan susulan masih bagian dari giliran yang sama.
+    // A follow-up message is still part of the same turn.
     if (!s.status) s.plan = null;
     s.marker?.remove();
     s.marker = null;
@@ -105,7 +105,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     const more = el('button', { className: 'link', textContent: 'Show more', hidden: true });
     more.onclick = () => { more.textContent = bubble.classList.toggle('full') ? 'Show less' : 'Show more'; };
     bubble.append(more, ...files.map((f) => el('span', { className: 'file', textContent: f })), ...images.map(picture));
-    // Tombol hanya muncul kalau pesannya memang terpotong.
+    // The button only appears when the message really is cut off.
     new ResizeObserver(() => { if (!bubble.classList.contains('full')) more.hidden = body.scrollHeight <= body.clientHeight + 1; bubble.classList.toggle('cut', !more.hidden); }).observe(body);
     const act = (name, title, run) => el('button', { type: 'button', className: 'tool-button', title, ariaLabel: title, onclick: run }, icon(name));
     const copy = act('copy', 'Copy', () => clipboard().writeText(s.said.get(bubble) ?? ''));
@@ -119,7 +119,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     return bubble;
   }
 
-  /** `id` membedakan dua pesan pengguna yang berurutan saat riwayat dimuat. */
+  /** `id` tells two consecutive user messages apart while history loads. */
   function stream(s, kind, content, id = null) {
     if (kind === 'user' && content?.text && isAuto(content.text)) return note(s, describe(content.text));
     if (kind === 'user' && (s.block?.kind !== 'user' || s.block.id !== id)) user(s, { id });
@@ -129,7 +129,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     }
     const text = content?.type === 'text' ? content.text : `[${content?.type ?? 'content'}]`;
     if (s.block?.kind !== kind) {
-      // Baris kosong di antara langkah tidak memecah ringkasan langkah.
+      // A blank line between steps does not split their summary.
       if (kind === 'agent' && !text.trim()) return;
       const body = el('div', { className: kind === 'agent' ? 'agent' : 'thought' });
       if (kind === 'agent') s.lastText = '';
@@ -145,12 +145,12 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     doing(s, kind === 'agent' ? 'Responding' : 'Thinking');
     if (block.queued) return;
     block.queued = true;
-    // Paling sering satu kali gambar per 50 ms, berapa pun cepatnya potongan datang.
+    // Drawn at most once every 50 ms, however fast the pieces arrive.
     setTimeout(() => {
       const from = performance.now();
       block.queued = false;
       edit(s, () => (kind === 'thought' ? (block.body.textContent = block.text) : markdownInto(block.body, kind === 'user' ? relayed(block.body, block.text) : block.text)));
-      // Kalau menggambarnya mulai berat, jedanya diperpanjang supaya animasi dan ketikan tetap lancar.
+      // When drawing gets heavy, the pause grows, so that animation and typing stay smooth.
       block.pause = Math.min(400, Math.max(50, (performance.now() - from) * 8));
     }, block.pause ?? 50);
   }
@@ -166,7 +166,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
   }
 
   function head(g) {
-    // Yang belum selesai belum boleh disebut sudah dikerjakan.
+    // What is not finished must not be described as done.
     const all = g.tools.map((t) => t.data), data = g.tools.filter((t) => t.background || DONE.has(t.data.status)).map((t) => t.data), n = counts(data), failed = data.filter((d) => d.status === 'failed').length;
     g.label.textContent = data.length ? summarize(data) : all.length ? activity(all.at(-1)) : 'Thought process';
     g.numbers.replaceChildren(
@@ -198,20 +198,20 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
       if (update.content) t.body.replaceChildren(...update.content.flatMap(content));
       head(t.group);
     });
-    // Perintah latar mengirim keluaran tiap detik, padahal agent sudah mengerjakan hal lain.
+    // Background commands send output every second, although the agent is already doing something else.
     if (!DONE.has(t.data.status) && !t.background) doing(s, activity(t.data));
   }
 
   function content(c) {
     if (c.type === 'diff') return [diffView(c.oldText, c.newText, null, langOf(c.path))];
-    // Pratinjau perintah sudah tampil di judul.
+    // The preview of the command is already in the title.
     if (c.type !== 'content' || c._meta?.['cognition.ai/preview_is_shell_command'] || c.content?._meta?.['cognition.ai/preview_is_shell_command']) return [];
     const text = c.content.text ?? c.content.resource?.text;
     return text ? [el('pre', { textContent: text })] : [];
   }
 
   function plan(s, entries) {
-    // Kartunya tetap di tempat selama satu giliran, supaya langkah di bawahnya tetap teringkas jadi satu.
+    // The card stays in place for one turn, so the steps below it stay summed up in one line.
     if (!s.plan) { s.plan = el('ul', { className: 'plan', ariaLabel: 'Tasks' }); split(s); add(s, s.plan); }
     edit(s, () => {
       s.plan.replaceChildren(...entries.map((e) => el('li', { className: e.status }, el('i', {}, ...(e.status === 'completed' ? [icon('check')] : [])), el('span', { textContent: e.content }))));
@@ -222,7 +222,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
 
   const label = (o) => ({ allow_once: 'Allow once', reject_once: 'Deny' })[o.optionId] ?? o.name;
 
-  /** `from`: sesi yang meminta izin, kalau itu pembantu dari agent lain. */
+  /** `from`: the session asking for permission, when that is a helper of the other agent. */
   function ask(s, id, { toolCall = {}, options }, reply, runEdited, from = s) {
     if (toolCall.title && !toolCall._meta?.plan) tool(from, toolCall);
     const who = from === s ? agentOf(s).name : `${agentOf(from).name} (helping ${agentOf(s).name})`;
@@ -263,7 +263,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     doing(s, 'Waiting for permission');
   }
 
-  /** Pertanyaan dengan pilihan jawaban. `reply` menerima jawaban ACP. */
+  /** A question with choices. `reply` receives the ACP answer. */
   function question(s, id, { message = '', requestedSchema }, reply) {
     const finish = (answer, text) => {
       if (!s.asks.delete(id)) return;

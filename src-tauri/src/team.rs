@@ -1,5 +1,5 @@
-//! Devin dan Claude saling bertanya dan memberi tugas. Setiap sesi mendapat server bernama agent yang satunya; sesi yang
-//! dibuat untuk membantu tidak mendapatkannya, jadi mereka tidak bisa saling memanggil tanpa akhir.
+//! Devin and Claude ask each other questions and give each other tasks. Every session gets a server named after the other agent; sessions
+//! made to help do not get one, so the two cannot call each other forever.
 
 use crate::handoff;
 use crate::relay::tool;

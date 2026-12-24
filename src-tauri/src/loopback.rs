@@ -1,10 +1,10 @@
-//! Suara yang sedang diputar komputer ini, misalnya peserta lain di Google Meet, sebagai PCM 16-bit mono 16 kHz.
+//! The sound this computer is playing, such as the others in a Google Meet call, as 16-bit mono PCM at 16 kHz.
 
 use tokio::sync::mpsc::UnboundedSender;
 
 pub const RATE: u32 = 16_000;
 
-/// Menyatukan kanal dan menurunkan laju cuplikan dengan merata-ratakannya, cukup untuk ucapan.
+/// Joins the channels and lowers the sample rate by averaging, which is enough for speech.
 pub struct Squeeze {
     channels: usize,
     step: f64,
@@ -43,7 +43,7 @@ impl Squeeze {
     }
 }
 
-/// Menangkap sampai penerimanya ditutup. Perangkat suara yang diganti di tengah jalan diikuti.
+/// Captures until the receiver is closed. It follows when the sound device changes midway.
 #[cfg(windows)]
 pub fn capture(out: UnboundedSender<Vec<u8>>) {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -51,7 +51,7 @@ pub fn capture(out: UnboundedSender<Vec<u8>>) {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
-    // Alirannya tidak boleh berpindah utas, jadi seluruh hidupnya ada di utas ini.
+    // The stream must not move between threads, so its whole life is on this one.
     std::thread::spawn(move || {
         while !out.is_closed() {
             let broken = Arc::new(AtomicBool::new(false));
@@ -62,7 +62,7 @@ pub fn capture(out: UnboundedSender<Vec<u8>>) {
                 let mut squeeze = Squeeze::new(config.channels(), config.sample_rate());
                 let (out, flag) = (out.clone(), broken.clone());
                 let failed = move |_| flag.store(true, Ordering::Relaxed);
-                // Membaca dari perangkat keluaran berarti mendengar yang sedang diputarnya.
+                // Reading from an output device means hearing what it plays.
                 let stream = match config.sample_format() {
                     cpal::SampleFormat::F32 => device.build_input_stream(config.config(), move |data: &[f32], _: &_| drop(out.send(squeeze.feed(data.iter().copied()))), failed, None),
                     cpal::SampleFormat::I16 => device.build_input_stream(config.config(), move |data: &[i16], _: &_| drop(out.send(squeeze.feed(data.iter().map(|s| f32::from(*s) / 32768.0)))), failed, None),
@@ -80,7 +80,7 @@ pub fn capture(out: UnboundedSender<Vec<u8>>) {
                 if stream.is_none() && ticks > 8 {
                     break;
                 }
-                // Pengguna memasang headset: yang didengar harus ikut pindah.
+                // The user plugged in a headset: listening has to move there too.
                 if ticks % 8 == 0 && cpal::default_host().default_output_device().as_ref().and_then(name) != device.as_ref().and_then(name) {
                     break;
                 }
@@ -102,7 +102,7 @@ mod tests {
             let mut squeeze = Squeeze::new(channels, rate);
             let frames = rate as usize;
             let data: Vec<f32> = (0..frames * usize::from(channels)).map(|i| if i % usize::from(channels) == 0 { 0.5 * f32::from(channels) } else { 0.0 }).collect();
-            // Potongannya tidak harus berisi jumlah yang bulat.
+            // The pieces do not have to hold a whole number of frames.
             let step = 480 * usize::from(channels);
             let out: Vec<u8> = data.chunks(step).flat_map(|part| squeeze.feed(part.iter().copied())).collect();
             assert!((out.len() as i64 / 2 - 16_000).abs() < 3, "{channels} {rate}: {}", out.len() / 2);
@@ -111,7 +111,7 @@ mod tests {
         }
     }
 
-    /// Hanya dijalankan dengan sengaja, sambil memutar nada 17 kHz atau suara lain. Tidak ada yang disimpan atau dikirim.
+    /// Only run on purpose, while a 17 kHz tone or another sound is playing. Nothing is stored or sent.
     #[cfg(windows)]
     #[test]
     #[ignore]

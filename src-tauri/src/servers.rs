@@ -1,5 +1,5 @@
-//! Server MCP bawaan aplikasi yang ikut di setiap sesi, dalam bentuk yang diminta masing-masing agent.
-//! Pengaturan MCP milik pengguna tidak disentuh.
+//! The app's built-in MCP servers that come with every session, in the shape each agent asks for.
+//! The user's own MCP settings are not touched.
 
 use crate::relay::{self, Relay};
 use crate::place::Place;
@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 
 type Entry = (&'static str, PathBuf, Vec<String>, Vec<(&'static str, String)>);
 
-/// `caller` adalah sesi yang meminta; `team` nama agent lain yang boleh dimintai bantuan.
+/// `caller` is the session that asks; `team` the name of the other agent it may ask for help.
 async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static str>) -> Vec<Entry> {
     let place = Place::of(cwd);
     // These servers are this very program, which only Windows can start. WSL can ask Windows to; another computer cannot.
@@ -23,7 +23,7 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     // The code map reads the project itself, and does not know Linux paths.
     let mut out: Vec<Entry> = code_map::ready(app).filter(|_| !place.remote()).map(|(program, environment)| (code_map::SERVER, program, Vec::new(), environment)).into_iter().collect();
     let page = app.state::<preview::Preview>().usable().then_some(preview::SERVER);
-    // Sesi pembantu tidak bisa memanggil agent lain, tidak mengusulkan jadwal, dan tidak tahu tentang sesi lain.
+    // Helper sessions cannot call the other agent, do not propose schedules, and do not know about other sessions.
     let agenda = team.map(|_| agenda::SERVER);
     let crossing = team.filter(|_| app.state::<crossing::Crossing>().on()).map(|_| crossing::SERVER);
     let computer = team.filter(|_| app.state::<computer::Computer>().on()).map(|_| computer::SERVER);
@@ -43,7 +43,7 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     out
 }
 
-/// Untuk `session/new` dan `session/load`.
+/// For `session/new` and `session/load`.
 pub async fn for_devin(app: &AppHandle, cwd: &str, caller: &str, helper: bool) -> Value {
     entries(app, cwd, caller, (!helper).then_some("claude"))
         .await
@@ -55,7 +55,7 @@ pub async fn for_devin(app: &AppHandle, cwd: &str, caller: &str, helper: bool) -
         .collect()
 }
 
-/// Argumen tambahan untuk Claude Code. Daftarnya lewat berkas, karena tanda kutip di baris perintah Windows mudah rusak.
+/// Extra arguments for Claude Code. The list goes through a file, because quotes on a Windows command line break easily.
 pub async fn for_claude(app: &AppHandle, cwd: &str, caller: &str, helper: bool) -> Vec<OsString> {
     let entries = entries(app, cwd, caller, (!helper).then_some("devin")).await;
     if entries.is_empty() {
@@ -70,7 +70,7 @@ pub async fn for_claude(app: &AppHandle, cwd: &str, caller: &str, helper: bool) 
         servers.insert(name.to_owned(), json!({ "command": program, "args": args, "env": environment }));
     }
     let mut hash = DefaultHasher::new();
-    // Tes dan aplikasi yang sedang dipakai tidak boleh saling menimpa.
+    // Tests and the app in use must not overwrite each other.
     (caller, std::env::current_exe().ok()).hash(&mut hash);
     let Ok(folder) = app.path().app_local_data_dir().map(|dir| dir.join("servers")) else { return Vec::new() };
     let path = folder.join(format!("{:016x}.json", hash.finish()));

@@ -1,7 +1,7 @@
 use super::*;
 use tokio::io::{DuplexStream, Lines, ReadHalf, WriteHalf, duplex, split};
 
-/// Devin tiruan di ujung lain pipa.
+/// A stand-in for Devin at the other end of the pipe.
 struct Fake {
     lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
     out: WriteHalf<DuplexStream>,

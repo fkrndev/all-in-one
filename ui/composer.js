@@ -1,4 +1,4 @@
-// Kotak pesan: saran perintah `/` dan file `@`, serta lampiran.
+// The message box: suggestions for `/` commands and `@` files, and attachments.
 import { el } from './render.js';
 import { trigger, rank, mention, mentions, fileUri } from './match.js';
 import { inward } from './place.js';
@@ -12,7 +12,7 @@ export function composer({ input, menu, chips, folder, folders, commands, change
 
   // ---- Saran ----
 
-  /** File proyek dengan jalur relatif, dan file dari folder tambahan dengan jalur lengkap. */
+  /** Project files with relative paths, and files from extra folders with full paths. */
   async function listAll() {
     const list = (cwd) => invoke('list_files', { cwd }).catch(() => []);
     const extra = await Promise.all(folders().map(async (dir) => (await list(dir)).map((path) => `${dir.replaceAll('\\', '/')}/${path}`)));
@@ -66,7 +66,7 @@ export function composer({ input, menu, chips, folder, folders, commands, change
       const move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
       if (move) { e.preventDefault(); at = (at + move + shown.length) % shown.length; return draw(); }
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return hide(); }
-      // Perintah yang sudah diketik lengkap langsung dikirim.
+      // A command that is already typed in full is sent right away.
       const complete = active.kind === 'command' && shown[at].insert === input.value.trim();
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !complete)) { e.preventDefault(); return choose(at); }
     }
@@ -121,7 +121,7 @@ export function composer({ input, menu, chips, folder, folders, commands, change
       input.focus();
       update();
     },
-    /** Menulis `/` atau `@` lalu menampilkan sarannya. */
+    /** Writes `/` or `@` and then shows its suggestions. */
     start(mark) {
       input.focus();
       if (mark === '/') input.value = '/';
@@ -130,7 +130,7 @@ export function composer({ input, menu, chips, folder, folders, commands, change
       suggest();
     },
     isEmpty: () => !input.value.trim() && !attachments.length,
-    /** Isi pesan dalam bentuk blok ACP. */
+    /** The message as ACP blocks. */
     async read() {
       const text = input.value.trim(), taken = attachments;
       const known = text.includes('@') ? await listAll() : [];

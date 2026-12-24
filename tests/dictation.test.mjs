@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 globalThis.window = { __TAURI__: { core: {} } };
 const { place } = await import('../ui/dictation.js');
 
-test('ucapan disisipkan dengan spasi seperlunya', () => {
+test('dictated text is inserted with spaces where needed', () => {
   assert.deepEqual(place('', 'halo', ''), { value: 'halo', caret: 4 });
   assert.deepEqual(place('a', 'b', 'c'), { value: 'a b c', caret: 3 });
   assert.equal(place('a ', 'b', '\nc').value, 'a b\nc');

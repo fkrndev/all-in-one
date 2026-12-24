@@ -1,12 +1,12 @@
-// Fungsi murni untuk saran perintah dan sebutan file.
+// Pure functions for command suggestions and file mentions.
 
-/** Alat bawaan aplikasi yang tidak perlu izin, menurut judul langkah Devin. `free`: nama alat per server. Judul lain, atau perintah, tetap ditanyakan. */
+/** The app's built-in tools that need no permission, by the title of Devin's step. `free`: tool names per server. Any other title, or a command, is still asked about. */
 export function isOwnTool(title, kind, free) {
   const [, tool, server] = /^Calling (\w+) from ([\w-]+)$/.exec(title ?? '') ?? [];
   return Boolean(tool) && Object.hasOwn(free, server) && free[server].includes(tool) && !['execute', 'edit', 'delete', 'move'].includes(kind);
 }
 
-/** Saran apa yang cocok dengan posisi kursor, atau null. */
+/** Which suggestion fits the cursor position, or null. */
 export function trigger(text, caret) {
   const before = text.slice(0, caret);
   let m = before.match(/^\/([\w:-]*)$/);
@@ -27,7 +27,7 @@ function score(text, query) {
   return i === query.length ? 4 : -1;
 }
 
-/** Yang paling cocok lebih dulu; kalau sama, yang lebih pendek. */
+/** The best match first; when equal, the shorter one. */
 export function rank(items, query, key = (x) => x, limit = 12) {
   const q = query.toLowerCase().replaceAll('\\', '/');
   if (!q) return items.slice(0, limit);
@@ -37,7 +37,7 @@ export function rank(items, query, key = (x) => x, limit = 12) {
 
 export const mention = (path) => (/\s/.test(path) ? `@"${path}"` : `@${path}`);
 
-/** File yang disebut di teks, hanya yang memang ada di proyek. */
+/** Files mentioned in a text, only those that exist in the project. */
 export function mentions(text, files) {
   const known = new Set(files), found = new Set();
   for (const m of text.matchAll(/(?:^|\s)@(?:"([^"\n]+)"|([^\s"]+))/g)) {

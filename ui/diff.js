@@ -1,31 +1,31 @@
-// Tampilan diff di panel perubahan: nomor baris lama dan baru, warna kode, bagian baris yang berubah, dan lipatan baris yang sama.
+// How diffs look in the Changes panel: old and new line numbers, code colors, the changed part of a line, and folds of equal lines.
 import { diffLines, el } from './render.js';
 import { icon } from './icons.js';
 import { MAX, lines as colored, paint } from './highlight.js';
 
 const AROUND = 3, STEP = 200;
 
-/** Baris-baris yang dekat dengan perubahan, dan lipatan di antaranya: { fold: [baris], about }. */
+/** Lines near a change, and the folds between them: { fold: [lines], about }. */
 export function sections(rows, around = AROUND) {
   const near = new Uint8Array(rows.length), out = [];
   rows.forEach((r, i) => { if (r.kind !== 'same') near.fill(1, Math.max(0, i - around), i + around + 1); });
   for (let i = 0; i < rows.length;) {
     let n = i;
     if (near[i]) { while (n < rows.length && near[n]) n++; out.push({ rows: rows.slice(i, n) }); }
-    // Lipatan yang hanya menyembunyikan satu dua baris lebih mengganggu daripada membantu.
+    // A fold that hides only a line or two is more in the way than it helps.
     else { while (n < rows.length && !near[n]) n++; out.push(n - i < 3 ? { rows: rows.slice(i, n) } : { fold: rows.slice(i, n), about: n < rows.length ? heading(rows, n) : '' }); }
     i = n;
   }
   return out;
 }
 
-/** Fungsi atau kelas tempat perubahan berikutnya berada: baris terakhir di atasnya yang memulai sebuah blok. */
+/** The function or class the next change is in: the last line above it that starts a block. */
 function heading(rows, end) {
   for (let i = end - 1; i >= 0; i--) if (/^[A-Za-z_$@#.[<]/.test(rows[i].text) && /[({:]\s*$|^#|^(def|class|function)\b/.test(rows[i].text)) return rows[i].text.trim().slice(0, 90);
   return '';
 }
 
-/** Memasangkan baris yang dihapus dengan penggantinya, lalu mencari bagian tengahnya yang berbeda. */
+/** Pairs removed lines with their replacements, then finds the part in the middle that differs. */
 export function inner(rows) {
   const marks = new Map();
   for (let i = 0; i < rows.length;) {
@@ -37,7 +37,7 @@ export function inner(rows) {
       let start = 0, end = 0;
       while (start < x.length && x[start] === y[start]) start++;
       while (end < x.length - start && end < y.length - start && x[x.length - 1 - end] === y[y.length - 1 - end]) end++;
-      // Kalau hampir seluruh barisnya berbeda, sorotannya tidak menjelaskan apa-apa.
+      // When almost the whole line differs, a highlight explains nothing.
       if ((start + end) * 3 < Math.min(x.length, y.length)) continue;
       marks.set(rows[i + k], [start, x.length - end]);
       marks.set(rows[d + k], [start, y.length - end]);
@@ -47,7 +47,7 @@ export function inner(rows) {
   return marks;
 }
 
-/** Memotong potongan warna di batas sorotan: { list, on }. */
+/** Cuts colored pieces at the borders of the highlight: { list, on }. */
 export function cut(parts, [from, to]) {
   const out = [[], [], []];
   let at = 0;
@@ -61,7 +61,7 @@ export function cut(parts, [from, to]) {
   return out;
 }
 
-/** `each(line, node)` mengembalikan simpul untuk ditaruh di bawah barisnya, seperti komentar. */
+/** `each(line, node)` returns nodes to put below its line, such as comments. */
 export function diffTable(before, after, lang, each) {
   const clean = (t) => t.replace(/\r\n/g, '\n').replace(/\n$/, ''), a = clean(before), b = clean(after);
   const rows = diffLines(a, b, Infinity), marks = inner(rows), color = lang && a.length < MAX && b.length < MAX;
@@ -78,7 +78,7 @@ export function diffTable(before, after, lang, each) {
   }
   function fold({ fold: hidden, about }) {
     const n = hidden.length, node = el('button', { type: 'button', className: 'fold', title: 'Show these lines' }, icon('unfold'), `${n} unmodified line${n === 1 ? '' : 's'}`, el('span', { textContent: about }));
-    // Bagian yang dekat dengan perubahan berikutnya dibuka lebih dulu.
+    // The part near the next change opens first.
     node.onclick = () => { const rest = hidden.slice(0, -STEP), shown = hidden.slice(-STEP); node.replaceWith(...(rest.length ? [fold({ fold: rest, about: '' })] : []), ...shown.flatMap(draw)); };
     return node;
   }

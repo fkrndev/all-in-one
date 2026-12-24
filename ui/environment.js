@@ -1,4 +1,4 @@
-// Panel kanan: lingkungan kerja, konektor, hasil, dan perintah latar sesi ini.
+// The right panel: the environment, connectors, outputs and background commands of this session.
 import { el } from './render.js';
 import { placeOf } from './place.js';
 import { icon } from './icons.js';
@@ -40,9 +40,9 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     connectors = await listConnectors().catch(() => null);
   }
 
-  /** File yang dibuat atau diubah Devin di sesi ini, yang terbaru di atas. */
+  /** Files the agent created or changed in this session, newest first. */
   function outputs(s) {
-    // Yang sudah tidak digambar lagi tetap dihitung.
+    // What is no longer drawn still counts.
     const files = new Set(s.outputs ?? []);
     const views = [...s.agents.values()].map((a) => a.view);
     for (const { data } of [s, ...views].flatMap((v) => [...v.tools.values()])) {

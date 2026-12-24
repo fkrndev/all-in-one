@@ -1,5 +1,5 @@
-//! Memutar rekaman pesan mentah Claude lewat penerjemah: `cargo run -p claude --example replay -- rekaman.jsonl`.
-//! Setiap baris berisi satu pesan CLI, langsung atau di dalam kunci `m`.
+//! Plays recorded raw Claude messages through the translator: `cargo run -p claude --example replay -- recording.jsonl`.
+//! Each line holds one CLI message, directly or under the key `m`.
 use claude::translate::{Out, Translator};
 use serde_json::Value;
 

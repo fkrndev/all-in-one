@@ -1,4 +1,4 @@
-//! Jendela utama, dan jendela kosong untuk panel yang dilepas darinya. Isi panelnya dipindahkan oleh tampilan.
+//! The main window, and empty windows for panels detached from it. The interface moves the panel's content there.
 
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
@@ -8,7 +8,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
     let (handle, main) = (app.clone(), config.clone());
     WebviewWindowBuilder::from_config(app, &config)?
         .on_new_window(move |url, features| {
-            // Hanya jendela kosong yang diminta tampilan sendiri; tautan biasa dibuka di browser pengguna.
+            // Only empty windows the interface asks for itself; ordinary links open in the user's browser.
             let label = url.fragment().unwrap_or_default().to_owned();
             if url.scheme() != "about" || !label.starts_with("panel-") {
                 return NewWindowResponse::Deny;
@@ -23,7 +23,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
             if let Some(color) = main.background_color {
                 builder = builder.background_color(color);
             }
-            // Tes berjalan di luar layar, dan jendela panelnya tidak boleh muncul di depan orang yang bekerja.
+            // Tests run outside the screen, and a panel's window must not appear in front of someone at work.
             if let (Some(x), Some(y)) = (main.x, main.y) {
                 builder = builder.position(x, y).focused(false).skip_taskbar(main.skip_taskbar);
             }

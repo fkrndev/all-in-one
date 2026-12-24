@@ -1,5 +1,5 @@
-//! Pratinjau browser yang dilihat pengguna dan agent bersama-sama. Edge berjalan tanpa jendela dengan profil sendiri;
-//! tampilan mengendalikannya lewat DevTools dan menggambar hasilnya di panel. Agent memakainya lewat `relay.rs`.
+//! The browser preview the user and the agent see together. Edge runs without a window, with its own profile;
+//! the interface controls it through DevTools and draws the result in the panel. Agents use it through `relay.rs`.
 
 use crate::relay::tool;
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ pub const SERVER: &str = "preview";
 #[derive(Default)]
 pub struct Preview {
     on: AtomicBool,
-    /// Agent diminta memeriksa hasilnya sendiri setelah mengubah halaman web.
+    /// Agents are asked to check the result themselves after changing a web page.
     pub verify: AtomicBool,
     browser: Mutex<Option<tokio::process::Child>>,
 }
@@ -27,7 +27,7 @@ fn edge() -> Option<PathBuf> {
     ["ProgramFiles(x86)", "ProgramFiles"].iter().filter_map(std::env::var_os).map(|dir| PathBuf::from(dir).join(r"Microsoft\Edge\Application\msedge.exe")).find(|path| path.is_file())
 }
 
-/// Menjalankan browsernya kalau belum, dan mengembalikan alamat DevTools-nya.
+/// Starts the browser if it is not running, and returns its DevTools address.
 #[tauri::command]
 pub async fn start_preview(app: AppHandle, preview: State<'_, Preview>) -> Result<String, String> {
     let profile = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("preview");
@@ -41,7 +41,7 @@ pub async fn start_preview(app: AppHandle, preview: State<'_, Preview>) -> Resul
         let mut command = tokio::process::Command::new(program);
         command
             .args(["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--mute-audio"])
-            // Halaman web lain di komputer ini tidak boleh ikut mengendalikan browsernya.
+            // Other web pages on this computer must not be able to control the browser.
             .arg("--remote-allow-origins=http://tauri.localhost")
             .arg(format!("--user-data-dir={}", profile.display()))
             .arg("about:blank")
@@ -54,7 +54,7 @@ pub async fn start_preview(app: AppHandle, preview: State<'_, Preview>) -> Resul
         *browser = Some(command.spawn().map_err(|e| format!("Could not start Microsoft Edge: {e}"))?);
     }
     for _ in 0..100 {
-        // Dua baris: port, lalu jalur sambungannya.
+        // Two lines: the port, then the path of the connection.
         if let Some((port, path)) = std::fs::read_to_string(&note).ok().as_deref().and_then(|text| text.split_once('\n')).filter(|(_, path)| !path.trim().is_empty()) {
             return Ok(format!("ws://127.0.0.1:{}{}", port.trim(), path.trim()));
         }
@@ -70,7 +70,7 @@ impl Preview {
         }
     }
 
-    /// Apakah agent boleh memakainya, dan browsernya ada.
+    /// Whether agents may use it, and the browser exists.
     pub fn usable(&self) -> bool {
         self.on.load(Ordering::Relaxed) && edge().is_some()
     }

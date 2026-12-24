@@ -1,6 +1,6 @@
-// Menjalankan tes di jendela All in One Code yang sebenarnya, dengan Devin tiruan (tanpa kuota). Hanya Windows.
-//   node tests/window/run.mjs            semua tes
-//   node tests/window/run.mjs main env   hanya yang disebut
+// Runs the tests in the real All in One Code window, with a stand-in for Devin (no quota). Windows only.
+//   node tests/window/run.mjs            all tests
+//   node tests/window/run.mjs main env   only those named
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, copyFileSync, mkdirSync, realpathSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,11 +8,11 @@ import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..'), here = import.meta.dirname;
 const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'compare', 'review', 'pulls', 'worktree', 'place', 'place-ssh', 'signin', 'auto', 'wake', 'cut', 'alarm', 'term', 'letters', 'tones', 'dictate', 'call', 'map', 'connect', 'plugins', 'rules', 'split', 'keys', 'windows', 'many', 'long', 'smooth', 'preview', 'server', 'team', 'outside', 'schedule', 'propose', 'cross', 'computer', 'console'];
-// Di luar layar dan tanpa mengambil fokus, supaya tidak mengganggu orang yang sedang memakai komputernya. LIHAT=1 menampilkannya.
+// Outside the screen and without taking the focus, so it does not disturb whoever uses the computer. LIHAT=1 shows it.
 const away = process.env.LIHAT ? {} : { x: -4000, y: 0, focus: false, skipTaskbar: true };
-// Port debug hanya ada di build tes; aplikasi rilis tidak membukanya.
+// The debugging port only exists in test builds; the released app does not open it.
 const window = { create: false, title: 'All in One Code (tes)', width: 1366, height: 729, decorations: false, backgroundColor: '#15171e', additionalBrowserArgs: '--remote-debugging-port=9333 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding', ...away };
-// Hanya di build tes: tes alarm menyembunyikan jendelanya supaya tidak terpilih lewat Alt+Tab.
+// Only in test builds: the alarm test hides its window, so it is not picked with Alt+Tab.
 const hiding = { identifier: 'tes', windows: ['main'], permissions: ['core:window:allow-hide'] };
 const now = new Date();
 utimesSync(join(root, 'src-tauri/src/main.rs'), now, now);
@@ -26,11 +26,11 @@ let failed = 0;
 for (const name of names) {
   console.log(`\n== ${name}`);
   const env = { ...process.env, AIO_DEVIN_CONFIG: join(dir, 'config-devin'), AIO_CLAUDE_CONFIG: join(dir, 'config-claude'), AIO_DEVIN: join(root, 'tests/fake-devin.cmd'), FAKE_DEVIN_STATE: join(dir, 'fake.json'), AIO_CLAUDE: join(root, 'tests/fake-claude.cmd'), ANTHROPIC_API_KEY: 'kunci-tiruan', AIO_GH: join(root, 'tests/fake-gh.cmd'), AIO_EDITOR: join(root, 'tests/fake-editor.cmd'), FAKE_EDITOR_LOG: join(dir, 'editor.txt'), FAKE_GH_STATE: join(dir, 'fake-gh.json'),
-    // Tidak pernah dijalankan CLI tiruan; cukup berupa berkas yang ada supaya tidak mengunduh yang asli.
+    // Never run by the stand-ins; it only has to be a file that exists, so the real one is not downloaded.
     ...(process.env.REAL_CODE_MAP ? {} : { AIO_CODE_MAP: join(root, 'tests/fake-devin.cmd') }), ...(process.env.REAL_CHROME ? {} : { AIO_CHROME: join(root, 'tests/fake-chrome.cmd') }), FAKE_CLAUDE_STATE: join(dir, 'fake-claude.json'), ...(process.env.REAL_SDK ? {} : { AIO_SDK: join(root, 'tests/fake-sdk.mjs') }), FAKE_SDK_STATE: join(dir, 'fake-sdk.json'), ...(['connect', 'plugins'].includes(name) ? { FAKE_MCP_LOG: join(dir, 'fake-mcp.log') } : {}) };
   if (spawnSync(process.execPath, [join(here, `${name}.mjs`), exe, dir], { stdio: 'inherit', env }).status) failed++;
 }
-// Gambar dan datanya hanya berguna untuk mencari penyebab kegagalan. KEEP=1 menyimpannya juga saat lolos.
-if (!failed && !process.env.KEEP) try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { console.log(`Folder tes tidak terhapus: ${e.message}`); }
+// Pictures and data only help to find the cause of a failure. KEEP=1 keeps them after success too.
+if (!failed && !process.env.KEEP) try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { console.log(`The test folder was not deleted: ${e.message}`); }
 console.log(failed ? `\n${failed} tes gagal. Gambar jendelanya ada di ${dir}` : '\nSemua tes lolos.');
 process.exit(failed ? 1 : 0);

@@ -1,4 +1,4 @@
-// Sesi kedua di samping yang utama: percakapan, izin, dan kotak pesannya sendiri. Pilihan lain ada di yang utama.
+// A second session next to the main one: its own conversation, permissions and message box. Other choices are in the main one.
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { agentOf } from './agents.js';

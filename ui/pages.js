@@ -1,4 +1,4 @@
-// Halaman Skills, Connectors, Plugins, dan Rules.
+// The Skills, Connectors, Plugins and Rules pages.
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { parseSkills } from './summary.js';
@@ -64,7 +64,7 @@ async function fill(kind) {
   return ok ? { input: read(), agents: where.filter((w) => w.input.checked).map((w) => w.id) } : null;
 }
 
-/** Hasil pemasangan, dengan tombol login untuk yang membutuhkannya. */
+/** The result of installing, with a sign-in button for those that need it. */
 function installed(results, { guard, redraw }) {
   return el('div', { className: 'installed' }, ...results.map((r) => {
     const label = el('span', { textContent: `${r.name} · ${agents[r.agent].name}` }), state = el('small', { className: r.error ? 'bad' : '', textContent: r.error ?? (r.signIn ? 'Added. Sign in to finish' : 'Added') }), row = el('div', {}, label, state);

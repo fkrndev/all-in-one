@@ -1,9 +1,9 @@
-// Fungsi murni untuk Markdown dan diff. Hasil Markdown selalu berupa simpul DOM,
-// tidak pernah HTML mentah, jadi isi jawaban tidak bisa menyisipkan elemen.
+// Pure functions for Markdown and diffs. Markdown always becomes DOM nodes,
+// never raw HTML, so an answer cannot insert elements.
 
 import { MAX, langOf, paint, tokens } from './highlight.js';
 
-/** Baris diff: { kind: 'same' | 'add' | 'del' | 'gap', text, at }. `at` adalah nomor barisnya; untuk yang dihapus, nomor lamanya. */
+/** Diff lines: { kind: 'same' | 'add' | 'del' | 'gap', text, at }. `at` is the line number; for removed lines, the old one. */
 export function diffLines(before, after, context = 3) {
   const split = (t) => (t ? t.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n') : []);
   const a = split(before), b = split(after);
@@ -17,7 +17,7 @@ export function diffLines(before, after, context = 3) {
   if (x.length * y.length > 1_000_000) {
     lines.push(...x.map(line('del')), ...y.map(line('add')));
   } else {
-    // Panjang urutan sama terpanjang dari setiap posisi ke akhir.
+    // The length of the longest common sequence from every position to the end.
     const w = y.length + 1, lcs = new Uint32Array((x.length + 1) * w);
     for (let i = x.length - 1; i >= 0; i--)
       for (let j = y.length - 1; j >= 0; j--)
@@ -48,7 +48,7 @@ export function diffLines(before, after, context = 3) {
 
 const BLOCK = /^(\s*```|#{1,6} |\s*([-*+]|\d+[.)]) |\s*\|)/;
 
-/** Markdown sederhana menjadi daftar blok. */
+/** Simple Markdown as a list of blocks. */
 export function parse(text) {
   const lines = text.replace(/\r\n/g, '\n').split('\n'), blocks = [];
   for (let i = 0; i < lines.length;) {
@@ -64,7 +64,7 @@ export function parse(text) {
     else if ((m = l.match(/^\s*([-*+]|\d+[.)]) /))) {
       const ordered = /\d/.test(m[1]), items = [], first = parseInt(m[1]) || 1, base = l.search(/\S/), kids = [];
       for (; i < lines.length && lines[i].trim(); i++) {
-        // Yang menjorok lebih dalam adalah daftar di dalam butir terakhir.
+        // What is indented further is a list within the last item.
         const deep = lines[i].search(/\S/) > base + 1;
         if (items.length && deep && (kids[items.length - 1] || /^\s*([-*+]|\d+[.)]) /.test(lines[i])) && !/^\s*```/.test(lines[i])) { (kids[items.length - 1] ??= []).push(lines[i]); continue; }
         const item = lines[i].match(/^\s*([-*+]|\d+[.)]) +(.*)/);
@@ -110,7 +110,7 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
-/** `each(line, node)` boleh mengubah barisnya dan mengembalikan simpul untuk ditaruh di bawahnya. */
+/** `each(line, node)` may change its line and return nodes to put below it. */
 export const diffView = (before, after, each = null, lang = null) => el('pre', { className: 'diff' }, ...diffLines(before, after).flatMap((l) => {
   const node = el('div', { className: l.kind }, ({ add: '+ ', del: '- ', same: '  ', gap: '' })[l.kind], ...(lang && l.kind !== 'gap' && l.text.length < 2000 ? paint(tokens(l.text, lang)) : [l.text]));
   return [node, ...(each && l.kind !== 'gap' ? each(l, node) : [])];
@@ -127,7 +127,7 @@ export const markdown = (text) => draw(parse(text));
 
 const blocksOf = new WeakMap();
 const same = (a, b) => a.type === b.type && a.text === b.text && a.lang === b.lang && (a.text !== undefined || JSON.stringify(a) === JSON.stringify(b));
-/** Untuk jawaban yang masih mengalir: blok yang sudah tetap dibiarkan, dan hanya ujungnya yang digambar ulang. */
+/** For an answer still streaming in: settled blocks are left alone, and only the end is drawn again. */
 export function markdownInto(node, text) {
   const now = parse(text), before = blocksOf.get(node) ?? [];
   let keep = 0;

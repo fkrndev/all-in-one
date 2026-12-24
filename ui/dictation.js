@@ -1,4 +1,4 @@
-// Dikte: ucapan menjadi teks di kotak pesan. Pengenalnya Google Chrome tanpa jendela, dijalankan dari Rust.
+// Dictation: speech becomes text in the message box. The recognizer is Google Chrome without a window, run from Rust.
 const { invoke, Channel } = window.__TAURI__.core;
 
 export const LANGUAGES = [['id-ID', 'Bahasa Indonesia'], ['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['jv-ID', 'Basa Jawa'], ['ms-MY', 'Bahasa Melayu'], ['ja-JP', '日本語'], ['cmn-Hans-CN', '普通话'], ['es-ES', 'Español'], ['ar-SA', 'العربية']];
@@ -12,7 +12,7 @@ const PROBLEMS = {
   'language-not-supported': 'Google does not support this language. Choose another one in Settings.',
 };
 
-/** Menyisipkan hasil dikte di antara teks yang sudah ada, dengan spasi seperlunya. */
+/** Inserts what was dictated between the existing text, with spaces where needed. */
 export function place(before, spoken, after) {
   if (!spoken) return { value: before + after, caret: before.length };
   const start = before + (before && !/\s$/.test(before) ? ' ' : '') + spoken;
@@ -27,7 +27,7 @@ export function dictation({ button, input, updated, language, agreed, failed }) 
     button.dataset.state = next;
     button.ariaPressed = String(next !== 'off');
     button.title = button.ariaLabel = { off: 'Dictate (Ctrl+M)', starting: 'Starting the microphone…', on: 'Listening. Click to finish (Esc)', stopping: 'Finishing…' }[next];
-    // Selama dikte, teksnya ditulis ulang terus, jadi ketikan akan tertimpa.
+    // During dictation the text is written again and again, so typing would be overwritten.
     input.readOnly = next !== 'off';
   }
 
@@ -62,7 +62,7 @@ export function dictation({ button, input, updated, language, agreed, failed }) 
   }
 
   button.onclick = () => (state === 'off' ? start() : stop());
-  // Didahulukan dari tombol lain: Esc di sini tidak boleh ikut menghentikan agent, dan Enter tidak boleh mengirim separuh kalimat.
+  // Comes before other keys: Esc must not also stop the agent here, and Enter must not send half a sentence.
   addEventListener('keydown', (e) => {
     if (state === 'off' || (e.key !== 'Escape' && !(e.key === 'Enter' && e.target === input))) return;
     e.preventDefault();

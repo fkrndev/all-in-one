@@ -1,31 +1,31 @@
-// Devin tiruan untuk mencoba All in One Code tanpa memakai kuota. Jalankan lewat `AIO_DEVIN=...\tests\fake-devin.cmd`.
-// Sesi disimpan di file FAKE_DEVIN_STATE supaya bertahan saat prosesnya dimatikan.
+// A stand-in for Devin to try All in One Code without using any quota. Run it through `AIO_DEVIN=...\tests\fake-devin.cmd`.
+// Sessions are kept in the file FAKE_DEVIN_STATE, so they survive when the process ends.
 import { appendFileSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
-// Konektor: yang diminta dicatat ke FAKE_MCP_LOG, bukan dipasang.
+// Connectors: what was asked for is written to FAKE_MCP_LOG instead of being installed.
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'mcp' && ['add', 'add-json', 'remove', 'login'].includes(process.argv[3])) {
   const args = process.argv.slice(2), input = args.includes('-') ? readFileSync(0, 'utf8') : null;
   appendFileSync(process.env.FAKE_MCP_LOG, `${JSON.stringify({ agent: 'devin', args, input, secret: process.env.MCP_CLIENT_SECRET })}\n`);
-  if ('devin' === 'devin' && args[2] === 'gagal') { console.error('Server gagal already exists'); process.exit(1); }
+  if ('devin' === 'devin' && args[2] === 'gagal') { console.error('Server broken already exists'); process.exit(1); }
   process.exit();
 }
 const args = process.argv.slice(2).join(' ');
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'plugins') {
   const log = process.env.FAKE_MCP_LOG, done = (existsSync(log) ? readFileSync(log, 'utf8') : '').includes('contoh/alat --local -y'.split(' ').join('","'));
   if (process.argv[3] === 'list') console.log(done ? 'Plugins  1 installed\n\n  alat  v2.0.0  contoh/alat\n' : 'No plugins installed.');
-  else if (!args.endsWith('-y')) console.log('This install will add:\n  • alat v2.0.0\n      /alat:halo\nProceed with install? [y/N] Aborted.');
+  else if (!args.endsWith('-y')) console.log('This install will add:\n  • tool v2.0.0\n      /tool:hello\nProceed with install? [y/N] Aborted.');
   else appendFileSync(log, `${JSON.stringify({ args: process.argv.slice(2) })}\n`);
   process.exit();
 }
-// Versinya tersimpan di samping datanya, supaya update bisa ditiru.
+// The version is kept next to the data, so that an update can be imitated.
 const versionFile = `${process.env.FAKE_DEVIN_STATE}.version`, version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8') : '3000.17.16';
 if (args === '--version') { console.log(`devin ${version} (fake)`); process.exit(); }
 if (args === 'update') { writeFileSync(versionFile, '3000.18.2'); console.log('Updated to 3000.18.2'); process.exit(); }
-if (args === 'auth status') { console.log('User:\n  Name:              Tes Akun\n  Email:             tes@example.com\n\nAccount:\n  Tier:              Devin Pro'); process.exit(); }
+if (args === 'auth status') { console.log('User:\n  Name:              Test Account\n  Email:             test@example.com\n\nAccount:\n  Tier:              Devin Pro'); process.exit(); }
 if (args === 'mcp login example_server') { console.log('Logged in.'); process.exit(); }
 if (args === 'mcp list') { console.log('Configured MCP servers\n\n  • example_server\n    Command: cmd.exe\n\n  ✗ chrome-devtools  (disabled)\n    Command: npx x'); process.exit(); }
 if (args === 'skills list') { console.log('Skills  1 available\n\n  /pdf                        user, model  Work with PDF files'); process.exit(); }
@@ -38,7 +38,7 @@ const db = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 const save = () => writeFileSync(file, JSON.stringify(db));
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** Memisahkan catatan serah terima dari pesan pengguna. */
+/** Separates the handover note from the user's message. */
 const split = (whole) => { const [, note = '', text = whole] = whole.match(/^(<handoff id=[^]*?<\/handoff>)\s*([^]*)$/) ?? []; return { note, text }; };
 const pending = new Map(), turns = new Map(), empty = new Map(), shells = new Map(), agents = new Map();
 
@@ -55,17 +55,17 @@ function update(id, u, keep = true) {
   send({ method: 'session/update', params: { sessionId: id, update: u } });
 }
 
-// Langkah untuk revert dan fork, satu untuk setiap pesan pengguna.
+// Steps for revert and fork, one for every user message.
 const steps = (s) => { const seen = new Map(); for (const u of s.log) { const key = u._meta?.['cognition.ai/clientMessageId']; if (u.sessionUpdate === 'user_message_chunk' && u.content.type === 'text' && !seen.has(key)) seen.set(key, u.content.text); }
   return [...seen].map(([stepId, text], i) => ({ stepId, stepNumber: i + 1, kind: 'prompt', userMessageId: stepId, revertTargetNodeId: i, forkTargetNodeId: i + 1, summary: text.length > 57 ? `${text.slice(0, 57)}...` : text })); };
 const tellSteps = (id) => send({ method: '_cognition.ai/revert/stepsUpdated', params: { sessionId: id, steps: steps(db[id]) } });
 const cutAt = (s, stepId) => s.log.findIndex((u) => u._meta?.['cognition.ai/clientMessageId'] === stepId);
-/** Perubahan file setelah satu langkah, yang terbaru lebih dulu. */
+/** File changes after a step, newest first. */
 const undo = (s, stepId) => s.log.slice(cutAt(s, stepId)).flatMap((u) => (u.sessionUpdate === 'tool_call' ? u.content ?? [] : [])).filter((c) => c.type === 'diff').reverse();
 const servers = [{ serverId: 'example_server', disabled: false, disabledTools: ['delete_all'], connectionStatus: 'not_started', sourcePath: 'C:\\mcp.json', scope: 'global', transport: 'stdio', command: 'cmd.exe', args: ['/c', 'x'] }, { serverId: 'chrome-devtools', disabled: true, disabledTools: [], connectionStatus: 'not_started', sourcePath: 'C:\\mcp.json', scope: 'global', transport: 'stdio', command: 'npx' }];
 const EDITED = /Run exactly this instead:\n```\n([^]*?)\n```/;
 
-/** Meminta izin lalu "menjalankan" satu perintah. */
+/** Asks for permission and then "runs" one command. */
 async function run(id, command) {
   const toolCallId = randomUUID();
   update(id, { sessionUpdate: 'tool_call', toolCallId, title: 'Ran it', kind: 'execute', rawInput: { command } });
@@ -83,7 +83,7 @@ async function turn(id, whole) {
     update(id, { sessionUpdate: 'tool_call_update', toolCallId, status: state.stopped ? 'failed' : 'completed', ...done });
   };
   const plan = (n) => update(id, { sessionUpdate: 'plan', entries: ['Edit app.js', 'Create new.txt', 'Run ping'].map((content, i) => ({ content, status: i < n ? 'completed' : i === n ? 'in_progress' : 'pending' })) });
-  // Git yang sedang membaca file yang sama membuat Windows menolak tulisan sesaat.
+  // While git reads the same file, Windows briefly refuses to write it.
   const write = (path, text, left = 20) => { try { writeFileSync(path, text); } catch (e) { if (!left) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); write(path, text, left - 1); } };
   // In WSL the agent speaks of Linux paths, and this Windows program reaches the same files through the network name.
   const linux = s.cwd.startsWith('/'), at = (name) => (linux ? `${s.cwd}/src/${name}` : `${s.cwd}\\src\\${name}`), here = (path) => (linux ? `\\\\wsl.localhost\\${process.env.AIO_TEST_DISTRO ?? 'Ubuntu-24.04'}${path.replaceAll('/', '\\')}` : path);
@@ -91,7 +91,7 @@ async function turn(id, whole) {
   say('agent_thought_chunk', 'Thinking about it.');
   update(id, { sessionUpdate: 'usage_update', used: 52000, size: 262144 }, false);
   await sleep(150);
-  // Hasil review: dua temuan, satu di baris yang berubah dan satu jauh dari perubahan.
+  // A review's result: two findings, one on a changed line and one far away from any change.
   if (text.startsWith('Review the code changes')) { s.seen = text; say('agent_message_chunk', text.includes('BERSIH') ? 'Nothing.\n```json\n[]\n```' : 'Here you go:\n```json\n[{"file":"src/app.js","line":2,"severity":"high","title":"b is off by one","detail":"It should be **3**."},{"file":"app.js","line":30,"severity":"low","title":"Old line is wrong","detail":""}]\n```'); return 'end_turn'; }
   if (text.includes('QUOTA')) throw new Error('Quota exhausted.');
   if (text.includes('SHOWNOTE')) say('agent_message_chunk', `Note: ${note || 'none'}\n\n`);
@@ -107,7 +107,7 @@ async function turn(id, whole) {
     const outcome = await new Promise((r) => { const key = randomUUID(); pending.set(key, r); send({ id: key, method: 'session/request_permission', params: { sessionId: id, toolCall: { toolCallId: call, _meta: { 'cognition.ai/editableCommand': command } }, options: [
       { optionId: 'allow_once', name: 'Allow', kind: 'allow_once' }, { optionId: 'allow_session', name: 'Yes, allow `ping` commands (this session)', kind: 'allow_always' }, { optionId: 'switch_bypass', name: 'Yes, switch to bypass mode', kind: 'allow_always' }, { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' }] } }); });
     const allowed = outcome.optionId?.startsWith('allow');
-    // Perintah sungguhan, tanpa meminta jendelanya disembunyikan: aplikasinya yang harus menjamin itu.
+    // A real command, without asking for its window to be hidden: the app has to make sure of that.
     if (allowed) spawnSync('cmd.exe', ['/c', 'ping -n 2 127.0.0.1'], { stdio: 'ignore' });
     await sleep(700);
     update(id, { sessionUpdate: 'tool_call_update', toolCallId: call, status: allowed ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: allowed ? 'Reply from 127.0.0.1' : 'Denied' } }] });
@@ -121,7 +121,7 @@ async function turn(id, whole) {
   }
   if (text.includes('AUTH')) send({ method: '_cognition.ai/mcp/authorizationRequired', params: { serverName: 'example_server', authorizationUrl: 'https://example.com' } });
   if (text.includes('MANY')) for (let i = 1; i <= 7; i++) await tool(randomUUID(), { title: 'Write file', kind: 'edit', content: diff(at(`file${i}.${i % 2 ? 'py' : 'md'}`), undefined, 'x\n') });
-  // Bentuk pesannya mengikuti rekaman Devin 3000.17.16. sh1 selesai sendiri, sh2 jalan sampai dihentikan, sh3 tidak bisa dihentikan.
+  // The messages follow recordings of Devin 3000.17.16. sh1 ends by itself, sh2 runs until it is stopped, sh3 cannot be stopped.
   const again = text.includes('LOOP') || text.includes('Command: loop');
   if (text.includes('BACKGROUND') || again) for (const [shell, command, ms] of again ? [[randomUUID().slice(0, 6), 'loop', 100]] : [['sh1', 'npm run build', 2500], ['sh2', 'npm run dev -- --port 5173 --host 127.0.0.1', 0], ...(text.includes('STUBBORN') ? [['sh3', 'stubborn', 0]] : [])]) {
     const toolCallId = randomUUID(), exec = { 'cognition.ai/inferenceToolName': 'exec' };
@@ -136,7 +136,7 @@ async function turn(id, whole) {
     if (ms) setTimeout(() => exit(2), ms);
   }
   if (text.includes('SUBAGENT')) {
-    // Bentuk pesannya mengikuti rekaman Devin 3000.17.16.
+    // The messages follow recordings of Devin 3000.17.16.
     const agentId = randomUUID().slice(0, 8), mine = { 'cognition.ai/subagent_context': { parentAgentId: agentId } }, slow = text.includes('ENDLESS');
     const mark = (status, _meta) => update(id, { sessionUpdate: 'tool_call_update', toolCallId: agentId, status, _meta });
     await tool(randomUUID(), { title: 'Ran explore subagent Count files', rawInput: { title: 'Count files' } });
@@ -158,7 +158,7 @@ async function turn(id, whole) {
     return 'end_turn';
   }
   if (text.includes('ASKME')) { say('agent_message_chunk', 'Two options.\n\nWhich one do you want?'); return 'end_turn'; }
-  // POTONG n: jawaban ini dan n-1 berikutnya terpotong batas token.
+  // POTONG n: this answer and the next n-1 are cut off at the token limit.
   if (text.match(/POTONG (\d+)/)) s.cut = Number(text.match(/POTONG (\d+)/)[1]);
   if (s.cut > 0 && !state.stopped) { s.cut--; say('agent_message_chunk', `sepotong ${s.cut}`); return 'max_tokens'; }
   if (!state.stopped) say('agent_message_chunk', `**Echo:** ${text}${state.extra.map((x) => ` + ${x}`).join('')}`);
@@ -167,7 +167,7 @@ async function turn(id, whole) {
 
 const handlers = {
   initialize: () => ({ protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'fake' } }),
-  // Seperti Devin asli, sesi kosong hilang kalau prosesnya mati.
+  // Like the real Devin, empty sessions are gone when the process ends.
   'session/new': ({ cwd, mcpServers = [] }) => {
     const id = `fake-${randomUUID().slice(0, 8)}`, o = { mode: 'accept-edits', model: 'adaptive', thought_level: 'medium', speed: 'standard' };
     empty.set(id, { cwd, title: '', o, log: [], at: new Date().toISOString(), servers: mcpServers });
@@ -225,7 +225,7 @@ const handlers = {
     if (first.startsWith('/add-dir ')) { here.dirs = [...(here.dirs ?? []), first.slice(9)]; save(); instant(`Added workspace directory: ${first.slice(9)}`); return { stopReason: 'end_turn' }; }
     if (first.startsWith('/undo-add-dir ')) { here.dirs = (here.dirs ?? []).filter((x) => x !== first.slice(14)); save(); instant('Removed workspace directory'); return { stopReason: 'end_turn' }; }
     if (first === '/context' || first === '/session-stats') await sleep(300);
-    // Seperti Devin asli: jawaban /context tidak bertanda `instant`, dan subagent dilaporkan lebih dulu.
+    // Like the real Devin: the answer to /context carries no `instant` mark, and subagents are reported first.
     const context = (_meta) => update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '**Context Usage**' }, _meta });
     if (first === '/context') { context({ 'cognition.ai/contextUsage': { modelLabel: 'Helper', totalTokens: 1, maxTokens: 2, sections: [] }, 'cognition.ai/subagent_context': { parentAgentId: 'x' } }); context({ 'cognition.ai/contextUsage': { modelLabel: 'SWE-2.1', totalTokens: 15600, maxTokens: 262100, sections: [{ kind: 'systemPrompt', tokens: 7400 }, { kind: 'tools', tokens: 7800 }, { kind: 'messages', tokens: 400 }] } }); return { stopReason: 'end_turn' }; }
     if (first === '/session-stats') { instant('**Token Usage**', { 'cognition.ai/sessionStats': { requests: [[22000, 800, 0], [953, 60, 0.0123]].map(([a, b, tokenCostUsd]) => ({ tokenCostUsd, responseDimensions: [['input_tokens', a], ['output_tokens', b]].map(([uid, value]) => ({ uid, kind: { type: 'cumulativeMetric', value } })) })) } }); return { stopReason: 'end_turn' }; }

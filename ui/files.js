@@ -1,12 +1,12 @@
-// Menu klik kanan untuk file, di mana pun namanya muncul: percakapan, Changes, Outputs, dan tab file.
+// The right-click menu for files, wherever their name appears: the conversation, Changes, Outputs, and file tabs.
 import { el } from './render.js';
 import { menu, clipboard } from './ui.js';
 
 const { invoke } = window.__TAURI__?.core ?? {};
-/** Tulisan yang bentuknya seperti nama file; benar tidaknya diperiksa belakangan. */
+/** Text that has the shape of a file name; whether it is one is checked later. */
 export const looksLikeFile = (text) => text.length < 300 && !/\n|:\/\//.test(text) && /[^\\/\s.:]\.[a-z0-9]{1,10}(:\d+(?:[:-]\d+)?)?$/i.test(text.trim());
 
-/** File yang ditunjuk sebuah simpul: `data-file`, atau nama di dalam percakapan. */
+/** The file a node points to: `data-file`, or a name within the conversation. */
 export function fileAt(node) {
   const known = node.closest?.('[data-file]');
   if (known) return known.dataset.file;
@@ -25,7 +25,7 @@ export function fileMenu({ folder, open, mention, guard }) {
       const [found, list] = await Promise.all([invoke('find_file', { cwd, text }), editors ??= invoke('editors')]);
       if (!found) throw `“${text}” is not in this project any more.`;
       const { path, line } = found, home = `${cwd.replace(/[\\/]+$/, '')}\\`, short = path.toLowerCase().startsWith(home.toLowerCase()) ? path.slice(home.length) : path, copy = (value) => () => clipboard().writeText(value);
-      // Menunya menempel pada titik yang diklik.
+      // The menu attaches to the point that was clicked.
       const anchor = el('span', { className: 'point' });
       Object.assign(anchor.style, { left: `${x}px`, top: `${y}px` });
       doc.body.append(anchor);

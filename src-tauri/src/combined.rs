@@ -1,6 +1,6 @@
-//! Sesi gabungan: satu percakapan milik aplikasi yang menunjuk ke sesi Devin dan sesi Claude.
-//! Bagian yang sudah selesai disimpan di catatan aplikasi; bagian yang sedang berjalan dibaca dari agent yang aktif.
-//! Penyimpanan milik agent tidak pernah disentuh.
+//! Combined sessions: one conversation owned by the app that points to a Devin session and a Claude session.
+//! Finished parts are kept in the app's record; the running part is read from the active agent.
+//! The agents' own storage is never touched.
 
 use crate::claude_sessions::{Sessions, own};
 use crate::{Answer, Devin, handoff, snapshot};
@@ -14,11 +14,11 @@ use tauri::{AppHandle, Manager, State};
 #[derive(Default)]
 pub struct Combined {
     store: OnceLock<Store>,
-    /// Catatan serah terima yang sedang dikirim, supaya pesan susulan tidak membawanya lagi.
+    /// Handover notes being sent, so that a follow-up message does not carry them again.
     sending: Mutex<HashSet<String>>,
 }
 
-/// Agent yang dibuka untuk sesi ini: ID aslinya, riwayatnya, dan pilihannya.
+/// The agent opened for this session: its own ID, its history and its choices.
 struct Opened {
     session: String,
     history: Vec<Value>,
@@ -39,7 +39,7 @@ impl Combined {
         Ok(self.store.get_or_init(|| store))
     }
 
-    /// Catatan yang harus ikut pesan berikutnya, kalau belum terkirim.
+    /// The note that has to go with the next message, if it was not sent yet.
     pub fn note(&self, app: &AppHandle, link: &str) -> Result<Option<(String, String)>, String> {
         let store = self.store(app)?;
         let mut about = store.about(link)?;
@@ -51,7 +51,7 @@ impl Combined {
         Ok(first.then(|| (id.to_owned(), text.to_owned())))
     }
 
-    /// Kalau gagal, catatannya dibawa lagi oleh pesan berikutnya.
+    /// When it fails, the next message carries the note again.
     pub fn delivered(&self, app: &AppHandle, link: &str, id: &str, good: bool) -> Result<(), String> {
         self.sending.lock().unwrap().remove(id);
         let store = self.store(app)?;
@@ -68,7 +68,7 @@ fn agent_of(session: &str) -> &'static str {
     if own(session).is_some() { "claude" } else { "devin" }
 }
 
-/// Untuk tampilan: tanpa isi catatan serah terimanya.
+/// For the interface: without the text of the handover note.
 fn shown(mut about: Value) -> Value {
     let waiting = about["handoff"]["text"].is_string();
     about["pending"] = waiting.into();
@@ -100,7 +100,7 @@ async fn create(app: &AppHandle, devin: &Devin, claude: &Sessions, agent: &str, 
     Ok(Opened { session, history: Vec::new(), options: made["configOptions"].take(), created: true })
 }
 
-/// Membuka sesi agent yang sudah ada, atau membuatnya kalau belum pernah dipakai.
+/// Opens the agent session that exists, or creates it if there never was one.
 async fn open(app: &AppHandle, devin: &Devin, claude: &Sessions, agent: &str, about: &Value) -> Result<Opened, String> {
     let Some(session) = about["parts"][agent].as_str().map(str::to_owned) else { return create(app, devin, claude, agent, about).await };
     let opened = match own(&session) {
@@ -109,13 +109,13 @@ async fn open(app: &AppHandle, devin: &Devin, claude: &Sessions, agent: &str, ab
     };
     match opened {
         Ok((history, mut answer)) => Ok(Opened { session, history, options: answer["configOptions"].take(), created: false }),
-        // Agent tidak menyimpan sesi yang belum pernah menerima pesan.
+        // Agents do not store sessions that never received a message.
         Err(_) if about["used"][agent] != true => create(app, devin, claude, agent, about).await,
         Err(e) => Err(e),
     }
 }
 
-/// Bagian percakapan milik agent yang sedang aktif, yang belum masuk catatan aplikasi.
+/// The part of the conversation held by the active agent that is not in the app's record yet.
 fn tail(history: Vec<Value>, about: &Value) -> Vec<Value> {
     let updates = handoff::join(history);
     let updates = match about["handoff"]["id"].as_str() {
@@ -130,7 +130,7 @@ pub async fn list_links(app: AppHandle, combined: State<'_, Combined>) -> Answer
     Ok(combined.store(&app)?.list().into_iter().map(shown).collect())
 }
 
-/// Memindahkan sesi ke agent lain. `about` berisi `cwd`, `title`, dan `folders`; `unfinished` adalah pesan yang belum selesai dikerjakan.
+/// Moves the session to the other agent. `about` holds `cwd`, `title` and `folders`; `unfinished` is a message not dealt with yet.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn switch_agent(
@@ -155,9 +155,9 @@ pub async fn switch_agent(
     if let Some(message) = &unfinished {
         handoff::keep_unfinished(&mut done, message);
     }
-    // Agent tujuan disiapkan sebelum apa pun dicatat, supaya kegagalan di sini tidak meninggalkan sesi setengah pindah.
+    // The other agent is prepared before anything is written down, so a failure here leaves no half-moved session.
     let target = open(&app, &devin, &claude, &to, &state).await?;
-    // Folder yang bukan repositori git tidak punya titik aman; pindahnya tetap jalan.
+    // A folder that is not a git repository has no safe point; the switch happens anyway.
     let point = snapshot::take(&cwd, &id).await.ok();
     let divider = json!({ "sessionUpdate": "agent_switch", "from": from, "to": to, "point": point });
     done.push(divider.clone());
@@ -183,7 +183,7 @@ pub async fn switch_agent(
     state["active"] = to.clone().into();
     state["handoff"] = json!({ "id": mark, "text": note });
     store.describe(&id, state)?;
-    // Hanya satu agent yang boleh bekerja, dan Claude bisa memulai giliran sendiri selama prosesnya hidup.
+    // Only one agent may work, and Claude can start turns by itself as long as its process lives.
     if let Some(id) = own(&session) {
         claude.keep(&app, id)?;
         claude.close(id).await;
@@ -191,7 +191,7 @@ pub async fn switch_agent(
     Ok(json!({ "link": shown(store.about(&id)?), "session": target.session, "configOptions": target.options, "created": target.created, "divider": divider }))
 }
 
-/// Seluruh percakapan sesi gabungan, dan agent aktifnya siap dipakai.
+/// The whole conversation of a combined session, with its active agent ready to use.
 #[tauri::command]
 pub async fn load_link(app: AppHandle, combined: State<'_, Combined>, devin: State<'_, Devin>, claude: State<'_, Sessions>, link: String) -> Answer {
     let store = combined.store(&app)?;
@@ -230,7 +230,7 @@ pub async fn delete_link(app: AppHandle, combined: State<'_, Combined>, devin: S
             Some(id) => claude.delete(&app, id).await,
             None => devin.request(&app, "session/delete", json!({ "sessionId": session })).await,
         };
-        // Sesi yang belum pernah menerima pesan memang tidak disimpan agent-nya.
+        // Agents do not store a session that never received a message.
         if about["used"][agent] == true {
             deleted?;
         }

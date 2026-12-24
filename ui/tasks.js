@@ -1,11 +1,11 @@
-// Fungsi murni: melacak perintah yang dijalankan Devin di latar belakang.
+// Pure functions: keep track of commands Devin runs in the background.
 const M = 'cognition.ai/';
 
-/** Memperbarui `tasks` (id → tugas) dari satu pembaruan langkah alat. `live` salah saat riwayat dimuat. */
+/** Updates `tasks` (id → task) from one update of a tool step. `live` is false while history loads. */
 export function track(tasks, u, live, now = Date.now()) {
   const meta = u._meta ?? {}, raw = meta[`${M}backgroundShellId`], id = raw == null ? null : String(raw);
   if (id && meta[`${M}kill`]) return end(tasks.get(id), null, now);
-  // ID bisa terpakai lagi; penanda `background` membedakannya dari langkah yang hanya membaca keluarannya.
+  // IDs can be used again; the `background` mark tells a new command from a step that only reads its output.
   const before = tasks.get(id), reused = before?.end != null && before.call !== u.toolCallId && meta[`${M}background`] === true;
   if (reused) { tasks.delete(id); tasks.set(`${id} ${before.call}`, before); }
   if (id && !tasks.has(id)) {
@@ -23,13 +23,13 @@ export function end(task, code = null, now = Date.now()) {
 
 export const isBackground = (u) => u._meta?.[`${M}backgroundShellId`] != null || u._meta?.[`${M}background`] === true;
 
-/** Awalan pesan yang dikirim All in One Code sendiri; dipakai juga untuk mengenalinya saat riwayat dimuat. */
+/** How messages sent by All in One Code itself begin; also used to recognize them when history loads. */
 export const AUTO = '[Automatic message from All in One Code]';
-/** Termasuk pesan dari sebelum aplikasi ini berganti nama. */
+/** Including messages from before this app changed its name. */
 export const isAuto = (text) => text.startsWith(AUTO) || text.startsWith('[Automatic message from Duet]');
 const TAIL = 2000;
 
-/** Sejak versi ini Devin bangun sendiri saat perintah latarnya selesai. */
+/** From this version on, Devin wakes up by itself when its background command ends. */
 export function wakesItself(version, since = [3000, 18, 2]) {
   const parts = (version ?? '').split('.').map(Number);
   if (parts.length < 3 || parts.some(Number.isNaN)) return false;
@@ -37,7 +37,7 @@ export function wakesItself(version, since = [3000, 18, 2]) {
   return i < 0 || parts[i] > since[i];
 }
 
-/** Kabar untuk agent bahwa perintah latarnya selesai. list: { id, command, code, output }. */
+/** Tells the agent that its background command ended. list: { id, command, code, output }. */
 export function report(list) {
   const one = ({ kind, id, command, code, output }) => {
     const tail = output.trim().split('\n').slice(-20).join('\n').slice(-TAIL);
@@ -49,10 +49,10 @@ export function report(list) {
 
 const CUT = 'Your last response was cut off because it reached the output limit.';
 const STEPS = 'You reached the step limit of one turn.';
-/** Pesan untuk agent yang jawabannya terpotong. Yang sering terpotong biasanya berpikir terlalu panjang sebelum bertindak. */
+/** The message for an agent whose answer was cut off. Those often cut off usually think too long before acting. */
 export const resume = (times, why = 'max_tokens') => `${AUTO} ${why === 'max_tokens' ? CUT : STEPS} Continue from where it stopped, without starting over or repeating yourself. ${times > 1 ? 'This has happened several times in a row, so do not think it through again: take the next concrete step now, or write down what you have so far.' : 'Keep your reasoning short and work in smaller steps.'}`;
 
-/** Baris singkat untuk percakapan, dari isi pesan yang sama. */
+/** A short line for the conversation, from the same message. */
 export function describe(text) {
   if (text.includes(CUT)) return 'The answer was cut off at the output limit. Continuing.';
   if (text.includes(STEPS)) return 'The step limit of one turn was reached. Continuing.';

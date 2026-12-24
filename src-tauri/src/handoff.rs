@@ -1,11 +1,11 @@
-//! Catatan serah terima antar-agent. Disusun aplikasi dari catatan percakapan, bukan diminta ke agent,
-//! supaya tetap bisa dibuat saat kuota agent sebelumnya sudah habis. Tidak ada proses atau berkas di sini.
+//! Handover notes between agents. The app writes them from its record of the conversation instead of asking the agent,
+//! so they can still be made when the previous agent is out of quota. No processes or files in here.
 
 use serde_json::{Value, json};
 
 const OPEN: &str = "<handoff id=\"";
 const CLOSE: &str = "</handoff>";
-/// Batas panjang supaya pindah agent tetap murah; sisanya ada di berkas percakapan lengkap.
+/// Limits that keep switching cheap; the rest is in the file with the full conversation.
 const MAX_USER: usize = 1500;
 const MAX_ANSWER: usize = 2000;
 const MAX_TURNS: usize = 14_000;
@@ -22,7 +22,7 @@ fn is_chunk(update: &Value) -> bool {
     matches!(update["sessionUpdate"].as_str(), Some("user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk"))
 }
 
-/// Laporan pemakaian yang diminta aplikasi sendiri, bukan bagian percakapan.
+/// Usage reports the app asked for itself, not part of the conversation.
 fn is_report(update: &Value) -> bool {
     let meta = &update["_meta"];
     let said = text(update).unwrap_or_default();
@@ -33,7 +33,7 @@ fn is_report(update: &Value) -> bool {
     }
 }
 
-/// Menggabungkan potongan teks yang berurutan dan membuang laporan pemakaian.
+/// Joins consecutive pieces of text and drops usage reports.
 pub fn join(updates: Vec<Value>) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
     for update in updates {
@@ -51,19 +51,19 @@ pub fn join(updates: Vec<Value>) -> Vec<Value> {
     out
 }
 
-/// Bagian percakapan sejak serah terima `id`. Kosong kalau catatannya belum terkirim (`pending`).
+/// The conversation since the handover `id`. Empty when the note was not sent yet (`pending`).
 pub fn since(updates: Vec<Value>, id: &str, pending: bool) -> Vec<Value> {
     let mark = format!("{OPEN}{id}\"");
     let at = updates.iter().position(|u| u["sessionUpdate"] == "user_message_chunk" && text(u).is_some_and(|t| t.contains(&mark)));
     match at {
         Some(at) => updates[at..].to_vec(),
         None if pending => Vec::new(),
-        // Agent bisa meringkas riwayatnya sendiri; lebih baik tampil berlebih daripada hilang.
+        // An agent can summarize its own history; showing too much is better than losing something.
         None => updates,
     }
 }
 
-/// Membuang catatan serah terima dari pesan pengguna, karena bukan pengguna yang menulisnya.
+/// Removes the handover note from the user's message, because the user did not write it.
 pub fn hide(updates: Vec<Value>) -> Vec<Value> {
     updates
         .into_iter()
@@ -81,7 +81,7 @@ pub fn hide(updates: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
-/// Pesan terakhir pengguna yang tidak sempat dikerjakan mungkin tidak tersimpan di riwayat agent.
+/// The user's last message, if it was never dealt with, may not be in the agent's history.
 pub fn keep_unfinished(updates: &mut Vec<Value>, message: &str) {
     let last = updates.iter().rfind(|u| u["sessionUpdate"] == "user_message_chunk").and_then(text);
     if last.is_none_or(|last| last.trim() != message.trim()) {
@@ -106,7 +106,7 @@ struct Summary {
 fn summarize(updates: &[Value], cwd: &str) -> Summary {
     let mut out = Summary::default();
     let mut edits: Vec<(String, Vec<String>)> = Vec::new();
-    // Yang diteruskan hanya jawaban akhir: teks sesudah langkah terakhir.
+    // Only final answers are passed on: the text after the last step.
     let mut stepped = true;
     for update in updates {
         let kind = update["sessionUpdate"].as_str().unwrap_or_default();
@@ -175,14 +175,14 @@ pub struct Note<'a> {
     pub from: &'a str,
     pub to: &'a str,
     pub cwd: &'a str,
-    /// Agent ini pernah bekerja di sesi ini, jadi ia hanya perlu tahu yang terjadi selama ia pergi.
+    /// This agent has worked in this session before, so it only needs to know what happened while it was away.
     pub returning: bool,
-    /// Pesan terakhir belum selesai dikerjakan, misalnya karena kuota habis.
+    /// The last message was not finished, for example because the quota ran out.
     pub unfinished: bool,
     pub transcript: &'a str,
 }
 
-/// `updates`: percakapan yang belum diketahui agent penerima.
+/// `updates`: the conversation the receiving agent does not know yet.
 pub fn compose(note: &Note, updates: &[Value]) -> String {
     let (from, to) = (name(note.from), name(note.to));
     let known = summarize(updates, note.cwd);
@@ -215,7 +215,7 @@ pub fn compose(note: &Note, updates: &[Value]) -> String {
             format!("User: {}\n{agent}: {answer}\n", cut(&turn.user, MAX_USER))
         })
         .collect();
-    // Permintaan pertama biasanya menjelaskan tujuannya, jadi selalu ikut; sisanya dari yang terbaru.
+    // The first request usually explains the goal, so it is always included; the rest starts from the newest.
     let (first, rest) = shown.split_first().expect("sudah dipastikan ada");
     let mut room = MAX_TURNS.saturating_sub(first.len());
     let fitting = rest.iter().rev().take_while(|turn| { let fits = turn.len() <= room; room = room.saturating_sub(turn.len()); fits }).count();
@@ -246,11 +246,11 @@ pub fn compose(note: &Note, updates: &[Value]) -> String {
         }
     }
     out.push_str(&format!("\nThe full transcript, including every step, is in {}. Read it only if you need a detail that is missing here.\n", note.transcript));
-    // Teks percakapan tidak boleh bisa menutup catatan ini lebih awal.
+    // Text from the conversation must not be able to close this note early.
     format!("{}{CLOSE}", out.replace(CLOSE, "</ handoff>"))
 }
 
-/// Percakapan lengkap sebagai Markdown, untuk dibaca agent kalau catatannya kurang.
+/// The full conversation as Markdown, for the agent to read when the note is not enough.
 pub fn transcript(updates: &[Value]) -> String {
     let mut out = String::from("# Conversation\n");
     let mut speaker = "";

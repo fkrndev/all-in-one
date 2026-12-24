@@ -1,12 +1,12 @@
-//! Membuka file proyek di editor kode yang terpasang. Hanya editor yang dikenal yang dijalankan, dan file selalu diberikan
-//! sebagai lokasi untuk dibuka, bukan sebagai program.
+//! Opens project files in an installed code editor. Only known editors are started, and a file is always passed
+//! as a location to open, never as a program.
 
 use crate::place::{self, Place};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-/// Nama, dan letaknya di bawah folder program.
+/// Name, and place below the folder for programs.
 const KNOWN: [(&str, &str, &str); 7] = [
     ("vscode", "VS Code", r"Microsoft VS Code\Code.exe"),
     ("insiders", "VS Code Insiders", r"Microsoft VS Code Insiders\Code - Insiders.exe"),
@@ -44,7 +44,7 @@ fn arguments(editor: &str, path: &str, line: Option<u32>) -> Vec<String> {
 #[tauri::command]
 pub fn open_in_editor(editor: String, path: PathBuf, line: Option<u32>) -> Result<(), String> {
     let program = program(&editor).ok_or("That editor is not installed.")?;
-    // Lokasi lengkap tidak pernah dimulai dengan tanda pilihan perintah.
+    // A full path never starts like a command option.
     let place = Place::of(&path);
     let family = ["vscode", "insiders", "cursor", "kiro"].contains(&editor.as_str());
     let (path, before) = match &place {
@@ -62,7 +62,7 @@ pub fn open_in_editor(editor: String, path: PathBuf, line: Option<u32>) -> Resul
     command.spawn().map(drop).map_err(|e| e.to_string())
 }
 
-/// Lokasi lengkap sebuah nama file yang disebut di percakapan, atau `None` kalau tidak ada. "a.js:12" berarti baris 12.
+/// The full path of a file named in the conversation, or `None` when there is none. "a.js:12" means line 12.
 #[tauri::command]
 pub async fn find_file(cwd: PathBuf, text: String) -> Option<Value> {
     let place = Place::of(&cwd);

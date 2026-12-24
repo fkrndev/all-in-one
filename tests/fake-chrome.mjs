@@ -1,4 +1,4 @@
-// Chrome tiruan untuk dikte: tidak membuka mikrofon dan tidak menghubungi Google. Dipakai lewat `AIO_CHROME`.
+// A stand-in for Chrome during dictation: opens no microphone and does not contact Google. Used through `AIO_CHROME`.
 import { appendFileSync } from 'node:fs';
 
 const url = process.argv.at(-1), log = process.env.FAKE_CHROME_LOG, note = (x) => log && appendFileSync(log, `${x}\n`);
@@ -7,7 +7,7 @@ try {
   const page = await (await fetch(url)).text();
   note(`mulai ${page.match(/lang="([^"]+)"/)[1]} ${process.argv.includes('--headless=new')}`);
   if (page.includes('call transcript')) {
-    // Panggilan: suaranya memang mengalir dari aplikasi, tapi teksnya karangan.
+    // A call: the sound really flows from the app, but the text is made up.
     const sound = await fetch(`${url}sound`); note(`suara ${sound.headers.get('content-type')} mikrofon ${page.includes("'true' === 'true'")}`);
     await say({ listening: true, who: 'others' }); await say({ who: 'others', interim: 'kita rilis' }); await say({ who: 'others', line: 'Kita rilis hari Kamis.' }); await say({ who: 'others', interim: '' }); await say({ who: 'others', line: 'Setuju?' }); await say({ who: 'me', line: 'Setuju, saya siapkan catatannya.' }); await say({ who: 'others', interim: 'terima ka' });
     for (;;) if (await (await fetch(`${url}stop`)).text() === 'stop') break;

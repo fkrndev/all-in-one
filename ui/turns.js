@@ -1,4 +1,4 @@
-// Penutup setiap giliran: kartu file yang berubah, tombol di bawah jawaban, dan saran langkah berikutnya.
+// The end of every turn: a card with the changed files, buttons below the answer, and a suggestion for the next step.
 import { el } from './render.js';
 import { clipboard } from './ui.js';
 import { icon } from './icons.js';
@@ -7,7 +7,7 @@ import { counts } from './summary.js';
 
 const FEW = 6, KEEP = 30, CODE = /\.(m?[jt]sx?|rs|py|go|java|kt|cs|cpp|c|h|rb|php|lua|sh|ps1|html|css|scss|json|toml|ya?ml|sql|vue|svelte)$/i;
 
-/** Untuk folder tanpa git: yang diubah lewat alat edit agent saja, menurut langkah-langkahnya. */
+/** For folders without git: only what the agent changed with its editing tools, according to its steps. */
 export function fromTools(tools, cwd) {
   const files = new Map(), root = `${cwd.toLowerCase()}\\`;
   for (const t of tools) for (const c of t.status === 'completed' ? t.content ?? [] : []) {
@@ -18,7 +18,7 @@ export function fromTools(tools, cwd) {
   return [...files.values()];
 }
 
-/** Panjang garis hijau dan merah satu file, dibanding file yang paling banyak berubah. */
+/** The length of a file's green and red bars, compared with the file that changed most. */
 export function bars({ added, removed }, most) {
   const width = (n) => (n ? Math.max(3, Math.round((n / most) * 28)) : 0);
   return [width(added), width(removed)];
@@ -29,13 +29,13 @@ export function ago(at, now) {
   return m < 1 ? 'just now' : h < 1 ? text(m, 'minute') : d < 1 ? text(h, 'hour') : text(d, 'day');
 }
 
-/** Catatan giliran per percakapan, supaya kartunya ada lagi saat sesinya dibuka ulang. `n` adalah urutan pesan pengguna. */
+/** Records of turns per conversation, so the cards are there again when a session reopens. `n` is the number of the user's message. */
 export function turnStore(store) {
   const all = () => store.get('turns', {}), rooms = () => store.get('turn-rooms', {});
   return {
     of: (key) => all()[key] ?? [],
     put(key, turn) { const rest = (all()[key] ?? []).filter((t) => t.n < turn.n); store.set('turns', { ...all(), [key]: [...rest, turn].slice(-KEEP) }); },
-    /** Nama tempat potretnya di git; bisa lebih dari satu kalau percakapannya pernah pindah agent. */
+    /** The name its records have in git; there can be several when the conversation moved between agents. */
     room(key, name) { const known = rooms()[key] ?? []; if (!known.includes(name)) store.set('turn-rooms', { ...rooms(), [key]: [...known, name] }); },
     move(from, to) {
       if (from === to) return;
@@ -43,7 +43,7 @@ export function turnStore(store) {
       if (list) store.set('turns', { ...rest, [to]: list });
       if (names) store.set('turn-rooms', { ...others, [to]: [...new Set([...(others[to] ?? []), ...names])] });
     },
-    /** Hasilnya tempat-tempat yang harus dibersihkan. */
+    /** The result is the places that have to be cleaned up. */
     drop(key) {
       const { [key]: list, ...rest } = all(), { [key]: names = [], ...others } = rooms();
       if (list) store.set('turns', rest);
@@ -76,7 +76,7 @@ export function turnView({ openFile, openChanges, swap, fork, speak }) {
     return node;
   }
 
-  /** Tombol di bawah jawaban terakhir satu giliran. */
+  /** The buttons below the last answer of a turn. */
   function foot(s, answer, at, step) {
     const act = (name, title, run) => { const b = el('button', { type: 'button', className: 'tool-button', title, ariaLabel: title }, icon(name)); b.onclick = () => run(b); return b; };
     const time = el('small', at ? { textContent: ago(at, Date.now()), title: new Date(at).toLocaleString() } : {});
@@ -91,11 +91,11 @@ export function turnView({ openFile, openChanges, swap, fork, speak }) {
   return { card, foot };
 }
 
-/** Suara bawaan Windows. Tombolnya hanya ada kalau bahasanya memang tersedia, supaya tidak dibaca dengan lafal asing. */
+/** Windows' own voices. The button only exists when the language is really available, so nothing is read with a foreign accent. */
 export function reader(language) {
   let done = null;
   const voice = () => speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith(language().slice(0, 2).toLowerCase()));
-  // Daftar suaranya baru terisi setelah diminta pertama kali.
+  // The list of voices is only filled after it was asked for once.
   speechSynthesis.getVoices();
   return {
     able: () => Boolean(voice()),

@@ -1,4 +1,4 @@
-// Halaman Permissions dan Hooks: aturan yang berlaku untuk agent ini, dari berkas pengaturannya sendiri.
+// The Permissions and Hooks pages: the rules that apply to this agent, from its own settings files.
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { form, confirmAction } from './ui.js';
@@ -9,7 +9,7 @@ const WHERE = { user: 'All projects', project: 'This project', local: 'This proj
 const DECISION = { allow: ['Always allow', 'Runs without asking you.'], ask: ['Always ask', 'Asks you first, also in modes that would not ask.'], deny: ['Never allow', 'Blocked in every mode. This wins over the lists above.'] };
 const WHAT = { command: ['Commands that start with', 'npm run'], read: ['Reading files', 'src/**'], edit: ['Changing files', '.env*'], site: ['Opening a website', 'example.com'], tool: ['A connector’s tool', 'mcp__github__*'] };
 
-/** Isian formulir menjadi aturan dalam bahasa agent-nya. */
+/** What was filled in, as a rule in the agent's own language. */
 export function ruleFor(agent, what, value) {
   const v = value.trim(), devin = agent === 'devin';
   if (what === 'command') return devin ? [`Exec(${v})`] : [`Bash(${v}:*)`, `PowerShell(${v}:*)`];
@@ -19,7 +19,7 @@ export function ruleFor(agent, what, value) {
   return [v];
 }
 
-/** Arti sebuah aturan dalam kata biasa; kosong kalau bentuknya tidak dikenali. */
+/** What a rule means in plain words; empty when its shape is unknown. */
 export function meaning(rule) {
   const [, name, inside] = rule.match(/^(\w+)\(([^]*)\)$/) ?? [];
   if (!name) return /^mcp__/.test(rule) ? `Connector tool ${rule.slice(5).replace(/__/, ' · ')}` : { exec: 'Every command', Bash: 'Every command', edit: 'Every file change', Edit: 'Every file change', read: 'Reading any file', Read: 'Reading any file' }[rule] ?? '';
@@ -51,7 +51,7 @@ export async function rulesPage(kind, { agent, cwd, guard, reload }) {
     const what = pick('What', Object.entries(WHAT).map(([k, [label]]) => [k, label]), 'command'), value = el('input', { ariaLabel: 'Value', required: true, spellcheck: false, placeholder: WHAT.command[1] }), decision = pick('Decision', Object.entries(DECISION).map(([k, [label]]) => [k, label]), 'allow');
     what.onchange = () => { value.placeholder = WHAT[what.value][1]; };
     if (!await form('Add a rule', [field('What', what), field('Which', value), field('Decision', decision), field('Where', scopes)], 'Add')) return;
-    // Mengizinkan hampir semuanya sebaiknya disengaja.
+    // Allowing nearly everything should be on purpose.
     const wide = decision.value === 'allow' && what.value === 'command' && /^(\*|cmd|powershell|pwsh|bash|sh|node|python3?|npx|sudo)?$/i.test(value.value.trim());
     if (wide && !await confirmAction('Allow this much?', `“${value.value.trim()}” can run any other program, so ${name} could do almost anything without asking.`, 'Allow anyway')) return;
     change(async () => { for (const rule of ruleFor(agent.id, what.value, value.value)) await invoke('change_rule', { agent: agent.id, cwd, scope: scopes.value, decision: decision.value, rule, on: true }); });

@@ -1,13 +1,13 @@
-// Panel yang dilepas menjadi jendela sendiri. Isinya tetap simpul yang sama dari halaman utama, hanya dipindah ke dokumen lain,
-// jadi datanya, gulirannya, dan suntingannya ikut.
+// Panels detached into windows of their own. Their content stays the same nodes of the main page, only moved to another document,
+// so data, scroll position and edits come along.
 import { el } from './render.js';
 import { stage } from './ui.js';
 
 let count = 0;
 
 /**
- * `ready(doc)` memasang pintasan dan tautan di dokumen barunya, `zoom()` ukuran tampilan sekarang, `closed()` dipanggil saat
- * jendelanya ditutup, sebelum isinya hilang.
+ * `ready(doc)` sets up shortcuts and links in the new document, `zoom()` is the current size, `closed()` is called when
+ * the window closes, before its content is gone.
  */
 export function floating({ title, node, size = [900, 720], ready, zoom, resized, closed }) {
   const label = `panel-${Date.now()}-${++count}`, win = window.open(`about:blank#${label}`, label, `popup,width=${size[0]},height=${size[1]}`);
@@ -25,7 +25,7 @@ export function floating({ title, node, size = [900, 720], ready, zoom, resized,
     rename(title);
     ready(doc);
   }
-  /** Tema dan mode tampilannya mengikuti jendela utama. */
+  /** Theme and view follow the main window. */
   function follow() {
     doc.documentElement.style.colorScheme = document.documentElement.style.colorScheme;
     doc.body.dataset.view = document.body.dataset.view;
@@ -38,7 +38,7 @@ export function floating({ title, node, size = [900, 720], ready, zoom, resized,
     clearInterval(timer);
     if (stage.doc === doc) stage.doc = document;
     document.adoptNode(node);
-    // Ditutup dari dalam halaman tidak ikut menutup bingkai jendelanya.
+    // Closing from inside the page does not close the frame of the window along with it.
     setTimeout(() => window.__TAURI__.webviewWindow.WebviewWindow.getByLabel(label).then((w) => w?.destroy()).catch(() => {}), 200);
     closed();
   };
@@ -47,7 +47,7 @@ export function floating({ title, node, size = [900, 720], ready, zoom, resized,
   win.addEventListener('beforeunload', end);
   win.addEventListener('resize', () => resized?.());
   win.addEventListener('focus', () => { stage.doc = doc; });
-  // Pengaman kalau jendelanya hilang tanpa kabar.
+  // A safeguard for when the window disappears without a word.
   const timer = setInterval(() => { if (win.closed) end(); }, 1000);
   return { rename, follow, focus: () => win.focus(), close: () => { end(); win.close(); } };
 }

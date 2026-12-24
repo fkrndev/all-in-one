@@ -1,5 +1,5 @@
-//! Commit, push, dan pull request dari panel perubahan. Semuanya memakai `git` dan `gh` milik pengguna, dengan hook dan
-//! login-nya sendiri. Tidak pernah memaksa push, dan tidak pernah menimpa yang sudah di-stage di luar pilihan pengguna.
+//! Commit, push and pull requests from the Changes panel. All of it uses the user's own `git` and `gh`, with their hooks and
+//! sign-in. It never force-pushes, and never touches what was staged outside the user's choice.
 
 use crate::place::Place;
 use serde_json::{Value, json};
@@ -21,11 +21,11 @@ async fn tool(program: &str, cwd: &Path, args: &[&str], input: Option<&str>, sec
             _ => Err(Some(text(&output.err)).filter(|e| !e.is_empty()).unwrap_or_else(|| text(&output.out))),
         };
     }
-    // `AIO_GH` untuk lokasi lain, dan untuk tes.
+    // `AIO_GH` is for another location, and for tests.
     let path = Some(program).filter(|p| *p == "gh").and_then(|_| std::env::var_os("AIO_GH")).unwrap_or_else(|| program.into());
     let mut command = Command::new(path);
     command.args(args).current_dir(cwd).kill_on_drop(true).stdout(Stdio::piped()).stderr(Stdio::piped());
-    // Tidak ada terminal untuk mengetik kata sandi, jadi lebih baik gagal daripada menunggu selamanya.
+    // There is no terminal to type a password in, so failing is better than waiting forever.
     command.env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("NO_COLOR", "1").env("GIT_EDITOR", "true");
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
     #[cfg(windows)]
@@ -39,7 +39,7 @@ async fn tool(program: &str, cwd: &Path, args: &[&str], input: Option<&str>, sec
     if output.status.success() {
         return Ok(text(&output.stdout));
     }
-    // Hook sering menulis alasannya ke keluaran biasa.
+    // Hooks often write their reason to normal output.
     let (error, more) = (text(&output.stderr), text(&output.stdout));
     Err(match (error.is_empty(), more.is_empty()) { (true, _) => more, (_, true) => error, _ => format!("{error}\n{more}") })
 }
@@ -48,7 +48,7 @@ async fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     tool("git", cwd, args, None, 30).await
 }
 
-/// Cabang sekarang dibanding yang di server.
+/// The current branch compared with the one on the server.
 #[tauri::command]
 pub async fn git_state(cwd: PathBuf) -> Result<Value, String> {
     let status = git(&cwd, &["status", "--porcelain=v2", "--branch", "--untracked-files=no"]).await?;
@@ -65,13 +65,13 @@ fn parse_branch(status: &str) -> Value {
     json!({
         "branch": find("head").filter(|b| *b != "(detached)"),
         "upstream": find("upstream"),
-        // Cabang di server yang sudah dihapus tidak punya hitungan.
+        // A branch deleted on the server has no counts.
         "ahead": counts.first(), "behind": counts.get(1),
         "commits": find("oid").is_some_and(|oid| oid != "(initial)"),
     })
 }
 
-/// Meng-commit hanya file yang dipilih. `files` berisi jalur dari akar repositori, termasuk nama lama file yang dipindah.
+/// Commits only the chosen files. `files` holds paths from the root of the repository, including the old names of moved files.
 #[tauri::command]
 pub async fn git_commit(root: PathBuf, message: String, files: Vec<String>, branch: Option<String>) -> Result<(), String> {
     if message.trim().is_empty() || files.is_empty() {
@@ -81,7 +81,7 @@ pub async fn git_commit(root: PathBuf, message: String, files: Vec<String>, bran
         git(&root, &["check-ref-format", "--branch", branch]).await.map_err(|_| format!("“{branch}” is not a valid branch name."))?;
         git(&root, &["switch", "-c", branch]).await?;
     }
-    // Daftar lewat masukan: tidak terbatas panjang baris perintah, dan nama aneh tidak diartikan sebagai pola.
+    // The list goes through the input: no limit on its length, and strange names are not read as patterns.
     let list = files.join("\0");
     let named = ["--pathspec-from-file=-", "--pathspec-file-nul"];
     let paths: Vec<_> = existing(&root, &files).await?;
@@ -91,7 +91,7 @@ pub async fn git_commit(root: PathBuf, message: String, files: Vec<String>, bran
     if Place::of(&root).remote() {
         return tool("git", &root, &["--literal-pathspecs", "commit", "--only", "-m", &message, named[0], named[1]], Some(&list), 600).await.map(drop);
     }
-    // Pesannya lewat berkas, karena masukannya sudah dipakai untuk daftar file.
+    // The message goes through a file, because the input is already used for the list of files.
     let note = std::env::temp_dir().join(format!("aio-commit-{}", uuid::Uuid::new_v4()));
     std::fs::write(&note, &message).map_err(|e| e.to_string())?;
     let done = tool("git", &root, &["--literal-pathspecs", "commit", "--only", "-F", &note.to_string_lossy(), named[0], named[1]], Some(&list), 600).await;
@@ -99,7 +99,7 @@ pub async fn git_commit(root: PathBuf, message: String, files: Vec<String>, bran
     done.map(drop)
 }
 
-/// `git add` menolak nama yang tidak ada di mana pun, misalnya nama lama yang pemindahannya sudah di-stage.
+/// `git add` refuses names that exist nowhere, such as the old name of a move that is already staged.
 async fn existing(root: &Path, files: &[String]) -> Result<Vec<String>, String> {
     // Elsewhere git names the new files too, instead of one question per file.
     let tracked = git(root, if Place::of(root).remote() { &["ls-files", "-z", "-co", "--exclude-standard"] } else { &["ls-files", "-z"] }).await?;
@@ -114,8 +114,8 @@ pub async fn git_push(cwd: PathBuf) -> Result<(), String> {
     tool("git", &cwd, args, None, 300).await.map(drop)
 }
 
-/// Salinan proyek di cabang baru, di sebelah folder aslinya, supaya beberapa sesi tidak berebut file.
-/// Hasilnya folder kerja yang setara dengan `cwd`, akar salinannya, dan nama cabangnya.
+/// A copy of the project on a new branch, next to the original folder, so that sessions do not fight over files.
+/// The result is the working folder that matches `cwd`, the root of the copy, and the name of its branch.
 #[tauri::command]
 pub async fn worktree_add(cwd: PathBuf, name: String) -> Result<Value, String> {
     let home = Place::of(&cwd);
@@ -133,7 +133,7 @@ pub async fn worktree_add(cwd: PathBuf, name: String) -> Result<Value, String> {
     Ok(json!({ "path": native(&work), "root": native(&place), "branch": branch }))
 }
 
-/// Huruf dan angka saja, cukup pendek supaya jalurnya tidak melewati batas Windows.
+/// Only letters and digits, short enough to keep paths within the Windows limit.
 fn slug(name: &str) -> String {
     let words: Vec<String> = name.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect();
     let mut out = String::new();
@@ -149,7 +149,7 @@ fn slug(name: &str) -> String {
     if out.is_empty() { "session".into() } else { out }
 }
 
-/// Pekerjaan yang hanya ada di worktree ini: perubahan yang belum di-commit, dan commit yang tidak ada di cabang lain.
+/// Work that exists only in this worktree: uncommitted changes, and commits on no other branch.
 #[tauri::command]
 pub async fn worktree_state(root: PathBuf, branch: String) -> Result<Value, String> {
     let dirty = git(&root, &["status", "--porcelain", "--untracked-files=all"]).await?.lines().count();
@@ -157,7 +157,7 @@ pub async fn worktree_state(root: PathBuf, branch: String) -> Result<Value, Stri
     Ok(json!({ "dirty": dirty, "commits": own.parse::<u64>().unwrap_or(0) }))
 }
 
-/// Hanya menghapus salinan yang tidak menyimpan pekerjaan; git sendiri menolak yang masih berisi perubahan.
+/// Only deletes a copy that holds no work; git itself refuses one that still has changes.
 #[tauri::command]
 pub async fn worktree_remove(home: PathBuf, root: PathBuf, branch: String) -> Result<(), String> {
     let state = worktree_state(root.clone(), branch.clone()).await?;
@@ -165,7 +165,7 @@ pub async fn worktree_remove(home: PathBuf, root: PathBuf, branch: String) -> Re
         return Err(format!("The worktree still has work in it, so it was kept: {}", root.display()));
     }
     git(&home, &["worktree", "remove", &Place::of(&root).inside(&root.to_string_lossy())]).await?;
-    // Isinya sudah ada di cabang lain, jadi namanya saja yang dihapus.
+    // Its content is already on another branch, so only the name goes.
     let _ = git(&home, &["branch", "-D", &branch]).await;
     if let Some(parent) = root.parent() {
         let _ = std::fs::remove_dir(parent);
@@ -173,7 +173,7 @@ pub async fn worktree_remove(home: PathBuf, root: PathBuf, branch: String) -> Re
     Ok(())
 }
 
-/// Pull request cabang ini beserta hasil pemeriksaannya, atau `null` kalau belum ada.
+/// This branch's pull request with the results of its checks, or `null` when there is none.
 #[tauri::command]
 pub async fn pr_view(cwd: PathBuf, number: Option<u64>) -> Result<Value, String> {
     let number = number.map(|n| n.to_string());
@@ -189,7 +189,7 @@ pub async fn pr_view(cwd: PathBuf, number: Option<u64>) -> Result<Value, String>
 
 fn summary(mut pr: Value) -> Value {
     let checks: Vec<_> = pr["statusCheckRollup"].take().as_array().into_iter().flatten().map(|check| {
-        // Dua bentuk: hasil GitHub Actions, dan status dari layanan lain.
+        // Two shapes: GitHub Actions results, and statuses from other services.
         let result = check["conclusion"].as_str().filter(|c| !c.is_empty()).or(check["state"].as_str()).unwrap_or("");
         let result = match result {
             "SUCCESS" | "NEUTRAL" | "SKIPPED" => "passed",
@@ -203,8 +203,8 @@ fn summary(mut pr: Value) -> Value {
     pr
 }
 
-/// Komentar baru dari orang lain yang boleh mendorong ke repo ini. Agent akan mengerjakannya, jadi komentar orang luar dan
-/// bot tidak pernah ikut.
+/// New comments from other people who may push to this repository. The agent will act on them, so comments from outsiders and
+/// bots are never included.
 #[tauri::command]
 pub async fn pr_comments(cwd: PathBuf, number: u64, since: String) -> Result<Value, String> {
     let api = async |path: String| -> Result<Value, String> { serde_json::from_str(&tool("gh", &cwd, &["api", &path], None, 40).await?).map_err(|e| e.to_string()) };
@@ -247,7 +247,7 @@ fn comments(kind: &str, list: Value, me: &Value, since: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Meminta GitHub menggabungkan pull request begitu semua syaratnya terpenuhi, atau membatalkannya.
+/// Asks GitHub to merge the pull request once all its requirements are met, or takes that back.
 #[tauri::command]
 pub async fn pr_auto_merge(cwd: PathBuf, number: u64, on: bool) -> Result<(), String> {
     let number = number.to_string();

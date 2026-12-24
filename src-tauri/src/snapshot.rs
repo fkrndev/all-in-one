@@ -1,5 +1,5 @@
-//! Titik aman: kondisi file proyek saat pindah agent, disimpan sebagai commit di luar cabang mana pun.
-//! Indeks, cabang, dan riwayat git pengguna tidak disentuh. File yang diabaikan git tidak ikut.
+//! Safe points: the state of the project's files at the moment of switching agents, stored as a commit outside any branch.
+//! The user's git index, branches and history are not touched. Files git ignores are not included.
 
 use crate::place::Place;
 use serde_json::{Value, json};
@@ -9,10 +9,10 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-/// Proyek yang sangat besar tidak boleh membuat pindah agent terasa macet.
+/// A very large project must not make switching agents feel stuck.
 const PATIENCE: Duration = Duration::from_secs(30);
 
-/// Indeks sementara, dihapus begitu selesai dipakai.
+/// A temporary index, deleted once it is no longer used.
 struct Index(PathBuf);
 
 impl Index {
@@ -65,10 +65,10 @@ fn line(bytes: Vec<u8>) -> String {
     String::from_utf8_lossy(&bytes).trim().to_owned()
 }
 
-/// `session` hanya untuk memberi nama rujukannya, supaya bisa dihapus bersama sesinya.
+/// `session` only names the reference, so that it can be deleted along with the session.
 pub async fn take(cwd: &Path, session: &str) -> Result<String, String> {
     let index = Index::new();
-    // Disalin dari indeks asli supaya git tidak perlu membaca ulang semua file.
+    // Copied from the real index, so git does not have to read every file again.
     let place = Place::of(cwd);
     let tree = if place.remote() {
         let folder = crate::place::quote(&place.inside(&cwd.to_string_lossy()));
@@ -95,7 +95,7 @@ fn checked(point: &str) -> Result<&str, String> {
     if point.len() >= 40 && point.chars().all(|c| c.is_ascii_hexdigit()) { Ok(point) } else { Err("Invalid safe point".into()) }
 }
 
-/// File yang berbeda antara titik aman dan sekarang, dengan apa yang perlu dilakukan untuk mengembalikannya.
+/// Files that differ between the safe point and now, with what has to be done to bring them back.
 async fn difference(cwd: &Path, point: &str, now: &str) -> Result<Vec<(&'static str, String)>, String> {
     let raw = git(cwd, None, &["diff-tree", "-r", "-z", "--no-renames", "--name-status", "--relative", checked(point)?, now], None).await?;
     let raw = String::from_utf8_lossy(&raw).into_owned();
@@ -113,7 +113,7 @@ pub async fn preview(cwd: &Path, session: &str, point: &str) -> Result<Value, St
     Ok(files.into_iter().map(|(kind, path)| json!({ "kind": kind, "path": path })).collect())
 }
 
-/// Mengembalikan file ke titik aman. Hasilnya titik aman baru dari kondisi tepat sebelum ini, supaya bisa dibatalkan.
+/// Brings the files back to a safe point. The result is a new safe point of the state just before, so this can be undone.
 pub async fn restore(cwd: &Path, session: &str, point: &str) -> Result<String, String> {
     let now = take(cwd, session).await?;
     let files = difference(cwd, point, &now).await?;
@@ -146,7 +146,7 @@ async fn put_back(cwd: &Path, point: &str, files: Vec<(&'static str, String)>) -
     if !missing.is_empty() {
         let index = Index::new();
         git(cwd, Some(&index), &["read-tree", point], None).await?;
-        // Pengaturan `core.autocrlf` membuat git menulis CRLF, padahal berkasnya mungkin memakai LF.
+        // With `core.autocrlf` git writes CRLF, although the file may have used LF.
         let plain: Vec<_> = missing.iter().map(|(_, path)| cwd.join(path)).filter(|path| std::fs::read(path).is_ok_and(|data| only_lf(&data))).collect();
         let list: Vec<u8> = missing.iter().flat_map(|(_, path)| path.bytes().chain([0])).collect();
         git(cwd, Some(&index), &["checkout-index", "-f", "-z", "--stdin"], Some(list)).await?;
@@ -172,17 +172,17 @@ async fn put_back(cwd: &Path, point: &str, files: Vec<(&'static str, String)>) -
 
 // ---- Perubahan per giliran ----
 
-/// File baru sebesar ini, misalnya video, tidak disalin ke git hanya untuk kartu perubahan.
+/// New files of this size, such as videos, are not copied into git just for a card about changes.
 const MAX_NEW: u64 = 50_000_000;
-/// Titik yang disimpan per sesi; dua untuk setiap giliran.
+/// Points kept per session; two for every turn.
 const KEEP: usize = 40;
 
-/// Nama sesi untuk rujukan git, yang tidak boleh memuat titik dua.
+/// The session's name for a git reference, which must not contain a colon.
 fn room(session: &str) -> String {
     format!("turn-{}", session.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>())
 }
 
-/// Memotret proyek sebelum agent bekerja. `null` kalau bukan repositori git, atau terlalu berat.
+/// Records the project before the agent works. `null` when it is not a git repository, or too heavy.
 #[tauri::command]
 pub async fn turn_start(cwd: PathBuf, session: String) -> Option<String> {
     let new = git(&cwd, None, &["ls-files", "-o", "-z", "--exclude-standard"], None).await.ok()?;
@@ -197,7 +197,7 @@ pub async fn turn_start(cwd: PathBuf, session: String) -> Option<String> {
     if size > MAX_NEW { None } else { take(&cwd, &room(&session)).await.ok() }
 }
 
-/// Apa yang berubah sejak `from`, termasuk oleh perintah: `{ to, files: [{ path, kind, added, removed }] }`.
+/// What changed since `from`, also through commands: `{ to, files: [{ path, kind, added, removed }] }`.
 #[tauri::command]
 pub async fn turn_end(cwd: PathBuf, session: String, from: String) -> Result<Value, String> {
     let room = room(&session);
@@ -205,7 +205,7 @@ pub async fn turn_end(cwd: PathBuf, session: String, from: String) -> Result<Val
     let kinds = difference(&cwd, &from, &to).await?;
     let raw = git(&cwd, None, &["diff-tree", "-r", "-z", "--no-renames", "--numstat", "--relative", checked(&from)?, &to], None).await?;
     let raw = String::from_utf8_lossy(&raw).into_owned();
-    // Berkas biner ditulis git sebagai "-".
+    // Git writes "-" for binary files.
     let counts: std::collections::HashMap<_, _> = raw
         .split('\0')
         .filter_map(|row| {
@@ -232,8 +232,8 @@ async fn prune(cwd: &Path, room: &str) {
     }
 }
 
-/// Mengembalikan file yang berbeda antara `now` dan `back` ke isi `back`; file lain tidak disentuh.
-/// Jawabannya file yang sudah berubah lagi sejak `now`. Selama ada yang begitu, tanpa `force` tidak ada yang ditulis.
+/// Brings files that differ between `now` and `back` to their content in `back`; other files are not touched.
+/// The answer lists files that changed again since `now`. As long as there are any, nothing is written without `force`.
 #[tauri::command]
 pub async fn turn_swap(cwd: PathBuf, session: String, now: String, back: String, force: bool) -> Result<Vec<String>, String> {
     let files = difference(&cwd, &back, &now).await?;
@@ -246,13 +246,13 @@ pub async fn turn_swap(cwd: PathBuf, session: String, now: String, back: String,
     Ok(conflicts)
 }
 
-/// Potret giliran satu sesi dibuang bersama sesinya.
+/// The recorded turns of a session are thrown away along with it.
 #[tauri::command]
 pub async fn turn_forget(cwd: PathBuf, session: String) {
     forget(&cwd, &room(&session)).await;
 }
 
-/// Menghapus semua titik aman satu sesi.
+/// Deletes all safe points of a session.
 pub async fn forget(cwd: &Path, session: &str) {
     let Ok(refs) = git(cwd, None, &["for-each-ref", "--format=%(refname)", &format!("refs/all-in-one/{session}/")], None).await else { return };
     for name in line(refs).lines() {
@@ -286,14 +286,14 @@ mod tests {
         assert_eq!(end["files"], json!([
             { "path": "a b.txt", "kind": "modified", "added": 2, "removed": 1 }, { "path": "baru.bin", "kind": "new", "added": null, "removed": null }, { "path": "hapus.txt", "kind": "deleted", "added": 0, "removed": 1 },
         ]));
-        // Suntingan pengguna di file lain tidak menghalangi dan tidak ikut kembali.
+        // The user's edits in other files neither get in the way nor go back.
         fs::write(cwd.join("lain.txt"), "suntinganku\n").unwrap();
         let swap = |now: &String, back: &String, force| turn_swap(cwd.clone(), "claude:x".into(), now.clone(), back.clone(), force);
         assert_eq!(swap(&to, &from, false).await, Ok(vec![]));
         assert_eq!((read("a b.txt"), read("hapus.txt"), read("baru.bin"), read("lain.txt")), (Some("satu\ndua\n".into()), Some("x\n".into()), None, Some("suntinganku\n".into())));
         assert_eq!(swap(&from, &to, false).await, Ok(vec![]));
         assert_eq!((read("a b.txt"), read("hapus.txt")), (Some("satu\nDUA\ntiga\n".into()), None));
-        // Di file yang sama: tidak ada yang ditulis sampai pengguna memastikan.
+        // In the same file: nothing is written until the user confirms.
         fs::write(cwd.join("a b.txt"), "punyaku\n").unwrap();
         assert_eq!(swap(&to, &from, false).await, Ok(vec!["a b.txt".into()]));
         assert_eq!((read("a b.txt"), read("hapus.txt")), (Some("punyaku\n".into()), None));

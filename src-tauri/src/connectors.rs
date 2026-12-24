@@ -1,6 +1,6 @@
-//! Menambah, menghapus, dan login ke konektor (server MCP) lewat CLI masing-masing agent.
-//! Aplikasi ini tidak menyimpan token atau kata sandinya: isinya langsung diteruskan ke CLI, yang menaruhnya di
-//! pengaturan milik agent itu sendiri.
+//! Adds, removes and signs in to connectors (MCP servers) through each agent's CLI.
+//! This app does not store tokens or passwords: they go straight to the CLI, which puts them in
+//! the agent's own settings.
 
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -11,12 +11,12 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 const GITHUB: &str = "https://api.githubcopilot.com/mcp/";
-/// Server database resmi dari Google. Versinya dipatok supaya tidak berubah tanpa diperiksa.
+/// Google's official database server. Its version is pinned, so it cannot change unnoticed.
 const TOOLBOX: &str = "@toolbox-sdk/server@1.21.0";
 
 struct Server {
     name: String,
-    /// Bentuk yang sama dengan berkas `.mcp.json`.
+    /// The same shape as a `.mcp.json` file.
     config: Value,
     client: Option<(String, String)>,
 }
@@ -42,7 +42,7 @@ fn http(name: &str, url: &str, headers: Value) -> Server {
     Server { name: name.into(), config, client: None }
 }
 
-/// Isian formulir menjadi server yang akan dipasang.
+/// What was filled in, as the servers to install.
 fn servers(kind: &str, input: &Value) -> Result<Vec<Server>, String> {
     Ok(match kind {
         "github" => {
@@ -69,18 +69,18 @@ fn servers(kind: &str, input: &Value) -> Result<Vec<Server>, String> {
                     for (key, name, what) in [("host", "HOST", "host"), ("port", "PORT", "port"), ("database", "DATABASE", "database name"), ("user", "USER", "user name")] {
                         out.insert(format!("{prefix}_{name}"), need(input, key, what)?.into());
                     }
-                    // Spasinya bisa berarti, jadi tidak dipangkas. Server resminya menolak kata sandi kosong.
+                    // Spaces can matter, so they are not trimmed. The official server refuses an empty password.
                     let password = input["password"].as_str().filter(|text| !text.is_empty()).ok_or("The connector needs a database account with a password.")?;
                     out.insert(format!("{prefix}_PASSWORD"), password.into());
                     out
                 }
-                // Berkas yang belum ada akan dibuat kosong begitu saja, dan itu hampir pasti salah ketik.
+                // A file that does not exist would simply be created empty, which is almost certainly a typing mistake.
                 "sqlite" if !field(input, "path").is_some_and(|path| PathBuf::from(path).is_file()) => return Err("That database file does not exist.".into()),
                 "sqlite" => [("SQLITE_DATABASE".to_owned(), need(input, "path", "database file")?.into())].into_iter().collect(),
                 _ => return Err("Choose PostgreSQL, MySQL or SQLite.".into()),
             };
             let set = if engine == "sqlite" { engine.to_owned() } else { format!("{engine}/data") };
-            // Di Windows `npx` adalah berkas perintah, jadi harus lewat `cmd`.
+            // On Windows `npx` is a command file, so it has to go through `cmd`.
             let (command, mut args) = if cfg!(windows) { ("cmd", vec!["/c", "npx"]) } else { ("npx", vec![]) };
             let prebuilt = format!("--prebuilt={set}");
             args.extend(["-y", TOOLBOX, &prebuilt, "--stdio"]);
@@ -102,8 +102,8 @@ fn texts(value: &Value) -> impl Iterator<Item = String> {
     value.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned)
 }
 
-/// Argumen, masukan, dan lingkungan untuk CLI. Claude membaca isinya lewat masukan, jadi rahasianya tidak tampil di daftar
-/// proses. Devin hanya menerimanya sebagai argumen.
+/// Arguments, input and environment for the CLI. Claude reads the content from its input, so secrets do not show in the list
+/// of processes. Devin only accepts it as an argument.
 fn command(agent: &str, server: &Server) -> (Vec<String>, Option<String>, Option<(&'static str, String)>) {
     let mut args: Vec<String> = Vec::new();
     let config = &server.config;
@@ -160,7 +160,7 @@ async fn run(agent: &str, args: Vec<String>, input: Option<String>, secret: Opti
     Err(if error.is_empty() { text(&output.stdout) } else { error })
 }
 
-/// Memasang ke setiap agent yang dipilih. Jawabannya `[{ agent, name, error }]`, karena yang satu bisa gagal sendiri.
+/// Installs it for every chosen agent. The answer is `[{ agent, name, error }]`, because one can fail alone.
 #[tauri::command]
 pub async fn add_connector(kind: String, input: Value, agents: Vec<String>) -> Result<Vec<Value>, String> {
     let servers = servers(&kind, &input)?;
@@ -190,7 +190,7 @@ pub async fn remove_connector(agent: String, name: String) -> Result<(), String>
     run(&agent, ["mcp", "remove", name, "--scope", "user"].map(str::to_owned).to_vec(), None, None, 60).await.map(drop)
 }
 
-/// Membuka halaman login di browser dan menunggu sampai selesai. Loginnya disimpan CLI, bukan aplikasi ini.
+/// Opens the sign-in page in the browser and waits until it is done. The CLI stores the sign-in, not this app.
 #[tauri::command]
 pub async fn sign_in_connector(agent: String, name: String) -> Result<(), String> {
     if name.starts_with('-') {
@@ -199,7 +199,7 @@ pub async fn sign_in_connector(agent: String, name: String) -> Result<(), String
     run(&agent, ["mcp", "login", &name].map(str::to_owned).to_vec(), None, None, 300).await.map(drop)
 }
 
-/// Menyalakan server databasenya sebentar, supaya alamat atau kata sandi yang salah ketahuan sebelum disimpan.
+/// Starts the database server briefly, so that a wrong address or password shows before it is saved.
 async fn check(config: &Value) -> Result<(), String> {
     let mut command = Command::new(config["command"].as_str().unwrap_or_default());
     command.args(texts(&config["args"])).kill_on_drop(true).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -226,7 +226,7 @@ async fn check(config: &Value) -> Result<(), String> {
         }
         None
     };
-    // Pesan terakhirnya biasanya menjelaskan kenapa servernya berhenti.
+    // Its last message usually explains why the server stopped.
     let last = Arc::new(Mutex::new(String::new()));
     let log = last.clone();
     tauri::async_runtime::spawn(async move {
@@ -237,9 +237,9 @@ async fn check(config: &Value) -> Result<(), String> {
             }
         }
     });
-    // Yang pertama kali mengunduh servernya dulu.
+    // The first time, it downloads the server.
     let answer = tokio::time::timeout(Duration::from_secs(120), talk).await;
-    // Servernya berhenti sendiri begitu masukannya ditutup.
+    // The server stops by itself once its input is closed.
     drop(stdin);
     let why = match answer {
         Ok(Some(Ok(()))) => return Ok(()),
@@ -257,7 +257,7 @@ async fn check(config: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// Dengan server yang sungguhan: `cargo test -- --ignored database`. Mengunduhnya kalau belum ada.
+    /// With the real server: `cargo test -- --ignored database`. Downloads it if needed.
     #[tokio::test]
     #[ignore = "perlu Node.js dan internet"]
     async fn a_real_database_is_checked() {
@@ -287,7 +287,7 @@ mod tests {
 
         let made = servers("github", &json!({ "token": "t", "readOnly": true })).unwrap_or_else(|e| panic!("{e}"));
         let (args, input, _) = command("claude", &made[0]);
-        // Tokennya tidak boleh terlihat di daftar proses.
+        // The token must not be visible in the list of processes.
         assert!(!args.join(" ").contains("Bearer") && input.unwrap().contains("Bearer t"));
         for (kind, input) in [("github", json!({ "token": " " })), ("google", json!({ "clientId": "a", "clientSecret": "b" })), ("other", json!({ "name": "x", "url": "http://contoh.com" })), ("database", json!({ "engine": "mysql", "host": "h" })), ("lain", json!({}))] {
             assert!(servers(kind, &input).is_err(), "{kind}");

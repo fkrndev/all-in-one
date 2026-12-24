@@ -1,4 +1,4 @@
-//! Mengunduh alat tambahan satu kali, dan memakainya hanya kalau isinya persis seperti yang diharapkan.
+//! Downloads an extra tool once, and uses it only if its content is exactly what was expected.
 
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -8,14 +8,14 @@ pub struct Archive {
     pub url: &'static str,
     pub name: &'static str,
     pub checksum: &'static str,
-    /// Isi yang dibongkar; kosong berarti semuanya.
+    /// What to unpack; empty means everything.
     pub members: &'static [&'static str],
 }
 
-/// Folder jadinya muncul utuh di `place`, atau tidak sama sekali.
+/// The finished folder appears at `place` as a whole, or not at all.
 pub async fn install(archive: &Archive, place: &Path) -> Result<(), String> {
     let draft = place.with_extension("part");
-    // Sisa unduhan yang terputus.
+    // Left over from an interrupted download.
     let _ = std::fs::remove_dir_all(&draft);
     std::fs::create_dir_all(&draft).map_err(|e| e.to_string())?;
     let result = fetch(archive, &draft, place).await;
@@ -24,7 +24,7 @@ pub async fn install(archive: &Archive, place: &Path) -> Result<(), String> {
 }
 
 async fn fetch(archive: &Archive, draft: &Path, place: &Path) -> Result<(), String> {
-    // `curl` dan `tar` bawaan Windows, dengan jalur lengkap supaya tidak tertukar dengan program lain di PATH.
+    // The `curl` and `tar` that come with Windows, by full path, so no other program on PATH is taken for them.
     let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows folder not found")?).join("System32");
     let file = draft.join(archive.name);
     let (file_text, draft_text) = (file.display().to_string(), draft.display().to_string());

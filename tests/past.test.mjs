@@ -12,7 +12,7 @@ test('turns start at user messages, and streamed pieces become one', async () =>
   for (const u of [user('dua', 'b'), user('tiga', 'c'), agent('x')]) p.add(u);
   assert.equal(p.count, 3);
   assert.deepEqual([said(await p.read(0, 1)), said(await p.read(1, 2)), said(await p.read(2, 4))], [['sebelum'], ['satu', 'lampiran', 'jawab'], ['dua', 'tiga', 'x']]);
-  // Yang datang setelah gilirannya disimpan tetap ikut.
+  // What arrives after its turn was put away still belongs to it.
   p.seal(); p.add(agent('susulan')); p.seal();
   assert.deepEqual(said(await p.read(3, 4)), ['tiga', 'x', 'susulan']);
 });

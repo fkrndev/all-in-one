@@ -1,4 +1,4 @@
-//! Isi folder proyek: daftar file, perubahan git, dan gambar lampiran.
+//! The content of the project folder: files, git changes, and attached pictures.
 
 use crate::place::{self, Place};
 use base64::Engine;
@@ -10,7 +10,7 @@ const MAX_FILES: usize = 20_000;
 const MAX_TEXT: u64 = 1_000_000;
 const MAX_IMAGE: u64 = 10_000_000;
 
-/// Semua file yang tidak diabaikan `.gitignore`, relatif terhadap `cwd`.
+/// All files not ignored by `.gitignore`, relative to `cwd`.
 #[tauri::command]
 pub async fn list_files(cwd: PathBuf) -> Result<Vec<String>, String> {
     let place = Place::of(&cwd);
@@ -52,7 +52,7 @@ async fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Perubahan yang belum di-commit, atau `null` kalau folder ini bukan repositori git.
+/// Uncommitted changes, or `null` when this folder is not a git repository.
 #[tauri::command]
 pub async fn changes(cwd: PathBuf) -> Result<Value, String> {
     let root = match git(&cwd, &["rev-parse", "--show-toplevel"]).await {
@@ -68,7 +68,7 @@ pub async fn changes(cwd: PathBuf) -> Result<Value, String> {
     Ok(json!({ "root": root, "branch": String::from_utf8_lossy(&branch).trim(), "files": files, "added": added, "removed": removed }))
 }
 
-/// Jumlah baris yang belum di-commit. File baru belum dikenal git, jadi dihitung sendiri; yang terlalu besar dilewati.
+/// The number of uncommitted lines. Git does not know new files yet, so they are counted here; those too large are skipped.
 async fn count_lines(root: &Path, files: &[Value]) -> (usize, usize) {
     let numbers = git(root, &["diff", "HEAD", "--numstat"]).await.unwrap_or_default();
     let new: Vec<_> = files.iter().filter(|f| f["kind"] == "new").filter_map(|f| f["path"].as_str()).take(300).collect();
@@ -99,7 +99,7 @@ fn parse_status(status: &str) -> Vec<Value> {
     let mut files = Vec::new();
     while let Some(entry) = parts.next() {
         let Some((code, path)) = entry.split_at_checked(3) else { continue };
-        // Untuk file yang dipindah, nama lamanya ada di bagian berikutnya.
+        // For a moved file, the next part holds its old name.
         let old = if code.contains(['R', 'C']) { parts.next() } else { None };
         let kind = match code.trim() {
             "??" => "new",
@@ -113,16 +113,16 @@ fn parse_status(status: &str) -> Vec<Value> {
     files
 }
 
-/// Tree kosong bawaan git: pembanding untuk commit yang pertama.
+/// Git's built-in empty tree: what the first commit is compared with.
 const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-/// ID commit dari sebuah nama. Nama yang aneh tidak pernah dibaca git sebagai pilihan perintah.
+/// The commit ID behind a name. A strange name is never read by git as a command option.
 async fn commit_of(cwd: &Path, name: &str) -> Result<String, String> {
     let id = git(cwd, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{name}^{{commit}}")]).await.map_err(|_| format!("“{name}” is not in this repository."))?;
     Ok(String::from_utf8_lossy(&id).trim().to_owned())
 }
 
-/// Pembanding untuk "semua perubahan": cabang utama di server kalau ada, supaya commit yang belum dikirim ikut terlihat.
+/// What "all changes" compares with: the main branch on the server if there is one, so commits not pushed yet show too.
 async fn main_branch(cwd: &Path) -> Option<String> {
     let remote = git(cwd, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).await.ok().map(|b| String::from_utf8_lossy(&b).trim().to_owned());
     for name in remote.into_iter().chain(["origin/main", "origin/master", "main", "master"].map(str::to_owned)) {
@@ -133,7 +133,7 @@ async fn main_branch(cwd: &Path) -> Option<String> {
     None
 }
 
-/// Pilihan pembanding di panel perubahan: cabang utama, cabang lain, dan commit yang belum ada di cabang utama.
+/// What the Changes panel can compare with: the main branch, other branches, and commits not on the main branch yet.
 #[tauri::command]
 pub async fn compare_choices(cwd: PathBuf) -> Result<Value, String> {
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
@@ -151,7 +151,7 @@ pub async fn compare_choices(cwd: PathBuf) -> Result<Value, String> {
     Ok(json!({ "base": base, "branches": branches.lines().filter(|b| !b.ends_with("/HEAD") && *b != "origin").collect::<Vec<_>>(), "commits": commits }))
 }
 
-/// Perubahan terhadap pembanding: sejak bercabang dari `base` sampai isi folder sekarang, atau isi satu `commit`.
+/// Changes against something: since branching off from `base` until the folder's current content, or the content of one `commit`.
 #[tauri::command]
 pub async fn compare(cwd: PathBuf, base: Option<String>, commit: Option<String>) -> Result<Value, String> {
     let root = git(&cwd, &["rev-parse", "--show-toplevel"]).await?;
@@ -187,7 +187,7 @@ pub async fn compare(cwd: PathBuf, base: Option<String>, commit: Option<String>)
         files.push(json!({ "path": path, "old": old, "kind": kind, "added": added, "removed": removed }));
     }
     if to.is_none() {
-        // File yang belum dikenal git tidak muncul di `git diff`.
+        // Files git does not know yet do not appear in `git diff`.
         let new = git(&root, &["ls-files", "-o", "-z", "--exclude-standard"]).await.unwrap_or_default();
         let new = String::from_utf8_lossy(&new).into_owned();
         let new: Vec<_> = new.split('\0').filter(|path| !path.is_empty()).take(2000).collect();
@@ -201,7 +201,7 @@ pub async fn compare(cwd: PathBuf, base: Option<String>, commit: Option<String>)
             files.push(json!({ "path": path, "old": null, "kind": "new", "added": added, "removed": added.map(|_| 0) }));
         }
         for file in &mut files {
-            // Penanda isi, supaya diff yang tidak berubah tidak digambar ulang dan tanda "sudah ditinjau" tahu kapan gugur.
+            // A mark for the content, so an unchanged diff is not drawn again and "reviewed" knows when to expire.
             if let Some(known) = &known {
                 file["stamp"] = file["path"].as_str().and_then(|path| known.get(path)).map_or("0-0", |(stamp, _)| stamp).into();
                 continue;
@@ -215,7 +215,7 @@ pub async fn compare(cwd: PathBuf, base: Option<String>, commit: Option<String>)
     Ok(json!({ "root": root, "from": from, "to": to, "files": files }))
 }
 
-/// `git diff --numstat -z`: berkas biner ditulis "-", dan yang dipindah menaruh kedua namanya sesudahnya.
+/// `git diff --numstat -z`: binary files are written as "-", and moved ones put both names after it.
 fn parse_numbers(text: &str) -> std::collections::HashMap<String, (Option<u64>, Option<u64>)> {
     let mut out = std::collections::HashMap::new();
     let mut parts = text.split('\0');
@@ -228,7 +228,7 @@ fn parse_numbers(text: &str) -> std::collections::HashMap<String, (Option<u64>, 
     out
 }
 
-/// Isi file di `from` (biasanya commit terakhir) dan di `to`, atau di folder kerja. `null` berarti biner atau terlalu besar.
+/// The file's content at `from` (usually the last commit) and at `to`, or in the working folder. `null` means binary or too large.
 #[tauri::command]
 pub async fn file_versions(root: PathBuf, path: String, old: Option<String>, from: Option<String>, to: Option<String>) -> Result<Value, String> {
     let file = inside(&root, &path)?;
@@ -254,15 +254,15 @@ pub async fn file_versions(root: PathBuf, path: String, old: Option<String>, fro
     Ok(json!({ "before": String::from_utf8_lossy(&before), "after": String::from_utf8_lossy(&after) }))
 }
 
-/// Isi file teks untuk pratinjau. `null` berarti biner atau terlalu besar.
+/// The content of a text file for viewing. `null` means binary or too large.
 #[tauri::command]
 pub async fn read_text(path: PathBuf) -> Result<Option<String>, String> {
     let Some(data) = place::read(&path, MAX_TEXT).await.map_err(|e| e.to_string())? else { return Ok(None) };
     Ok((!data.contains(&0)).then(|| String::from_utf8_lossy(&data).replace("\r\n", "\n")))
 }
 
-/// Menyimpan suntingan pengguna. `before` adalah isi yang ia lihat saat mulai menyunting, atau `null` kalau berkasnya
-/// memang sudah tidak ada. Jawabannya `false`, tanpa menulis apa pun, kalau isi di disk ternyata sudah lain.
+/// Saves the user's edits. `before` is the content they saw when they started, or `null` when the file
+/// did not exist. The answer is `false`, with nothing written, when the content on disk turns out to be different.
 #[tauri::command]
 pub async fn save_text(path: PathBuf, text: String, before: Option<String>) -> Result<bool, String> {
     let fail = |e: std::io::Error| format!("Could not save {}: {e}", path.display());
@@ -284,7 +284,7 @@ pub async fn save_text(path: PathBuf, text: String, before: Option<String>) -> R
     place::write(&path, with_endings(&old, &text).as_bytes(), false).await.map(|()| true).map_err(fail)
 }
 
-/// Baris yang tidak disunting tetap memakai akhir barisnya sendiri; yang baru mengikuti kebanyakan baris di berkas itu.
+/// Lines that were not edited keep their own line ending; new ones follow most lines of the file.
 fn with_endings(old: &str, new: &str) -> String {
     let crlf = old.matches("\r\n").count();
     let usual = if crlf * 2 > old.matches('\n').count() { "\r\n" } else { "\n" };
@@ -305,13 +305,13 @@ fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// Instruksi proyek untuk Devin.
+/// Project instructions for Devin.
 #[tauri::command]
 pub async fn has_instructions(cwd: PathBuf, agent: String) -> bool {
     place::is_file(&cwd.join(notes(&agent))).await
 }
 
-/// Membuka `AGENTS.md` di editor bawaan, dan membuatnya dulu kalau belum ada.
+/// Opens `AGENTS.md` in the default editor, creating it first when it does not exist.
 #[tauri::command]
 pub async fn open_instructions(app: tauri::AppHandle, cwd: PathBuf, agent: String) -> Result<Option<PathBuf>, String> {
     let path = cwd.join(notes(&agent));
@@ -325,12 +325,12 @@ pub async fn open_instructions(app: tauri::AppHandle, cwd: PathBuf, agent: Strin
     open_notes(&app, path).map(|()| None)
 }
 
-/// Nama berkas instruksi yang dibaca setiap agent.
+/// The name of the instructions file each agent reads.
 fn notes(agent: &str) -> &'static str {
     if agent == "claude" { "CLAUDE.md" } else { "AGENTS.md" }
 }
 
-/// Instruksi global Devin, yang dibaca di semua proyek.
+/// Devin's global instructions, read in every project.
 #[tauri::command]
 pub fn open_memory(app: tauri::AppHandle, agent: String) -> Result<(), String> {
     use tauri::Manager;
@@ -353,7 +353,7 @@ fn open_notes(app: &tauri::AppHandle, path: PathBuf) -> Result<(), String> {
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
-/// Hanya menunjukkan file di Explorer; membukanya bisa menjalankan program.
+/// Only shows the file in Explorer; opening it could run a program.
 #[tauri::command]
 pub fn reveal(app: tauri::AppHandle, path: PathBuf) -> Result<(), String> {
     if let Place::Ssh(host) = Place::of(&path) {

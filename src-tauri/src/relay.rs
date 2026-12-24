@@ -1,5 +1,5 @@
-//! Server MCP bawaan: program ini sendiri yang dijalankan agent dengan `--mcp`, lalu meneruskan setiap permintaan alat
-//! ke aplikasi. Tampilanlah yang mengerjakannya, karena sesi, izin, dan browsernya ada di sana.
+//! Built-in MCP servers: agents run this very program with `--mcp`, and it passes every tool request
+//! on to the app. The interface does the work, because the sessions, the permissions and the browser are there.
 
 use crate::{agenda, computer, crossing, devserver, preview, team};
 use serde_json::{Value, json};
@@ -14,21 +14,21 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OnceCell, oneshot};
 
 pub const FLAG: &str = "--mcp";
-/// Pengguna mungkin sedang ditanya soal izin.
+/// The user may be in the middle of answering a question about permission.
 const PATIENCE: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub struct Relay {
-    /// Alamat dan kunci tempat server MCP menghubungi aplikasi ini.
+    /// The address and key with which the MCP servers reach this app.
     door: OnceCell<(String, String)>,
     next: AtomicU64,
     waiting: std::sync::Mutex<HashMap<u64, oneshot::Sender<Value>>>,
-    /// Devin memberi ID sesi setelah server MCP-nya disebut, jadi tanda pengenalnya dipasangkan belakangan.
+    /// Devin only assigns the session ID after its MCP servers were named, so the caller is matched to it afterwards.
     callers: std::sync::Mutex<HashMap<String, String>>,
 }
 
 impl Relay {
-    /// Program, argumen, dan lingkungan untuk satu server. `kind` adalah nama servernya.
+    /// Program, arguments and environment for one server. `kind` is the name of the server.
     pub async fn entry(&self, app: &AppHandle, kind: &str, folder: &str, caller: &str) -> Option<(PathBuf, Vec<String>, Vec<(&'static str, String)>)> {
         let (address, key) = self.door.get_or_try_init(|| open_door(app.clone())).await.ok()?;
         let mut environment = vec![
@@ -49,7 +49,7 @@ impl Relay {
     }
 }
 
-/// Jawaban tampilan untuk satu permintaan agent.
+/// The interface's answer to one request from an agent.
 #[tauri::command]
 pub fn agent_reply(relay: State<'_, Relay>, id: u64, result: Value) {
     if let Some(waiting) = relay.waiting.lock().unwrap().remove(&id) {
@@ -114,12 +114,12 @@ fn tools(kind: &str) -> Value {
     }
 }
 
-/// Nama semua alat satu server.
+/// The names of all tools of one server.
 pub fn names(kind: &str) -> Vec<String> {
     tools(kind).as_array().into_iter().flatten().filter_map(|t| t["name"].as_str()).map(str::to_owned).collect()
 }
 
-/// Server MCP lewat stdin dan stdout, dijalankan oleh agent. Berhenti begitu agent menutup masukannya.
+/// An MCP server over stdin and stdout, run by the agent. It stops as soon as the agent closes its input.
 pub fn serve() {
     let setting = |name: &str| std::env::var(name).unwrap_or_default();
     let (address, key, folder, caller, kind) = (setting("AIO_RELAY"), setting("AIO_RELAY_KEY"), setting("AIO_RELAY_FOLDER"), setting("AIO_RELAY_CALLER"), setting("AIO_RELAY_KIND"));
@@ -140,13 +140,13 @@ pub fn serve() {
             let mut out = std::io::stdout().lock();
             let _ = writeln!(out, "{reply}").and_then(|()| out.flush());
         };
-        // Alat bisa berjalan lama, dan agent boleh memakai beberapa sekaligus.
+        // Tools can take long, and agents may use several at once.
         std::thread::spawn(reply);
     }
 }
 
 fn respond(kind: &str, message: &Value, ask: &dyn Fn(&Value, &Value) -> Result<Value, String>) -> Option<Value> {
-    // Pemberitahuan tidak dijawab.
+    // Notifications get no answer.
     let id = message.get("id")?.clone();
     let params = &message["params"];
     let result = match message["method"].as_str()? {

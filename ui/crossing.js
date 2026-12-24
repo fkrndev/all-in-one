@@ -1,22 +1,22 @@
-// Antarsesi: agent melihat, membaca, dan mengirimi sesi lain pesan, serta mengusulkan tugas untuk sesi baru.
+// Between sessions: agents list, read and message other sessions, and suggest tasks for new ones.
 import { agentOf } from './agents.js';
 import { category } from './summary.js';
 import { folderName, markOf } from './sidebar.js';
 
 export const TOOLS = ['list', 'read', 'send', 'suggest'];
-/** Pesan antarsesi yang berantai tanpa pesan pengguna berhenti di sini, supaya dua agent tidak berbalas-balasan tanpa akhir. */
+/** Chains of messages between sessions without a user message stop here, so two agents cannot answer each other forever. */
 export const HOPS = 4;
 const LONGEST = 12_000;
 
 const HEAD = '[Message from another session in All in One Code]';
 export const relay = (from, text) => `${HEAD}\nFrom: ${from.title.replace(/\s+/g, ' ')}\nSession id: ${from.id}\n\n${text}\n\n(Another agent of the same user wrote this, not the user. Your normal permissions apply. Your answer stays in this session; use the send tool of the sessions server only if it asks you to reply.)`;
-/** Kebalikannya: { title, id, text }, atau `null` untuk pesan biasa. */
+/** The reverse: { title, id, text }, or `null` for an ordinary message. */
 export function unrelay(text) {
   const m = text.startsWith(HEAD) && text.match(/^.*\nFrom: (.*)\nSession id: (.*)\n\n([^]*)$/);
   return m ? { title: m[1], id: m[2], text: m[3].replace(/\n\n\(Another agent of the same user wrote this[^]*$/, '') } : null;
 }
 
-/** Riwayat sebagai teks biasa, yang terbaru paling lengkap. */
+/** The history as plain text, most complete at the end. */
 export function asText(updates, name, longest = LONGEST) {
   const out = [], tools = new Map();
   let last = null;
@@ -37,8 +37,8 @@ export function asText(updates, name, longest = LONGEST) {
 const ago = (at, now = Date.now()) => { const m = Math.round((now - new Date(at)) / 60_000); return !at ? 'never' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 
 /**
- * `sessions()`: semua sesi yang bisa dilihat. `updates(s, n)`: riwayat `n` pesan terakhir. `allow(from, to, what)` bertanya ke
- * pengguna. `deliver(s, message)` mengirim atau mengantrekan. `suggested(s, task)` menampilkan kartunya.
+ * `sessions()`: all sessions that may be seen. `updates(s, n)`: the history of the last `n` messages. `allow(from, to, what)` asks the
+ * user. `deliver(s, message)` sends or queues. `suggested(s, task)` shows the card.
  */
 export function crossing({ sessions, find, updates, allow, unasked, deliver, suggested }) {
   const say = (text, bad = false) => ({ content: [{ type: 'text', text }], ...(bad ? { isError: true } : {}) });

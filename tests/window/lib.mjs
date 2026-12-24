@@ -8,7 +8,7 @@ export async function start(name) {
   for (const c of ['init -q -b main', 'add .', '-c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm awal']) execSync('git ' + c, { cwd: repo, stdio: 'ignore' });
   const w = await launch(exe, repo, dir);
   const id = (x) => `document.getElementById('${x}')`;
-  // Hanya sesi di folder tes yang boleh disentuh.
+  // Only sessions in the test folder may be touched.
   const mine = `[...document.querySelectorAll('#sessions section')].find((s) => s.querySelector('.name').title.toLowerCase() === ${JSON.stringify(repo.toLowerCase())})`;
   const h = { ...w, repo, dir, id, mine,
     idle: `${id('send')}.dataset.stops === 'false' && !document.querySelector('.status')`,
@@ -27,16 +27,16 @@ export async function start(name) {
     },
     async run(steps) {
       let code = 0;
-      try { await w.until('senyap', `(['volume', 'toast'].forEach((k) => localStorage.setItem('notify-' + k, k === 'volume' ? '0' : 'false')), true)`); await w.until('siap', `!${id('input')}.disabled && !!document.querySelector('#options .model')`); await steps(); } catch (e) { code = 1; console.log(String(e.message)); await w.shot('gagal-' + name.replace(/ /g, '')); }
+      try { await w.until('quiet', `(['volume', 'toast'].forEach((k) => localStorage.setItem('notify-' + k, k === 'volume' ? '0' : 'false')), true)`); await w.until('ready', `!${id('input')}.disabled && !!document.querySelector('#options .model')`); await steps(); } catch (e) { code = 1; console.log(String(e.message)); await w.shot('gagal-' + name.replace(/ /g, '')); }
       if (!await w.js(h.idle)) { await w.js(`${id('input')}.value=''; ${id('send')}.click()`); await new Promise((r) => setTimeout(r, 1500)); }
-      console.log('sisa sesi tes:', await h.clean().catch((e) => e.message), '| galat konsol:', w.errors, '| keluar', await w.close());
+      console.log('test sessions left:', await h.clean().catch((e) => e.message), '| galat konsol:', w.errors, '| keluar', await w.close());
       process.exit(code || w.errors.length);
     } };
   return h;
 }
 
 const children = [];
-/** Memakai server MCP bawaan aplikasi seperti yang dilakukan agent. */
+/** Uses the app's built-in MCP servers the way agents do. */
 export function connect({ command, args, env: more }) {
   const p = spawn(command, args, { env: { ...process.env, ...more }, windowsHide: true }); children.push(p); let b = '', n = 0; const wait = new Map();
   p.stdout.on('data', (d) => { b += d; let i; while ((i = b.indexOf('\n')) >= 0) { const m = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); wait.get(m.id)?.(m.result); } });

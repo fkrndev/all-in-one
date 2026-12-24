@@ -1,4 +1,4 @@
-// GitHub CLI tiruan: pull request-nya hanya ada di berkas FAKE_GH_STATE. Dipakai lewat `AIO_GH`.
+// A stand-in for the GitHub CLI: its pull request only exists in the file FAKE_GH_STATE. Used through `AIO_GH`.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 const file = process.env.FAKE_GH_STATE, args = process.argv.slice(2), option = (n) => args[args.indexOf(n) + 1];
 const read = () => JSON.parse(readFileSync(file, 'utf8')), save = (more) => writeFileSync(file, JSON.stringify({ ...read(), ...more }));
@@ -13,7 +13,7 @@ if (args[0] === 'pr' && args[1] === 'view') {
 else if (args[0] === 'repo') console.log('{"squashMergeAllowed":false,"mergeCommitAllowed":true}');
 else if (args[0] === 'api') {
   const path = args[1];
-  if (path === 'user') console.log('{"login":"saya"}');
+  if (path === 'user') console.log('{"login":"me"}');
   else if (path.endsWith('/permission')) console.log(JSON.stringify({ permission: path.includes('/budi/') ? 'write' : 'read' }));
   else console.log(JSON.stringify(path.includes('/pulls/7/comments') ? read().comments ?? [] : []));
 } else process.exit(2);

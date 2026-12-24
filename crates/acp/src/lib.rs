@@ -1,5 +1,5 @@
-//! Klien Agent Client Protocol (JSON-RPC per baris) untuk CLI agent seperti `devin acp`.
-//! Crate ini tidak tahu apa-apa soal tampilan.
+//! Agent Client Protocol client (JSON-RPC, one message per line) for agent CLIs such as `devin acp`.
+//! This crate knows nothing about the interface.
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -10,26 +10,26 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 
-/// Sesuatu yang dikirim agent tanpa kita minta.
+/// Something the agent sends without being asked.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// Isi `params` dari `session/update`.
+    /// The `params` of a `session/update`.
     Update(Value),
-    /// Agent menunggu izin; jawab dengan [`Client::answer_permission`].
+    /// The agent waits for permission; answer with [`Client::answer_permission`].
     Permission { id: Value, params: Value },
-    /// Agent bertanya kepada pengguna; jawab dengan [`Client::answer_question`].
+    /// The agent asks the user something; answer with [`Client::answer_question`].
     Question { id: Value, params: Value },
-    /// Pemberitahuan khusus Devin, dengan nama tanpa awalan `_cognition.ai/`.
+    /// A notification only Devin sends, named without its `_cognition.ai/` prefix.
     Notice { name: String, params: Value },
-    /// Proses agent berhenti atau menutup salurannya.
+    /// The agent process ended or closed its output.
     Closed,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
-    /// Galat yang dilaporkan agent.
+    /// An error the agent reported.
     Rpc { code: i64, message: String },
-    /// Agent berhenti sebelum menjawab.
+    /// The agent stopped before answering.
     Closed,
 }
 
@@ -66,7 +66,7 @@ pub struct Client {
 }
 
 impl Client {
-    /// Harus dipanggil di dalam runtime tokio.
+    /// Must be called inside a tokio runtime.
     pub fn new(
         reader: impl AsyncRead + Unpin + Send + 'static,
         mut writer: impl AsyncWrite + Unpin + Send + 'static,
@@ -94,13 +94,13 @@ impl Client {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {}
                 }
-                // Baris yang bukan JSON (misalnya log nyasar) diabaikan.
+                // Lines that are not JSON, such as stray log output, are ignored.
                 if let Ok(message) = serde_json::from_slice::<Value>(&line) {
                     this.receive(message, &on_event);
                 }
             }
-            // Beri tahu dulu, baru gagalkan permintaan yang masih menunggu, supaya
-            // penerima tidak sempat menyambung ulang sebelum tahu sambungan ini putus.
+            // Tell first, then fail the requests still waiting, so that
+            // the receiver cannot reconnect before it knows this connection is gone.
             on_event(Event::Closed);
             let waiting = {
                 let mut pending = this.pending.lock().unwrap();
@@ -180,12 +180,12 @@ impl Client {
         self.send(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
 
-    /// `answer` berisi `action` (`accept`, `decline`, atau `cancel`) dan `content` untuk `accept`.
+    /// `answer` holds `action` (`accept`, `decline` or `cancel`) and, for `accept`, `content`.
     pub fn answer_question(&self, id: Value, answer: Value) {
         self.send(json!({ "jsonrpc": "2.0", "id": id, "result": answer }));
     }
 
-    /// `None` berarti dibatalkan, yang diperlakukan agent sebagai tidak diizinkan.
+    /// `None` means canceled, which the agent treats as not allowed.
     pub fn answer_permission(&self, id: Value, option: Option<String>) {
         let outcome = match option {
             Some(option) => json!({ "outcome": "selected", "optionId": option }),
@@ -207,8 +207,8 @@ fn describe(error: &Value) -> String {
     }
 }
 
-/// Fitur khusus Devin yang hanya dibuka kalau aplikasinya menyatakan mendukungnya.
-/// Agent lain mengabaikannya.
+/// Devin features that only open up when the client says it supports them.
+/// Other agents ignore this.
 fn capabilities() -> Value {
     ["revert", "revertByUserMessageId", "chains", "workspaceDirCommands", "mcp", "subagentControl"]
         .into_iter()
@@ -217,14 +217,14 @@ fn capabilities() -> Value {
         .into()
 }
 
-/// Proses CLI agent beserta sambungannya.
+/// The agent's CLI process and the connection to it.
 pub struct Agent {
     pub client: Client,
     child: tokio::sync::Mutex<Child>,
 }
 
 impl Agent {
-    /// Menjalankan CLI dan melakukan jabat tangan ACP.
+    /// Starts the CLI and does the ACP handshake.
     pub async fn start(
         mut command: Command,
         on_event: impl Fn(Event) + Send + 'static,
@@ -262,7 +262,7 @@ impl Agent {
         }
     }
 
-    /// Menutup saluran supaya agent berhenti sendiri; dipaksa kalau terlalu lama.
+    /// Closes the channel so that the agent stops by itself; it is forced to when that takes too long.
     pub async fn stop(&self) {
         let _ = self.client.out.send(Out::Close);
         let mut child = self.child.lock().await;

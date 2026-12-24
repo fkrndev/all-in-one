@@ -1,4 +1,4 @@
-// Fungsi murni: meringkas langkah alat menjadi satu baris, seperti "Created a.md, ran a command".
+// Pure functions: sum up tool steps in one line, such as "Created a.md, ran a command".
 import { diffLines } from './render.js';
 
 const name = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -39,7 +39,7 @@ export function summarize(tools) {
     const k = KINDS[c];
     if (k.file) {
       const files = new Set(list.map(pathOf).filter(Boolean));
-      // Dua file yang berubah masih muat disebut namanya; yang hanya dibaca cukup jumlahnya.
+      // Two changed files still fit by name; for files only read, the number is enough.
       if (files.size === 2 && c !== 'read') return `${c} ${[...files].map(name).join(' and ')}`;
       return files.size === 1 ? `${c} ${name([...files][0])}` : files.size ? `${c} ${files.size} files` : `${c} a file`;
     }
@@ -48,7 +48,7 @@ export function summarize(tools) {
   }).join(', '));
 }
 
-/** Satu langkah dengan rinciannya: { text, detail }. */
+/** One step with its details: { text, detail }. */
 export function step(t) {
   const c = category(t), path = pathOf(t);
   if (c === 'ran' && t.rawInput?.command) return { text: 'Ran', detail: t.rawInput.command };
@@ -56,7 +56,7 @@ export function step(t) {
   return { text: t.title ?? capital(`${c} ${KINDS[c].one ?? 'a file'}`), detail: '' };
 }
 
-/** Kegiatan yang sedang berjalan, misalnya "Writing a.c". */
+/** What is going on right now, for example "Writing a.c". */
 export function activity(t) {
   const c = category(t), path = pathOf(t);
   const what = c === 'ran' ? t.rawInput?.command?.trim().split('\n')[0] : KINDS[c].file ? path && name(path) : c === 'searched' ? 'the code' : t.title;
@@ -68,7 +68,7 @@ export function elapsed(ms) {
   return h ? `${h}h ${m % 60}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
 }
 
-/** Daftar dari `devin mcp list`: { name, enabled, detail }. */
+/** The list from `devin mcp list`: { name, enabled, detail }. */
 export function parseConnectors(text) {
   const out = [];
   for (const line of text.split(/\r?\n/)) {
@@ -79,10 +79,10 @@ export function parseConnectors(text) {
   return out;
 }
 
-/** Daftar dari `devin skills list`: { name, detail }. */
+/** The list from `devin skills list`: { name, detail }. */
 export const parseSkills = (text) => [...text.matchAll(/^ {2}\/(\S+)\s{2,}(?:.*?\S)\s{2,}(.*)$/gm)].map((m) => ({ name: m[1], detail: m[2] }));
 
-/** Harga dari `devin models list`: id → { free, price } dengan harga per 1 juta token. */
+/** Prices from `devin models list`: id → { free, price }, per 1 million tokens. */
 export function parseModels(text) {
   const out = new Map();
   for (const m of text.matchAll(/^ {2}(\S+)\s{2,}.*\[([^\]]*)\]\s*$/gm)) {

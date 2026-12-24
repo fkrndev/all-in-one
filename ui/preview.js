@@ -1,4 +1,4 @@
-// Pratinjau browser di panel kanan. Pengguna dan agent memakai halaman yang sama; satu halaman untuk setiap folder.
+// The browser preview in the side panel. The user and the agent use the same page; one page for every folder.
 import { el } from './render.js';
 import { clipboard } from './ui.js';
 import { icon } from './icons.js';
@@ -7,19 +7,19 @@ const { invoke } = window.__TAURI__.core;
 export const TOOLS = ['open_page', 'screenshot', 'read_page', 'click', 'type_text', 'console', 'start_server', 'server_log', 'stop_server', 'set_size'];
 const PHONE = { width: 390, height: 844 }, SCREEN = { width: 1280, height: 800 }, MAX_READ = 24_000;
 
-/** Alamat yang diketik, dilengkapi seperti di browser. Hanya halaman web. */
+/** A typed address, completed the way browsers do. Only web pages. */
 export function address(text) {
   const typed = text.trim(), local = /^(localhost|127\.|\[::1\]|[\w-]+\.localhost)([:/]|$)/i.test(typed);
   const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : /^\d+$/.test(typed) ? `http://localhost:${typed}` : `${local ? 'http' : 'https'}://${typed}`;
   try { const u = new URL(url); return /^https?:$/.test(u.protocol) && u.hostname ? u.href : null; } catch { return null; }
 }
 
-/** Halaman di komputer ini sendiri tidak perlu izin. */
+/** Pages on this computer itself need no permission. */
 export function isLocal(url) {
   try { const { hostname } = new URL(url); return hostname === 'localhost' || hostname.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(hostname) || hostname === '[::1]'; } catch { return false; }
 }
 
-// Dijalankan di dunia terpisah di dalam halaman, jadi halamannya tidak bisa mengubahnya.
+// Runs in an isolated world inside the page, so the page cannot change it.
 const READER = `(max) => {
   const seen = globalThis.aioRefs = new Map(), out = []; let n = 0, size = 0;
   const shown = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
@@ -45,7 +45,7 @@ const READER = `(max) => {
 const FIND = `(ref) => { const e = globalThis.aioRefs?.get(ref); if (!e?.isConnected) return null; e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, tag: e.tagName, disabled: !!e.disabled, name: (e.ariaLabel || e.innerText || e.placeholder || e.name || '').trim().slice(0, 60), options: e.tagName === 'SELECT' ? [...e.options].map((o) => o.text) : null }; }`;
 const FILL = `(ref, text) => { const e = globalThis.aioRefs.get(ref); if (e.tagName === 'SELECT') { const o = [...e.options].find((x) => x.text === text || x.value === text); if (!o) return false; e.value = o.value; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return true; } e.focus(); if (e.select) e.select(); else getSelection().selectAllChildren(e); return true; }`;
 
-/** Elemen di satu titik: letaknya, dan keterangan yang cukup supaya agent menemukannya di kode. */
+/** The element at a point: where it is, and enough about it for the agent to find it in the code. */
 const LOOK = `(x, y, full) => {
   let e = document.elementFromPoint(x, y); while (e?.shadowRoot?.elementFromPoint(x, y) && e.shadowRoot.elementFromPoint(x, y) !== e) e = e.shadowRoot.elementFromPoint(x, y);
   if (!e) return null;
@@ -63,7 +63,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
   let link = null;
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // ---- Sambungan ke browser ----
+  // ---- Connection to the browser ----
 
   function connect() {
     link ??= (async () => {
@@ -77,7 +77,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
       socket.onclose = () => { link = null; byTarget.clear(); for (const w of waiting.values()) w.reject('The preview browser closed.'); for (const p of pages.values()) { p.session = p.target = p.world = null; p.casting = false; } };
       const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => { waiting.set(++id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params, sessionId })); });
       await send('Target.setDiscoverTargets', { discover: true });
-      // Unduhan dari halaman uji tidak boleh diam-diam masuk ke komputer.
+      // Downloads from a page under test must not quietly reach the computer.
       await send('Browser.setDownloadBehavior', { behavior: 'deny' }).catch(() => {});
       return send;
     })().catch((e) => { link = null; throw e; });
@@ -87,7 +87,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
   const of = (session) => [...pages.values()].find((p) => p.session === session);
   function heard({ method, params, sessionId }) {
     if (method === 'Target.targetCreated' || method === 'Target.targetInfoChanged') {
-      // Tautan yang membuka jendela baru dibuka di halaman yang sama.
+      // A link that opens a new window is opened in the same page.
       const { targetId, openerId, url } = params.targetInfo, p = byTarget.get(openerId);
       if (p && url && url !== 'about:blank') { byTarget.delete(openerId); link.then((send) => send('Target.closeTarget', { targetId })).catch(() => {}).then(() => { byTarget.set(openerId, p); return go(p, url); }).catch(() => {}); }
       return;
@@ -138,7 +138,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
     if (p.casting) { p.casting = false; await cast(p, true); }
   }
 
-  /** Gambarnya hanya dikirim selama panelnya terlihat. */
+  /** The picture is only sent while the panel is visible. */
   async function cast(p, on) {
     if (p.casting === on || !p.session) return;
     p.casting = on;
@@ -203,7 +203,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
     p.stage.oncontextmenu = (e) => e.preventDefault();
     p.stage.addEventListener('wheel', (e) => { e.preventDefault(); quietly(() => mouse(p, 'mouseWheel', ...at(e), { deltaX: e.deltaX, deltaY: e.deltaY })); }, { passive: false });
     p.stage.onkeydown = p.stage.onkeyup = (e) => {
-      // Pintasan aplikasi tidak boleh ikut jalan selama mengetik di halaman.
+      // The app's shortcuts must not act while typing in the page.
       e.stopPropagation();
       e.preventDefault();
       if (p.picking) { if (e.key === 'Escape') picking(p, false); return; }
@@ -255,7 +255,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
   async function print(p) { if (p.printed.hidden || !p.server) return; p.printed.textContent = (p.server.log ?? await invoke('dev_server_log', { id: p.server.id })) || '(nothing yet)'; p.printed.scrollTop = p.printed.scrollHeight; }
   setInterval(() => { for (const p of pages.values()) if (!p.printed.hidden && showing(p)) print(p).catch(() => {}); }, 1500);
 
-  /** Menjalankan server dan membuka halamannya begitu alamatnya diketahui. Hasilnya `false` kalau belum siap juga. */
+  /** Starts the server and opens its page once the address is known. The result is `false` when it is not ready in time. */
   async function launch(p, config, within = 60_000) {
     p.stopped = false;
     if (p.server?.name !== config.name || p.server.code != null || !p.server) { const made = await invoke('start_dev_server', { cwd: p.cwd, name: config.name }); p.server = news.get(made.id) ?? made; }
@@ -267,11 +267,11 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
       if (p.server.code != null) throw `The dev server stopped with exit code ${p.server.code}.\n${(p.server.log ?? '').split('\n').slice(-20).join('\n')}`;
     }
     if (!p.server.url) return false;
-    // Alamatnya kadang ditulis sesaat sebelum servernya benar-benar menjawab.
+    // The address is sometimes printed just before the server really answers.
     for (let i = 0; ; i++) { try { await go(p, p.server.url); break; } catch (error) { if (i > 8 || p.server.code != null) throw error; await wait(700); } }
     return true;
   }
-  /** Kabar dari servernya: alamatnya diketahui, atau ia berhenti. */
+  /** News from the server: its address is known, or it stopped. */
   const news = new Map();
   function heardServer(info) {
     news.set(info.id, info);
@@ -289,9 +289,9 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
     p.errors.textContent = `${n} error${n === 1 ? '' : 's'}`;
   }
 
-  // ---- Alat untuk agent ----
+  // ---- Tools for agents ----
 
-  /** Situs di luar komputer ini hanya boleh dipakai agent setelah pengguna setuju, satu kali per situs. */
+  /** Sites outside this computer may only be used by agents after the user agrees, once per site. */
   async function permit(p, url) {
     if (!url || url === 'about:blank' || isLocal(url)) return;
     const { host } = new URL(url), key = `${p.key}|${host}`;
@@ -356,7 +356,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
   }
 
   return {
-    /** Tab untuk panel kanan. */
+    /** The tab for the side panel. */
     tab(cwd) { const p = pageOf(cwd); return { title: 'Preview', node: p.node, resized: () => { if (p.session && !p.phone) fit(p).catch(() => {}); }, refresh: () => { look(p); if (p.session) cast(p, true).catch(() => {}); } }; },
     heardServer,
     pick(cwd) { const p = pageOf(cwd); if (p.url) picking(p, true); },

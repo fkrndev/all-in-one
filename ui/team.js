@@ -1,10 +1,10 @@
-// Devin dan Claude saling bertanya dan memberi tugas. Agent yang diminta bekerja di sesi pembantu yang tidak muncul di
-// daftar sesi; langkahnya terlihat sebagai subagent, dan izinnya ditanyakan di percakapan yang meminta.
+// Devin and Claude ask each other questions and give each other tasks. The agent that is asked works in a helper session that is not in the
+// list of sessions; its steps show as a subagent, and its permissions are asked in the conversation that wanted help.
 import { agents, agentOf, otherThan } from './agents.js';
 import { elapsed } from './summary.js';
 
 export const TOOLS = ['ask', 'assign', 'wait'];
-/** Setiap permintaan alat dijawab sebelum ini, karena agent bisa punya batas waktu sendiri. */
+/** Every tool request is answered before this, because agents may have a time limit of their own. */
 const ANSWER_WITHIN = 50_000;
 
 export function briefing(from, kind, text) {
@@ -20,7 +20,7 @@ export function result(name, job) {
   return { content: [{ type: 'text', text: `Reply from ${name} (another agent, not the user):\n\n${job.reply || '(no reply)'}${files}` }] };
 }
 
-/** `create` membuat sesi pembantu, `run` mengirim satu pesan dan menunggu gilirannya selesai. */
+/** `create` makes the helper session, `run` sends one message and waits for its turn to end. */
 export function team({ find, allow, create, run, cancel, changed, within = ANSWER_WITHIN }) {
   let count = 0;
 
@@ -32,11 +32,11 @@ export function team({ find, allow, create, run, cancel, changed, within = ANSWE
     const job = { id, reply: '', files: [], error: null, over: false, start: Date.now() };
     s.jobs.set(id, job);
     const task = { kind: 'agent', id, call: null, command: `${agent.name}: ${title}`, task: text, profile: kind === 'ask' ? 'Question' : 'Task', model: '', background: false, parent: null, start: job.start, end: null, code: null, stopping: false, summary: '', view: null };
-    // Tidak ikut saat catatannya dibandingkan sebagai JSON, karena sesi pembantu menunjuk balik ke sesi ini.
+    // Left out when records are compared as JSON, because the helper session points back to this session.
     Object.defineProperty(task, 'helper', { value: null, writable: true, enumerable: false });
     job.task = task;
     const work = async () => {
-      // Pembantunya dipakai lagi, supaya ia ingat pertanyaan sebelumnya.
+      // The helper is used again, so that it remembers earlier questions.
       if (s.helper && agentOf(s.helper) !== agent) s.helper = null;
       s.helper ??= await create(s, agent);
       task.view = task.helper = s.helper;
@@ -46,7 +46,7 @@ export function team({ find, allow, create, run, cancel, changed, within = ANSWE
       const done = await run(s.helper, kind, briefing(agentOf(s).name, kind, text));
       Object.assign(job, done);
     };
-    // Satu per satu, karena keduanya bisa mengubah file yang sama.
+    // One at a time, because both could change the same files.
     job.done = (s.line = (s.line ?? Promise.resolve()).then(() => (job.over ? null : work())).catch((e) => { job.error = String(e?.message ?? e); }).then(() => {
       job.over = true;
       Object.assign(task, { end: Date.now(), code: job.error ? 1 : 0, summary: job.error ?? job.reply });
@@ -79,7 +79,7 @@ export function team({ find, allow, create, run, cancel, changed, within = ANSWE
       const title = String(args.title ?? text).replace(/\s+/g, ' ').trim().slice(0, 60);
       return settle(s, await start(s, tool, title, text));
     },
-    /** Menghentikan satu tugas, atau semuanya kalau sesinya dihentikan. */
+    /** Stops one task, or all of them when the session is stopped. */
     stop(s, id = null) {
       for (const job of s.jobs?.values() ?? []) {
         if (job.over || (id && job.id !== id)) continue;

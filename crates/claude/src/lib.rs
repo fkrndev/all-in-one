@@ -1,5 +1,5 @@
-//! Menjalankan Claude Code CLI milik pengguna dalam mode `stream-json`, satu proses untuk setiap sesi.
-//! Login dan token sepenuhnya urusan CLI itu sendiri; crate ini tidak pernah menyentuhnya.
+//! Runs the user's Claude Code CLI in `stream-json` mode, one process per session.
+//! Sign-in and tokens are entirely the CLI's own business; this crate never touches them.
 
 pub mod store;
 pub mod translate;
@@ -19,7 +19,7 @@ use translate::{Out, Translator};
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// UUID sesi. Dipakai untuk membuat sesi baru, atau melanjutkannya kalau `resume`.
+    /// The session's UUID. Used to create a new session, or to continue it when `resume`.
     pub id: String,
     pub resume: bool,
     pub cwd: PathBuf,
@@ -27,13 +27,13 @@ pub struct Options {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: Option<String>,
-    /// Pakai login langganan pengguna, bukan kunci API yang mungkin ada di lingkungan.
+    /// Use the user's subscription sign-in, not an API key that may be in the environment.
     pub own_login: bool,
-    /// Cabangkan dari sesi ini; `id` menjadi ID cabangnya.
+    /// Branch off from this session; `id` becomes the ID of the branch.
     pub from: Option<String>,
-    /// Lanjutkan hanya sampai pesan ini; yang sesudahnya dilupakan.
+    /// Continue only up to this message; what came after it is forgotten.
     pub at: Option<String>,
-    /// Argumen CLI tambahan dari aplikasi.
+    /// Extra CLI arguments from the app.
     pub extra: Vec<OsString>,
     /// Builds the command from its arguments when Claude runs somewhere else than on this computer.
     pub remote: Option<Remote>,
@@ -50,17 +50,17 @@ impl std::fmt::Debug for Remote {
 
 pub const CHECKPOINTING: (&str, &str) = ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "1");
 
-/// Kunci dan token di lingkungan. Claude mendahulukannya di atas login langganan, dan pemakaiannya ditagih terpisah.
+/// Keys and tokens in the environment. Claude prefers them to a subscription sign-in, and bills their use separately.
 const KEYS: [&str; 3] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
 
-/// Variabel lingkungan yang tidak boleh diwarisi Claude. `own_login`: pengguna sudah login dengan langganannya sendiri.
+/// Environment variables Claude must not inherit. `own_login`: the user is signed in with their own subscription.
 pub fn unwanted(own_login: bool) -> Vec<String> {
     let names: Vec<_> = std::env::vars_os().map(|(name, _)| name.to_string_lossy().into_owned()).collect();
     pick_unwanted(&names, own_login)
 }
 
 fn pick_unwanted(names: &[String], own_login: bool) -> Vec<String> {
-    // Kalau aplikasi ini dibuka dari dalam Claude Code, sesinya tidak boleh dikira bagian dari sesi itu.
+    // When this app was opened from inside Claude Code, its sessions must not be mistaken for part of that one.
     let inside = names.iter().any(|name| matches!(name.as_str(), "CLAUDECODE" | "CLAUDE_CODE_SESSION_ID" | "CLAUDE_CODE_IN_CLAUDES_TERMINAL"));
     let foreign = |name: &str| inside && (name == "ANTHROPIC_BASE_URL" || (name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR"));
     names.iter().filter(|name| foreign(name) || (own_login && KEYS.contains(&name.as_str()))).cloned().collect()
@@ -71,9 +71,9 @@ impl Options {
         let mut args: Vec<OsString> = [
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
-            // Hanya membuka pilihannya; Bypass tetap mati sampai pengguna memilihnya.
+            // Only makes the choice available; Bypass stays off until the user picks it.
             "--allow-dangerously-skip-permissions",
-            // Tanpa ini isi proses berpikirnya kosong.
+            // Without this the thinking arrives empty.
             "--thinking-display", "summarized",
         ]
         .map(OsString::from)
@@ -124,7 +124,7 @@ pub struct Client {
 const GONE: &str = "Claude stopped before answering";
 
 impl Client {
-    /// `on_event` menerima kejadian untuk tampilan, `on_record` bagian percakapan yang sudah utuh.
+    /// `on_event` receives events for the interface, `on_record` parts of the conversation once they are complete.
     pub fn new(
         session: &str,
         reader: impl AsyncRead + Unpin + Send + 'static,
@@ -210,7 +210,7 @@ impl Client {
         self.state.lock().unwrap().closed
     }
 
-    /// Permintaan kendali, misalnya ganti model atau mode.
+    /// A control request, for example to change the model or mode.
     pub async fn control(&self, request: Value) -> Reply {
         let (tx, rx) = oneshot::channel();
         let id = {
@@ -227,8 +227,8 @@ impl Client {
         rx.await.unwrap_or_else(|_| Err(GONE.into()))
     }
 
-    /// Mengirim pesan dan menunggu gilirannya selesai. Pesan di tengah giliran ikut selesai bersamanya.
-    /// `id` menjadi UUID pesannya, dipakai lagi untuk membatalkannya.
+    /// Sends a message and waits for its turn to end. A message sent during a turn ends together with it.
+    /// `id` becomes the message's UUID, which is used again to undo it.
     pub async fn prompt(&self, id: &str, content: Value) -> Result<String, String> {
         let (tx, rx) = oneshot::channel();
         {
@@ -266,7 +266,7 @@ impl Client {
 
 pub struct Claude {
     pub client: Client,
-    /// Jawaban jabat tangan: daftar model, perintah, dan akun.
+    /// The answer to the handshake: models, commands and account.
     pub hello: Value,
     child: tokio::sync::Mutex<Child>,
 }
@@ -294,7 +294,7 @@ impl Claude {
         for name in unwanted(options.own_login) {
             command.env_remove(name);
         }
-        // Menyimpan isi file sebelum diubah, supaya satu pesan bisa dibatalkan beserta perubahannya.
+        // Keeps the content of files before they change, so that one message can be undone along with its changes.
         command.env(CHECKPOINTING.0, CHECKPOINTING.1);
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -309,7 +309,7 @@ impl Claude {
         match tokio::time::timeout(Duration::from_secs(30), hello).await {
             Ok(Ok(hello)) => Ok(Claude { hello, ..claude }),
             Ok(Err(e)) => {
-                // Alasan sebenarnya, misalnya sesi tidak ditemukan, ditulis CLI-nya ke stderr.
+                // The CLI writes the real reason, such as a session that was not found, to stderr.
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 let reason = errors.lock().unwrap().trim().to_owned();
                 Err(if reason.is_empty() { e } else { reason })
@@ -318,12 +318,12 @@ impl Claude {
         }
     }
 
-    /// Menutup saluran, sehingga CLI-nya berhenti sendiri.
+    /// Closes the channel, so that the CLI stops by itself.
     pub fn hang_up(&self) {
         let _ = self.client.out.send(None);
     }
 
-    /// Menunggu CLI-nya berhenti; dipaksa kalau terlalu lama.
+    /// Waits for the CLI to stop; it is forced to when that takes too long.
     pub async fn stop(&self) {
         self.hang_up();
         let mut child = self.child.lock().await;
@@ -333,7 +333,7 @@ impl Claude {
     }
 }
 
-/// Menyimpan baris-baris terakhir dari stderr, sambil terus membacanya supaya prosesnya tidak tertahan.
+/// Keeps the last lines of stderr, and keeps reading so that the process is never held up.
 fn tail(stderr: impl AsyncRead + Unpin + Send + 'static) -> Arc<Mutex<String>> {
     let kept = Arc::new(Mutex::new(String::new()));
     let into = kept.clone();

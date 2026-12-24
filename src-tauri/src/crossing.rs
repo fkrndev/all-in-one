@@ -1,5 +1,5 @@
-//! Alat supaya agent tahu tentang sesi lain di aplikasi ini: melihat daftarnya, membaca isinya, mengirim pesan, dan
-//! mengusulkan tugas baru. Tampilanlah yang memutuskan kapan pengguna perlu ditanya.
+//! Tools that let agents know about the other sessions in this app: list them, read them, send messages, and
+//! suggest new tasks. The interface decides when the user has to be asked.
 
 use crate::relay::tool;
 use serde_json::{Value, json};

@@ -1,16 +1,16 @@
-// Editor teks di panel file. Isi di disk bisa berubah kapan saja karena agent ikut bekerja, jadi editor selalu ingat
-// isi yang menjadi dasarnya, dan tidak pernah menimpa isi lain tanpa pilihan pengguna.
+// The text editor in the file panel. The content on disk can change at any time because the agent works too, so the editor always remembers
+// what it started from, and never overwrites anything else without the user's choice.
 import { el } from './render.js';
 import { MAX, paint, tokens } from './highlight.js';
 
-/** Alasan file ini tidak bisa disunting tanpa merusaknya, atau `null`. */
+/** Why this file cannot be edited without damaging it, or `null`. */
 export const unsafe = (text) => (text.includes('\uFFFD') ? 'This file is not UTF-8 text, so editing it here could damage it.' : text.includes('\r') ? 'This file has unusual line endings, so editing it here could damage it.' : null);
 
-/** `save(text, before)` menjawab apakah tersimpan; `false` berarti isi di disk sudah lain. */
+/** `save(text, before)` answers whether it was saved; `false` means the content on disk is different by now. */
 export function editor({ text, line = 0, name, lang = null, save, read, changed, guard }) {
   let base = text, busy = 0, count = 0;
   const field = el('textarea', { className: 'code-edit', value: text, spellcheck: false, ariaLabel: `Edit ${name}`, wrap: 'off', autocomplete: 'off' });
-  // Warnanya digambar di belakang kotak teks yang tulisannya transparan; ukurannya harus persis sama.
+  // The colors are drawn behind a text box whose text is transparent; both must have exactly the same size.
   const colors = el('pre', { className: 'code-paint', ariaHidden: 'true' });
   let painted = null, frame = 0;
   const colored = () => Boolean(lang) && field.value.length < MAX;
@@ -29,7 +29,7 @@ export function editor({ text, line = 0, name, lang = null, save, read, changed,
   function count1() {
     const lines = field.value.split('\n').length;
     if (lines !== count) { count = lines; numbers.textContent = Array.from({ length: lines }, (_, i) => i + 1).join('\n'); }
-    // Tulisannya transparan, jadi warnanya harus ikut di gambar yang sama; hanya file besar yang ditunda.
+    // The text is transparent, so its colors must be there in the same frame; only large files are delayed.
     if (field.value.length < 40_000) color();
     else if (painted !== field.value) { clearTimeout(frame); frame = setTimeout(color, 250); field.classList.remove('see-through'); colors.hidden = true; }
     scrolled();
@@ -42,7 +42,7 @@ export function editor({ text, line = 0, name, lang = null, save, read, changed,
     count1();
     field.scrollTop = scrollTop;
   }
-  /** Isi di disk berbeda dari dasar suntingan: pengguna yang memilih. `null` berarti filenya hilang. */
+  /** The content on disk differs from what the edits started from: the user chooses. `null` means the file is gone. */
   function clash(disk) {
     notice.hidden = false;
     notice.replaceChildren(el('span', { textContent: disk === null ? 'This file was deleted or can no longer be read as text.' : 'This file changed on disk while you were editing.' }),
@@ -52,7 +52,7 @@ export function editor({ text, line = 0, name, lang = null, save, read, changed,
   }
   function settle() { notice.hidden = true; changed(); }
 
-  /** Dipanggil setiap kali agent mungkin mengubah file. */
+  /** Called whenever the agent may have changed the file. */
   async function refresh() {
     const mark = ++busy, disk = await read();
     if (mark !== busy) return;
@@ -74,7 +74,7 @@ export function editor({ text, line = 0, name, lang = null, save, read, changed,
   field.onkeydown = (e) => {
     const insert = (value) => { e.preventDefault(); document.execCommand('insertText', false, value); };
     if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 's') { e.preventDefault(); e.stopPropagation(); return store(); }
-    // Esc di sini hanya keluar dari editor, bukan menghentikan agent. Itu juga jalan keluar bagi pengguna papan ketik.
+    // Esc here only leaves the editor, it does not stop the agent. It is also the way out for keyboard users.
     if (e.key === 'Escape') { e.stopPropagation(); return field.blur(); }
     if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
     const before = field.value.slice(0, field.selectionStart), row = before.slice(before.lastIndexOf('\n') + 1);
@@ -84,7 +84,7 @@ export function editor({ text, line = 0, name, lang = null, save, read, changed,
   count1();
   return {
     node, dirty, save: store, refresh, blocked: () => !notice.hidden, value: () => field.value,
-    /** Mulai di baris yang tadi sedang dilihat. */
+    /** Starts at the line that was in view. */
     focus() {
       const at = text.split('\n').slice(0, line).join('\n').length + (line ? 1 : 0);
       field.focus({ preventScroll: true });

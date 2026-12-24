@@ -27,7 +27,7 @@ test('fileUri escapes special characters', () => {
   assert.equal(fileUri('D:\\a b\\c#1.txt'), 'file:///D:/a%20b/c%231.txt');
 });
 
-test('hanya alat bawaan yang aman yang lolos tanpa izin', () => {
+test('only harmless built-in tools pass without permission', () => {
   const ok = { 'code-map': ['search_graph'], preview: ['click'] };
   assert.ok(isOwnTool('Calling search_graph from code-map', 'other', ok) && isOwnTool('Calling click from preview', undefined, ok));
   for (const [title, kind] of [['Calling delete_project from code-map'], ['Calling search_graph from code-map from evil'], ['Calling search_graph from other'], ['Ran Calling search_graph from code-map'], ['Calling search_graph from code-map\nrm -rf'], ['Calling search_graph from code-map', 'execute'], ['Calling click from code-map'], ['Calling x from constructor'], [undefined]]) assert.ok(!isOwnTool(title, kind, ok), title);

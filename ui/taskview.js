@@ -1,4 +1,4 @@
-// Tab "Background tasks": daftar perintah latar dan subagent, dan rincian salah satunya.
+// The "Background tasks" tab: a list of background commands and subagents, and the details of one of them.
 import { el, markdown } from './render.js';
 import { icon } from './icons.js';
 import { elapsed } from './summary.js';
@@ -17,7 +17,7 @@ export function taskView({ kill }) {
     el('div', { className: 'task-state' }, el('span', { textContent: [state(t), ...facts.filter(Boolean)].join(' · ') }), el('span', { className: 'space' }), length(t), ...(t.end === null ? [stop(s, t)] : [])),
   ];
 
-  /** Langkah subagent digambar oleh modul percakapan ke `view.log`, jadi di sini cukup dipasang. */
+  /** The conversation module draws a subagent's steps into `view.log`, so here it only has to be put in place. */
   function drawAgent(s, t) {
     const top = node.scrollTop;
     node.replaceChildren(...head(s, t, t.profile, t.model), el('pre', { className: 'command', textContent: t.task }), t.view.log,

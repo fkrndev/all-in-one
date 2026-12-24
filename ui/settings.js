@@ -1,4 +1,4 @@
-// Halaman pengaturan.
+// The settings page.
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { SOUNDS } from './sounds.js';

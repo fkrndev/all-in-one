@@ -1,5 +1,5 @@
-//! Aturan izin dan hook di berkas pengaturan milik Devin dan Claude sendiri. Hanya entri yang dipilih pengguna yang diubah;
-//! isi lainnya dan urutannya tetap. Berkas berkomentar tidak ditulis ulang, karena komentarnya akan hilang.
+//! Permission rules and hooks in the settings files of Devin and Claude themselves. Only the entry the user picked changes;
+//! everything else keeps its content and order. Files with comments are not rewritten, because the comments would be lost.
 
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ fn home(app: &AppHandle, agent: &str) -> Result<PathBuf, String> {
     let fixed = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let path = app.path();
     if agent == "claude" {
-        // `AIO_*` hanya untuk tes.
+        // `AIO_*` is only for tests.
         return fixed("AIO_CLAUDE_CONFIG").or_else(|| fixed("CLAUDE_CONFIG_DIR")).map_or_else(|| path.home_dir().map(|home| home.join(".claude")).map_err(|e| e.to_string()), Ok);
     }
     fixed("AIO_DEVIN_CONFIG").map_or_else(|| path.config_dir().map(|config| config.join("devin")).map_err(|e| e.to_string()), Ok)
@@ -30,7 +30,7 @@ fn place(home: &Path, agent: &str, scope: &str, cwd: &Path) -> Result<PathBuf, S
     })
 }
 
-/// Isi berkas, dan apakah aman ditulis ulang. Berkas yang tidak ada dianggap kosong.
+/// The content of a file, and whether it can safely be rewritten. A missing file counts as empty.
 fn read(path: &Path) -> Result<(Value, bool), String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -52,13 +52,13 @@ fn write(path: &Path, value: &Value) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let mut text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     text.push('\n');
-    // Ditulis di sampingnya dulu, supaya berkasnya tidak pernah setengah jadi.
+    // Written next to it first, so the file is never half finished.
     let mut file = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
     std::io::Write::write_all(&mut file, text.as_bytes()).map_err(|e| e.to_string())?;
     file.persist(path).map(drop).map_err(|e| e.to_string())
 }
 
-/// Mengubah satu berkas. `edit` mengembalikan `false` kalau tidak ada yang berubah.
+/// Changes one file. `edit` returns `false` when nothing changed.
 fn change(path: &Path, edit: impl FnOnce(&mut Map<String, Value>) -> bool) -> Result<(), String> {
     let (mut value, safe) = read(path)?;
     let map = value.as_object_mut().ok_or("Unknown settings")?;
@@ -102,7 +102,7 @@ pub fn agent_rules(app: AppHandle, agent: String, cwd: PathBuf) -> Result<Value,
         files.insert(scope.into(), json!({ "path": path, "exists": path.is_file() }));
     }
     if agent == "devin" {
-        // Berkas khusus hook milik Devin, dan milik Claude yang ikut dibaca Devin. Hanya ditampilkan.
+        // Devin's separate file for hooks, and Claude's, which Devin reads as well. Only shown.
         let claude = cwd.join(".claude");
         for (path, inner) in [(cwd.join(".devin/hooks.v1.json"), false), (claude.join("settings.json"), true), (claude.join("settings.local.json"), true)] {
             if let Ok((value, _)) = read(&path) {

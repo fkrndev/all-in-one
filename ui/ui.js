@@ -1,16 +1,16 @@
-// Menu dan dialog kecil yang dipakai bersama.
+// Small menus and dialogs used everywhere.
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { rank } from './match.js';
 
-/** Dokumen yang sedang dipakai pengguna: jendela utama, atau panel yang dilepas. Dialog muncul di sana. */
+/** The document the user is working in: the main window, or a detached panel. Dialogs appear there. */
 export const stage = { doc: globalThis.document };
-/** Papan klip hanya menerima jendela yang sedang aktif. */
+/** The clipboard only accepts the window that is active. */
 export const clipboard = () => stage.doc.defaultView.navigator.clipboard;
 
 /**
- * items: { label, detail?, hint?, badges?, note?, icon?, checked?, danger?, key?, run } atau { label, note?, sub } untuk submenu,
- * atau '-' untuk garis. `key` adalah angka pintasan selama menu terbuka.
+ * items: { label, detail?, hint?, badges?, note?, icon?, checked?, danger?, key?, run }, or { label, note?, sub } for a submenu,
+ * or '-' for a line. `key` is a digit that works while the menu is open.
  */
 export function menu(anchor, items, parent = null) {
   const list = el('div', { className: 'menu-list' }), box = el('div', { className: parent ? 'menu side' : 'menu', popover: 'auto' });
@@ -83,14 +83,14 @@ export const confirmAction = (title, text, label, danger = true) => dialog((form
   form.append(el('strong', { textContent: title }), ...[text].flat().map((x) => (typeof x === 'string' ? el('p', { textContent: x }) : x)), buttons(label, danger, done));
 });
 
-/** Dialog dengan isian sendiri; hasilnya hanya jadi atau tidak. */
+/** A dialog with fields of its own; the result is only yes or no. */
 export const form = (title, nodes, label) => dialog((box, done) => {
   box.onsubmit = (e) => { e.preventDefault(); done(true); };
   box.append(el('strong', { textContent: title }), ...nodes, buttons(label, false, done));
   setTimeout(() => box.querySelector('textarea, input:not([type=checkbox])')?.focus());
 });
 
-/** Pencarian semua sesi. rows: { label, hint, run } */
+/** Searching all sessions. rows: { label, hint, run } */
 export const searchDialog = (rows) => dialog((form, done) => {
   const field = el('input', { type: 'search', placeholder: 'Search sessions', ariaLabel: 'Search sessions', autofocus: true });
   const list = el('div', { className: 'menu-list' });

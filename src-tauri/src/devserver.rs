@@ -1,5 +1,5 @@
-//! Dev server proyek untuk panel Preview. Perintahnya dari `.claude/launch.json` (bentuk yang sama dengan Claude Code
-//! Desktop), atau dari `package.json` kalau berkas itu tidak ada. Alamatnya dibaca dari keluaran servernya sendiri.
+//! The project's dev server for the Preview panel. The command comes from `.claude/launch.json` (the format Claude Code
+//! Desktop uses), or from `package.json` when that file is missing. The address is read from what the server prints.
 
 use crate::place::Place;
 use serde_json::{Value, json};
@@ -29,7 +29,7 @@ pub struct Servers {
     next: Arc<AtomicU32>,
 }
 
-/// Menghapus komentar `//` dan `/* */` di luar teks, karena berkas ini boleh berkomentar.
+/// Removes `//` and `/* */` comments outside of strings, because this file may have them.
 pub fn plain_json(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
@@ -68,7 +68,7 @@ fn read(path: PathBuf) -> Option<Value> {
     serde_json::from_str(&plain_json(&std::fs::read_to_string(path).ok()?)).ok()
 }
 
-/// Server yang bisa dijalankan di folder ini: `{ name, command, args, cwd?, env?, port?, url? }`.
+/// Servers that can run in this folder: `{ name, command, args, cwd?, env?, port?, url? }`.
 pub fn found(cwd: &Path) -> Vec<Value> {
     if let Some(launch) = read(cwd.join(".claude/launch.json")) {
         return launch["configurations"].as_array().into_iter().flatten().filter(|c| c["runtimeExecutable"].is_string() || c["url"].is_string()).map(|c| {
@@ -80,7 +80,7 @@ pub fn found(cwd: &Path) -> Vec<Value> {
     ["dev", "start", "serve"].iter().filter(|name| package["scripts"][**name].is_string()).take(1).map(|name| json!({ "name": name, "command": runner, "args": ["run", name] })).collect()
 }
 
-/// `"autoVerify": false` di launch.json mematikan pemeriksaan otomatis untuk proyek ini.
+/// `"autoVerify": false` in launch.json turns off checking by itself for this project.
 pub fn verifies(cwd: &Path) -> bool {
     read(cwd.join(".claude/launch.json")).is_none_or(|launch| launch["autoVerify"] != false) && !found(cwd).is_empty()
 }
@@ -91,7 +91,7 @@ pub fn dev_servers(servers: State<'_, Servers>, cwd: PathBuf) -> Value {
     json!({ "found": found(&cwd), "running": running })
 }
 
-/// Alamat lokal pertama di satu baris keluaran.
+/// The first local address in one line of output.
 fn address(line: &str) -> Option<String> {
     let start = line.find("http://").or_else(|| line.find("https://"))?;
     let url: String = line[start..].chars().take_while(|c| !c.is_whitespace() && !"\"'`<>)]},".contains(*c) || *c == ']' && line[start..].contains("[::")).collect();
@@ -100,7 +100,7 @@ fn address(line: &str) -> Option<String> {
     Some(if ["0.0.0.0", "[::]", "[::1]"].contains(&host) { url.replacen(host, "localhost", 1) } else { url }.trim_end_matches('.').to_owned())
 }
 
-/// Tanpa warna dan pengendali terminal.
+/// Without colors and terminal control codes.
 fn clean(line: &str) -> String {
     let mut out = String::new();
     let mut chars = line.chars();
@@ -150,7 +150,7 @@ impl Servers {
     }
 }
 
-/// `npm run dev` menjalankan proses lain di bawahnya, jadi seluruh pohonnya yang dihentikan.
+/// `npm run dev` starts other processes below it, so the whole tree is stopped.
 async fn kill(pid: u32, group: Option<(Place, u32)>) {
     if let Some((place, group)) = group {
         let _ = place.shell(&format!("kill -- -{group}"), &[], 10).await;
@@ -170,7 +170,7 @@ pub async fn start_dev_server(app: AppHandle, servers: State<'_, Servers>, cwd: 
     }
     let Some(program) = wanted["command"].as_str() else { return Ok(json!({ "name": name, "url": wanted["url"], "folder": cwd })) };
     let args: Vec<_> = wanted["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned).or_else(|| a.is_number().then(|| a.to_string()))).collect();
-    // `npm` dan kawan-kawannya di Windows adalah berkas .cmd, yang hanya dikenali lewat cmd.
+    // `npm` and its relatives are .cmd files on Windows, which only cmd recognizes.
     let place = Place::of(&cwd);
     let mut command = if place.remote() {
         let inner = wanted["cwd"].as_str().map_or(cwd.clone(), |sub| cwd.join(sub));
@@ -206,7 +206,7 @@ pub async fn start_dev_server(app: AppHandle, servers: State<'_, Servers>, cwd: 
     if let Some(err) = child.stderr.take() {
         servers.hear(&app, id, err);
     }
-    // Sebagian server tidak menulis alamatnya, tapi portnya sudah disebut di launch.json.
+    // Some servers do not print their address, but launch.json already names the port.
     if let Some(port) = wanted["port"].as_u64() {
         let (this, app) = (servers.inner().clone(), app.clone());
         tauri::async_runtime::spawn(async move {

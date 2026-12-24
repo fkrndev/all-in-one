@@ -1,5 +1,5 @@
-//! Catatan percakapan milik aplikasi. Format berkas sesi Claude sendiri bersifat internal dan bisa berubah
-//! kapan saja, jadi yang dibaca kembali hanya catatan ini. Isinya selalu ditambah, tidak pernah ditimpa.
+//! The app's own record of conversations. The format of Claude's session files is internal and can change
+//! at any time, so only this record is ever read back. It is only added to, never overwritten.
 
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
@@ -16,7 +16,7 @@ fn text(e: impl std::fmt::Display) -> String {
     format!("Could not use the saved conversation: {e}")
 }
 
-/// ID sesi dipakai sebagai nama berkas, jadi hanya huruf, angka, dan tanda hubung.
+/// Session IDs are used as file names, so only letters, digits and hyphens are allowed.
 fn checked(id: &str) -> Outcome<&str> {
     if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { Ok(id) } else { Err(format!("Invalid session: {id}")) }
 }
@@ -32,7 +32,7 @@ impl Store {
         Ok(self.0.join(format!("{}.{extension}", checked(id)?)))
     }
 
-    /// Keterangan semua sesi. Berkas yang rusak dilewati, bukan menggagalkan semuanya.
+    /// What is known about every session. A damaged file is skipped instead of failing all of them.
     pub fn list(&self) -> Vec<Value> {
         let Ok(entries) = fs::read_dir(&self.0) else { return Vec::new() };
         entries
@@ -48,7 +48,7 @@ impl Store {
         serde_json::from_slice(&data).map_err(text)
     }
 
-    /// Mengganti keterangan sesi. Ditulis ke berkas sementara dulu, supaya tidak rusak kalau terputus di tengah.
+    /// Replaces what is known about a session. Written to a temporary file first, so an interruption cannot damage it.
     pub fn describe(&self, id: &str, mut about: Value) -> Outcome<()> {
         about["id"] = id.into();
         about["updatedAt"] = now().into();
@@ -59,7 +59,7 @@ impl Store {
         self.append_all(id, std::slice::from_ref(update))
     }
 
-    /// Beberapa bagian sekaligus dalam satu tulisan, supaya tidak tersimpan separuh.
+    /// Several parts in one write, so that never only half of them are saved.
     pub fn append_all(&self, id: &str, updates: &[Value]) -> Outcome<()> {
         let at = now();
         let lines: String = updates.iter().map(|update| format!("{}\n", json!({ "at": at, "update": update }))).collect();
@@ -67,7 +67,7 @@ impl Store {
         file.write_all(lines.as_bytes()).map_err(text)
     }
 
-    /// Semua bagian percakapan, dari yang terlama. Baris terakhir bisa terpotong kalau komputer mati mendadak.
+    /// All parts of a conversation, oldest first. The last line can be cut short if the computer lost power.
     pub fn read(&self, id: &str) -> Outcome<Vec<Value>> {
         let Ok(file) = File::open(self.file(id, "jsonl")?) else { return Ok(Vec::new()) };
         Ok(BufReader::new(file)
@@ -97,7 +97,7 @@ fn write_whole(path: &Path, data: &[u8]) -> std::io::Result<()> {
     fs::rename(draft, path)
 }
 
-/// Waktu UTC dalam bentuk ISO 8601, supaya bisa diurutkan bersama waktu dari Devin.
+/// UTC time in ISO 8601, so that it sorts together with the times Devin gives.
 pub fn now() -> String {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     iso(since.as_secs(), since.subsec_millis())
@@ -105,7 +105,7 @@ pub fn now() -> String {
 
 fn iso(seconds: u64, millis: u32) -> String {
     let (days, rest) = ((seconds / 86_400) as i64, seconds % 86_400);
-    // Algoritma "civil from days" dari Howard Hinnant.
+    // Howard Hinnant's "civil from days" algorithm.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

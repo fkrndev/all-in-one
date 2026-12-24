@@ -1,4 +1,4 @@
-// Daftar sesi per folder.
+// The list of sessions per folder.
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu } from './ui.js';
@@ -9,7 +9,7 @@ const LIMIT = 10;
 export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 const PINNED = '*pinned';
-/** Tanda sematan dan arsip melekat pada percakapannya, walaupun agent-nya berganti. */
+/** Pins and the archive belong to the conversation, even when its agent changes. */
 export const markOf = (s) => s.link?.id ?? s.id;
 
 export function sidebar({ node, filter, select, beside, create, actions, marked }) {
@@ -17,7 +17,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
   let shown = '', only = localStorage.getItem('only') ?? 'all', last = '';
   let recent = localStorage.getItem('folders-by') === 'recent', archive = false;
 
-  /** Tombol All / Devin / Claude di atas daftar. */
+  /** The All / Devin / Claude buttons above the list. */
   function choose(id, redraw) {
     only = id;
     localStorage.setItem('only', id);
@@ -35,7 +35,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
 
   const state = (s) => (s.asks.size ? 'asks' : s.busy ? 'busy' : s.unread ? 'unread' : '');
   const TITLE = { asks: 'Waiting for your permission', busy: 'Working', unread: 'Finished' };
-  // Yang sedang bekerja ditandai cahaya yang mengelilingi kotaknya, bukan titik.
+  // Working sessions are marked by a light that travels around their box, not by a dot.
   const dot = (kind) => (kind && kind !== 'busy' ? [el('span', { className: `dot ${kind}`, title: TITLE[kind] })] : []);
 
   const orbit = (on) => (on ? [el('i', { className: 'orbit', ariaHidden: 'true' }, el('b'))] : []);
@@ -46,7 +46,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
   }
 
   function draw(sessions, current, second = null) {
-    // Sesi yang baru dibuka tidak boleh tersembunyi oleh filter yang masih menyala.
+    // A session just opened must not be hidden by a filter that is still on.
     const now = current && !current.empty ? current.id : '';
     if (now && now !== last && only !== 'all' && !agentsOf(current).some((a) => a.id === only)) { only = 'all'; localStorage.setItem('only', only); }
     last = now;
@@ -54,7 +54,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
     for (const s of sessions) {
       if (s.empty || archived.has(markOf(s)) !== archive || (only !== 'all' && !agentsOf(s).some((a) => a.id === only))) continue;
       if (!archive && pinned.has(markOf(s))) { top.list.push(s); continue; }
-      // Sesi di worktree tetap berkumpul dengan proyek asalnya.
+      // Sessions in a worktree stay together with their project.
       const key = s.home.toLowerCase();
       if (!groups.has(key)) groups.set(key, { key, cwd: s.home, list: [] });
       groups.get(key).list.push(s);
@@ -63,7 +63,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
     for (const g of [top, ...groups.values()]) g.list.sort(newest);
     const sorted = [...groups.values()].sort((a, b) => (recent && newest(a.list[0], b.list[0])) || byName(a, b));
     if (top.list.length) sorted.unshift(top);
-    // Digambar ulang hanya saat isinya berubah, supaya menu yang terbuka tidak kehilangan jangkarnya.
+    // Only drawn again when its content changes, so an open menu does not lose what it is attached to.
     const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch, s.outside])]), current?.id, second?.id, only, recent, archive]);
     if (key === shown) return;
     shown = key;
@@ -72,7 +72,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
     if (!sorted.length && archive) return node.replaceChildren(el('p', { className: 'none', textContent: 'No archived sessions.' }));
     if (!sorted.length && only !== 'all') return node.replaceChildren(el('p', { className: 'none', textContent: `No ${agents[only].name} sessions yet.` }));
     node.replaceChildren(...sorted.map((g) => {
-      // Yang disematkan selalu terlihat; itulah gunanya.
+      // Pinned sessions are always visible; that is the point of them.
       const pins = g === top, open = pins || archive || opened.has(g.key), rows = open ? (pins || full.has(g.key) ? g.list : g.list.slice(0, LIMIT)) : [];
       const worst = ['asks', 'busy', 'unread'].find((k) => g.list.some((s) => state(s) === k));
       const head = pins ? el('div', { className: 'group' }, el('span', { className: 'name', title: 'Pinned', textContent: 'Pinned' })) : el('div', { className: 'group', ariaBusy: String(!open && worst === 'busy') },

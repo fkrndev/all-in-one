@@ -1,7 +1,7 @@
-//! Peta kode: server MCP `codebase-memory-mcp` (MIT) yang disertakan di setiap sesi, supaya agent bisa mencari di proyek
-//! besar tanpa membaca file satu per satu. Agent sendiri yang memutuskan kapan memakainya.
-//! Pemasang resminya tidak dipakai, karena ia mengubah pengaturan semua agent di komputer. Di sini programnya hanya
-//! diunduh sekali, dicocokkan dengan checksum di bawah, lalu disebut saat sesi dibuka.
+//! Code map: the MCP server `codebase-memory-mcp` (MIT), included in every session, so that agents can search a large
+//! project without reading file after file. The agent decides when to use it.
+//! Its official installer is not used, because it changes the settings of every agent on the computer. Here the program is only
+//! downloaded once, checked against the checksum below, and named when a session starts.
 
 use crate::download::{self, Archive};
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ const ARCHIVE: Archive = Archive {
 };
 const PROGRAM: &str = "codebase-memory-mcp.exe";
 pub const SERVER: &str = "code-map";
-/// Hanya membaca, atau hanya menulis ke indeksnya sendiri, jadi tidak perlu ditanyakan setiap kali.
+/// Only read, or only write to its own index, so there is no need to ask every time.
 pub const HARMLESS: [&str; 13] = [
     "index_repository", "index_status", "list_projects", "search_graph", "search_code", "query_graph", "trace_path",
     "get_code_snippet", "get_file_outline", "get_graph_schema", "get_architecture", "check_index_coverage", "detect_changes",
@@ -54,7 +54,7 @@ fn program(app: &AppHandle) -> Result<PathBuf, String> {
     }
 }
 
-/// Indeks dan pertemuan prosesnya di folder aplikasi ini, supaya tidak bercampur dengan pemasangan lain.
+/// The index and its process rendezvous live in this app's folder, so they do not mix with another installation.
 fn environment(app: &AppHandle) -> Result<Vec<(&'static str, String)>, String> {
     let home = data(app)?.join("code-map");
     let cache = home.join("indexes");
@@ -65,12 +65,12 @@ fn environment(app: &AppHandle) -> Result<Vec<(&'static str, String)>, String> {
     Ok(vec![
         ("CBM_CACHE_DIR", cache.display().to_string()),
         ("CBM_RUNTIME_DIR", runtime.display().to_string()),
-        // Mengindeks proyek besar bisa memakan lebih dari 1 GB kalau dibiarkan.
+        // Indexing a large project can take more than 1 GB when nothing limits it.
         ("CBM_MEM_BUDGET_MB", "1024".to_owned()),
     ])
 }
 
-/// Program dan lingkungannya, kalau dinyalakan dan sudah terpasang.
+/// The program and its environment, when it is on and installed.
 pub fn ready(app: &AppHandle) -> Option<(PathBuf, Vec<(&'static str, String)>)> {
     let program = program(app).ok().filter(|path| path.is_file())?;
     app.state::<CodeMap>().on.load(Ordering::Relaxed).then(|| environment(app).ok()).flatten().map(|environment| (program, environment))
@@ -88,7 +88,7 @@ fn report(app: &AppHandle) -> Value {
     json!({ "on": map.on.load(Ordering::Relaxed), "status": status, "error": error, "harmless": HARMLESS })
 }
 
-/// Menyalakan atau mematikan, dan mengunduh programnya di latar kalau belum ada. Berlaku untuk sesi yang dibuka sesudahnya.
+/// Turns it on or off, and downloads the program in the background if needed. Applies to sessions opened afterwards.
 #[tauri::command]
 pub fn code_map(app: AppHandle, map: State<'_, CodeMap>, on: Option<bool>) -> Value {
     if let Some(on) = on {
@@ -114,7 +114,7 @@ async fn install(app: &AppHandle) -> Result<(), String> {
     }
     let place = folder(app)?;
     download::install(&ARCHIVE, &place).await?;
-    // Batas supaya indeks tidak menghabiskan disk. Kalau gagal, bawaannya tetap bisa dipakai.
+    // A limit, so the index cannot fill the disk. If this fails, the default still works.
     for (name, value) in [("index_min_free_disk_mb", "4096"), ("index_cache_max_mb", "8192")] {
         if let Err(e) = configure(&place.join(PROGRAM), &environment(app)?, name, value).await {
             eprintln!("code map: {name}: {e}");

@@ -1,4 +1,4 @@
-// Berlaku juga untuk build percobaan, supaya tidak ada jendela terminal yang ikut terbuka.
+// Also for trial builds, so no terminal window opens alongside.
 #![windows_subsystem = "windows"]
 
 mod agenda;
@@ -44,7 +44,7 @@ use tokio::sync::Mutex;
 
 type Answer = Result<Value, String>;
 
-/// Riwayat yang sedang dibaca untuk sesi gabungan, jadi tidak dikirim ke tampilan.
+/// History being read for a combined session, which is therefore not sent to the interface.
 type Captures = Arc<std::sync::Mutex<HashMap<String, Vec<Value>>>>;
 
 #[derive(Default)]
@@ -56,7 +56,7 @@ struct Devin {
     homes: std::sync::Mutex<HashMap<String, Place>>,
 }
 
-/// Bagian percakapan, bukan daftar perintah, pilihan, atau pemakaian.
+/// A part of the conversation, not a list of commands, choices or usage.
 fn is_conversation(params: &Value) -> bool {
     matches!(
         params["update"]["sessionUpdate"].as_str(),
@@ -65,7 +65,7 @@ fn is_conversation(params: &Value) -> bool {
 }
 
 impl Devin {
-    /// Sambungan yang hidup; Devin dijalankan kalau belum ada atau sudah berhenti.
+    /// The live connection; Devin is started when there is none or it has stopped.
     async fn client(&self, app: &AppHandle, place: &Place) -> Result<Client, String> {
         let key = place.key();
         let mut agents = self.agents.lock().await;
@@ -83,14 +83,14 @@ impl Devin {
             command.args(ARGS);
             command
         };
-        // `in-process`: Devin berhenti bersama aplikasi, tanpa daemon yang tertinggal.
+        // `in-process`: Devin stops together with the app, and leaves no daemon behind.
         let agent = Agent::start(command, move |event| {
             let _ = match event {
                 Event::Update(mut params) => {
                     let mut captures = captures.lock().unwrap();
                     match params["sessionId"].as_str().and_then(|id| captures.get_mut(id)) {
                         Some(history) if is_conversation(&params) => {
-                            // Obrolan samping bukan bagian percakapan utama.
+                            // A side chat is not part of the main conversation.
                             if params["_meta"]["cognition.ai/chain"] != "side" {
                                 history.push(params["update"].take());
                             }
@@ -101,7 +101,7 @@ impl Devin {
                 }
                 Event::Permission { id, params } => app.emit("permission", json!({ "id": id, "params": params })),
                 Event::Question { id, params } => app.emit("question", json!({ "id": id, "params": params })),
-                // Hanya yang dipakai tampilan; sisanya cukup sering dan tidak berguna di sini.
+                // Only what the interface uses; the rest is frequent and of no use here.
                 Event::Notice { name, params } if name.starts_with("mcp/") || name.starts_with("revert/") => app.emit("notice", json!({ "name": name, "params": params })),
                 Event::Notice { .. } => Ok(()),
                 Event::Closed => app.emit("closed", json!({ "devin": label })),
@@ -135,7 +135,7 @@ impl Devin {
         }
     }
 
-    /// Riwayat satu sesi beserta jawaban `session/load`. Sesinya sekaligus siap dipakai.
+    /// The history of one session with the answer to `session/load`. The session is ready to use afterwards.
     async fn replay(&self, app: &AppHandle, session: &str, cwd: &Value, folders: &Value) -> Result<(Vec<Value>, Value), String> {
         self.captures.lock().unwrap().insert(session.to_owned(), Vec::new());
         let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers::for_devin(app, cwd.as_str().unwrap_or_default(), session, false).await, "additionalDirectories": folders });
@@ -178,7 +178,7 @@ impl Devin {
     }
 }
 
-/// `AIO_DEVIN`, lalu lokasi pemasangan bawaan, lalu PATH.
+/// `AIO_DEVIN`, then the default install location, then PATH.
 fn program() -> PathBuf {
     if let Some(path) = std::env::var_os("AIO_DEVIN") {
         return path.into();
@@ -189,7 +189,7 @@ fn program() -> PathBuf {
         .unwrap_or_else(|| "devin".into())
 }
 
-/// Folder dari baris perintah: `all-in-one-code.exe D:\proyek`.
+/// The folder from the command line: `all-in-one-code.exe D:\project`.
 #[tauri::command]
 fn initial_folder() -> Option<String> {
     let path = std::fs::canonicalize(std::env::args_os().nth(1)?).ok().filter(|p| p.is_dir())?;
@@ -215,7 +215,7 @@ async fn pick_files(app: AppHandle) -> Vec<String> {
     rx.await.ok().flatten().unwrap_or_default().iter().map(|f| f.to_string()).collect()
 }
 
-/// Tautan berasal dari jawaban model, jadi hanya alamat web yang dibuka.
+/// Links come from the model's answers, so only web addresses are opened.
 #[tauri::command]
 fn open_url(app: AppHandle, url: String) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -230,7 +230,7 @@ async fn list_sessions(app: AppHandle, devin: State<'_, Devin>, place: Option<St
     let place = place.map_or(Place::Here, Place::of);
     let (mut all, mut params) = (Vec::new(), json!({}));
     let client = devin.client(&app, &place).await?;
-    // Batas halaman hanya pengaman kalau kursornya berputar-putar.
+    // The page limit is only a safeguard against a cursor that goes in circles.
     for _ in 0..40 {
         let mut page = client.request("session/list", params).await.map_err(|e| e.to_string())?;
         if let Value::Array(mut sessions) = page["sessions"].take() {
@@ -251,7 +251,7 @@ async fn list_sessions(app: AppHandle, devin: State<'_, Devin>, place: Option<St
     Ok(all)
 }
 
-/// Menutup proses Claude yang lama menganggur. Pesan berikutnya membukanya lagi dan melanjutkan percakapan yang sama.
+/// Closes a Claude process that has long been idle. The next message opens it again and continues the same conversation.
 #[tauri::command]
 async fn claude_sleep(claude: State<'_, Sessions>, session: String) -> Result<(), String> {
     claude.close(own(&session).ok_or("Not a Claude session")?).await;
@@ -274,7 +274,7 @@ fn session_home(devin: State<'_, Devin>, session: String, cwd: String) {
     devin.settle(&session, &Place::of(cwd));
 }
 
-/// Perintah login resmi agent, untuk dijalankan pengguna di panel terminal. Aplikasi ini tidak ikut campur dalam login-nya.
+/// The agent's official sign-in command, for the user to run in the terminal panel. This app takes no part in signing in.
 #[tauri::command]
 fn sign_in_command(agent: String, cwd: Option<String>) -> String {
     // The terminal panel already runs in that place.
@@ -285,7 +285,7 @@ fn sign_in_command(agent: String, cwd: Option<String>) -> String {
     format!("& '{}' auth login", program.display().to_string().replace('\'', "''"))
 }
 
-/// Versi CLI yang terpasang, misalnya "3000.17.16".
+/// The installed CLI version, for example "3000.17.16".
 #[tauri::command]
 async fn agent_version(agent: String) -> Result<Option<String>, String> {
     let program = if agent == "claude" { claude_sessions::program() } else { program() };
@@ -293,21 +293,21 @@ async fn agent_version(agent: String) -> Result<Option<String>, String> {
     Ok(text.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit()) && word.contains('.')).map(str::to_owned))
 }
 
-/// Perintah update resmi agent, untuk dijalankan pengguna di panel terminal.
+/// The agent's official update command, for the user to run in the terminal panel.
 #[tauri::command]
 fn update_command(agent: String) -> String {
     let program = if agent == "claude" { claude_sessions::program() } else { program() };
     format!("& '{}' update", program.display().to_string().replace('\'', "''"))
 }
 
-/// Logout lewat perintah resmi CLI-nya. Sesi yang tersimpan tidak ikut terhapus.
+/// Signs out through the CLI's official command. Stored sessions are not deleted.
 #[tauri::command]
 async fn sign_out(agent: String) -> Result<(), String> {
     let program = if agent == "claude" { claude_sessions::program() } else { program() };
     run(program, &["auth", "logout"], 30).await.map(drop)
 }
 
-/// Menghentikan proses agent supaya akun yang baru dipakai saat ia dijalankan lagi.
+/// Stops the agent process, so that a new account is used when it starts again.
 #[tauri::command]
 async fn restart_agent(devin: State<'_, Devin>, claude: State<'_, Sessions>, agent: String) -> Result<(), String> {
     if agent == "claude" {
@@ -318,13 +318,13 @@ async fn restart_agent(devin: State<'_, Devin>, claude: State<'_, Sessions>, age
     Ok(())
 }
 
-/// Akun Claude menurut CLI-nya sendiri; tidak pernah berisi token.
+/// The Claude account according to its own CLI; never contains a token.
 #[tauri::command]
 async fn claude_account(claude: State<'_, Sessions>) -> Answer {
     claude.account().await
 }
 
-/// Permintaan kendali Claude yang dipakai tampilan.
+/// The Claude control requests the interface uses.
 #[tauri::command]
 async fn claude_control(app: AppHandle, claude: State<'_, Sessions>, session: String, request: Value) -> Answer {
     const ALLOWED: [&str; 7] = ["side_question", "get_context_usage", "get_usage", "mcp_status", "mcp_toggle", "mcp_reconnect", "stop_task"];
@@ -335,7 +335,7 @@ async fn claude_control(app: AppHandle, claude: State<'_, Sessions>, session: St
     claude.control(&app, id, request).await
 }
 
-/// Membatalkan pesan atau membuat cabang dari sana.
+/// Undoes a message or branches off from it.
 #[tauri::command]
 async fn claude_revert(app: AppHandle, claude: State<'_, Sessions>, session: String, action: String, step: String) -> Answer {
     if !["preview", "execute", "forkFromStep"].contains(&action.as_str()) {
@@ -355,7 +355,7 @@ async fn claude_mode_changed(app: AppHandle, claude: State<'_, Sessions>, sessio
     Ok(())
 }
 
-/// Menjalankan satu perintah CLI Devin sampai selesai dan mengembalikan teksnya.
+/// Runs one Devin CLI command to the end and returns its text.
 async fn cli(args: &[&str], seconds: u64) -> Result<String, String> {
     run(program(), args, seconds).await
 }
@@ -364,7 +364,7 @@ async fn run(program: PathBuf, args: &[&str], seconds: u64) -> Result<String, St
     run_clean(program, args, seconds, &[]).await
 }
 
-/// Seperti `run`, tanpa variabel lingkungan yang disebut di `without`.
+/// Like `run`, without the environment variables named in `without`.
 async fn run_clean(program: PathBuf, args: &[&str], seconds: u64, without: &[String]) -> Result<String, String> {
     let mut command = tokio::process::Command::new(program);
     without.iter().for_each(|name| {
@@ -458,7 +458,7 @@ async fn set_option(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, S
     devin.request(&app, "session/set_config_option", params).await
 }
 
-/// Fitur khusus Devin di luar ACP, hanya yang dipakai tampilan.
+/// Devin features outside of ACP, only those the interface uses.
 #[tauri::command]
 async fn devin_extra(app: AppHandle, devin: State<'_, Devin>, session: String, name: String, params: Value) -> Answer {
     const ALLOWED: [&str; 9] = [
@@ -473,7 +473,7 @@ async fn devin_extra(app: AppHandle, devin: State<'_, Devin>, session: String, n
     devin.request(&app, &format!("_cognition.ai/{name}"), params).await
 }
 
-/// Selesai saat giliran Devin selesai. `side` berarti obrolan samping yang tidak masuk percakapan utama.
+/// Finishes when Devin's turn does. `side` means a side chat that does not enter the main conversation.
 #[tauri::command]
 async fn prompt(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, combined: State<'_, Combined>, session: String, blocks: Vec<Value>, side: bool, link: Option<String>) -> Answer {
     let note = match &link {
@@ -555,7 +555,7 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Panel yang dilepas ikut tertutup bersama jendela utamanya.
+            // Detached panels close together with the main window.
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 window.app_handle().exit(0);
             }

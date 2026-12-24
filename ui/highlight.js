@@ -1,5 +1,5 @@
-// Pewarna kode kecil. Bukan pengurai bahasa: cukup mengenali komentar, teks, angka, kata kunci, dan nama fungsi.
-// Hasilnya potongan [jenis, teks] yang kalau disambung selalu persis sama dengan masukannya.
+// A small code colorer. Not a parser: recognizing comments, strings, numbers, keywords and function names is enough.
+// The result is pieces of [kind, text] that, joined together, always equal the input exactly.
 
 const words = (text) => new Set(text.split(' '));
 const C = 'if else for while do switch case default break continue return try catch finally throw new delete class extends static public private protected const void this super null true false import package enum interface in is as';
@@ -18,10 +18,10 @@ const LANGS = {
 };
 const EXT = { js: 'js mjs cjs jsx ts tsx mts cts javascript typescript svelte vue', rust: 'rs rust', go: 'go golang', c: 'c h cc cpp cxx hpp cs java kt kts swift scala dart csharp c++ kotlin glsl hlsl', php: 'php', python: 'py pyw python', ruby: 'rb ruby', lua: 'lua luau', sh: 'sh bash zsh shell ps1 psm1 powershell bat cmd dockerfile makefile', sql: 'sql', css: 'css scss less', html: 'html htm xml svg xhtml', json: 'json jsonc json5', conf: 'yml yaml toml ini cfg conf env properties' };
 const BY = new Map(Object.entries(EXT).flatMap(([lang, list]) => list.split(' ').map((x) => [x, lang])));
-/** Lebih besar dari ini, kecepatan lebih penting daripada warna. */
+/** Above this size, speed matters more than color. */
 export const MAX = 200_000;
 
-/** Bahasa dari nama file atau dari label blok kode, atau `null`. */
+/** The language from a file name or the label of a code block, or `null`. */
 export function langOf(name) {
   const base = String(name ?? '').split(/[\\/]/).pop().toLowerCase();
   return BY.get(base.includes('.') ? base.split('.').pop() : base) ?? null;
@@ -44,9 +44,9 @@ function rule(lang) {
     if (o.hash) comment.push('#(?!\\[).*');
     if (o.triple) text.push(`"""[^]*?(?:"""|(?![^]))|'''[^]*?(?:'''|(?![^]))`);
     if (o.back) text.push('`(?:\\\\[^]|[^`\\\\])*`?');
-    // Regex setelah tanda yang tidak mungkin diikuti pembagian.
+    // A regex after a character that cannot be followed by a division.
     if (o.slash) text.push('(?<=(?:^|[=(,:;!&|?{}\\[>]|return)\\s*)/(?![/*\\s])(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\\\n])*\\]|[^/\\\\\\n])+/[a-z]*');
-    // Di Rust, tanda petik tunggal juga dipakai untuk lifetime.
+    // In Rust the single quote is also used for lifetimes.
     text.push(o.char ? `b?r?#*"(?:\\\\[^]|[^"\\\\])*"?#*|'(?:\\\\.[^']*|[^'\\\\\\n])'` : STR);
     const extra = [o.dollar ? '(?<prop>\\$\\{?[\\w:?!@#*]+\\}?)|' : '', o.at ? '(?<type>@[\\w.]+)|' : '', o.pre ? '(?<type>^\\s*#\\w+)|' : ''].join('');
     made.set(lang, new RegExp(`(?<com>${comment.join('|')})|(?<str>${text.join('|')})|${extra}(?<num>${NUM})|(?<word>[A-Za-z_][\\w]*!?)`, 'gm'));
@@ -72,7 +72,7 @@ export function tokens(text, lang) {
   return out;
 }
 
-/** Potongan per baris, supaya komentar panjang tetap berwarna di semua barisnya. */
+/** Pieces per line, so that a long comment stays colored on all of its lines. */
 export function lines(text, lang) {
   const out = [[]];
   for (const [kind, part] of tokens(text, lang)) part.split('\n').forEach((piece, i) => { if (i) out.push([]); if (piece) out.at(-1).push([kind, piece]); });
@@ -80,5 +80,5 @@ export function lines(text, lang) {
 }
 
 const node = ([kind, part]) => { if (!kind) return part; const n = document.createElement('span'); n.className = `t-${kind}`; n.textContent = part; return n; };
-/** Simpul DOM untuk satu daftar potongan; isinya selalu teks, tidak pernah HTML. */
+/** DOM nodes for one list of pieces; the content is always text, never HTML. */
 export const paint = (list) => list.map(node);

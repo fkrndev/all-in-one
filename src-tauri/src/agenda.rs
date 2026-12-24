@@ -1,4 +1,4 @@
-//! Alat untuk mengusulkan tugas terjadwal. Agent hanya mengusulkan: pengguna yang melihat, mengubah, dan menyimpannya.
+//! Tools for proposing scheduled tasks. Agents only propose: the user sees, changes and saves them.
 
 use crate::relay::tool;
 use serde_json::{Value, json};

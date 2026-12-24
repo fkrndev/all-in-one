@@ -41,7 +41,7 @@ fn streamed_text_shows_once_but_is_recorded_whole() {
     let shown: Vec<_> = updates(&outs).iter().map(|u| u["content"]["text"].as_str().unwrap().to_owned()).collect();
     assert_eq!(shown, ["Ha", "lo"]);
     assert_eq!(records(&outs)[0]["content"]["text"], "Halo");
-    // Tanpa aliran, pesan utuhnya yang ditampilkan.
+    // Without streaming, the complete message is shown.
     let outs = t.feed(says("m2", None, json!([{ "type": "text", "text": "Utuh" }])));
     assert_eq!(updates(&outs)[0]["content"]["text"], "Utuh");
 }
@@ -188,7 +188,7 @@ fn arguments_only_carry_real_choices() {
     assert!(old.contains("--resume u") && old.contains("--effort high") && old.contains("--permission-mode plan"));
 }
 
-/// Bentuk pesannya disalin dari Claude Code 2.1.357 yang asli.
+/// The messages have the shape of real Claude Code 2.1.357 output.
 #[test]
 fn an_awaited_subagent_reports_once_without_internal_notes() {
     let mut t = Translator::new("s");
@@ -212,7 +212,7 @@ fn a_subscription_login_wins_over_keys_in_the_environment() {
     let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
     let all = names(&["PATH", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]);
     assert_eq!(pick_unwanted(&all, true), names(&["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]));
-    // Tanpa login langganan, kunci milik pengguna tetap boleh dipakai.
+    // Without a subscription sign-in, the user's own key may still be used.
     assert!(pick_unwanted(&all, false).is_empty());
     let inside = names(&["CLAUDE_CODE_IN_CLAUDES_TERMINAL", "CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
     assert_eq!(pick_unwanted(&inside, false), names(&["CLAUDE_CODE_IN_CLAUDES_TERMINAL", "ANTHROPIC_BASE_URL"]));
@@ -225,7 +225,7 @@ fn continuing_from_a_point_and_forking_use_the_official_flags() {
     assert!(back.contains("--resume s --resume-session-at leaf") && !back.contains("--fork-session"), "{back}");
     let fork = list(&Options { id: "n".into(), from: Some("s".into()), at: Some("leaf".into()), ..Options::default() });
     assert!(fork.contains("--resume s --resume-session-at leaf --session-id n --fork-session"), "{fork}");
-    // Tidak ada yang bisa dipotong di sesi baru.
+    // A new session has nothing to cut.
     assert!(!list(&Options { id: "s".into(), at: Some("leaf".into()), ..Options::default() }).contains("--resume"));
 }
 

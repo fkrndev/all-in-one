@@ -1,4 +1,4 @@
-// Menjalankan all-in-one-code.exe dan mengendalikan jendelanya lewat port debug WebView2.
+// Runs all-in-one-code.exe and controls its window through WebView2's debugging port.
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 export async function launch(exe, folder, dir, env = {}) {
@@ -10,7 +10,7 @@ export async function launch(exe, folder, dir, env = {}) {
     await new Promise((r) => setTimeout(r, 250));
     page = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((p) => p.type === 'page')).catch(() => {});
   }
-  if (!page) throw new Error('jendela tidak muncul');
+  if (!page) throw new Error('the window did not appear');
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((r) => (ws.onopen = r));
   let id = 0; const wait = new Map(); const errors = [];
@@ -22,7 +22,7 @@ export async function launch(exe, folder, dir, env = {}) {
   };
   const cdp = (method, params = {}) => new Promise((r) => { const i = ++id; wait.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
   await cdp('Runtime.enable'); await cdp('Log.enable'); await cdp('Page.enable');
-  // Jendelanya tidak pernah mendapat fokus sungguhan, jadi aplikasinya diberi tahu sebaliknya, kecuali tesnya mengatakan lain.
+  // The window never really gets the focus, so the app is told otherwise, unless a test says so.
   await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
   await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('readystatechange', () => { const t = window.__TAURI_INTERNALS__; if (document.readyState !== 'interactive' || !t) return; const old = t.invoke; t.invoke = (c, a, o) => (c === 'plugin:window|is_focused' ? Promise.resolve(window.fokusTes ?? true) : old(c, a, o)); });` });
   await cdp('Runtime.evaluate', { expression: `window.dispatchEvent(new PointerEvent('pointermove', { movementX: 5 }))` });

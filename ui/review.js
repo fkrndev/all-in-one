@@ -1,12 +1,12 @@
-// Code review: agent yang belum melihat percakapannya memeriksa perubahan, lalu temuannya menjadi kartu di percakapan dan
-// catatan di baris diff.
+// Code review: an agent that has not seen the conversation checks the changes, and its findings become a card in the conversation and
+// notes at the lines of the diff.
 import { diffLines, el, markdown } from './render.js';
 import { icon } from './icons.js';
 
 const MOST = 80_000;
 const LEVEL = { high: 'Likely bug', medium: 'Worth checking', low: 'Minor' };
 
-/** Satu file sebagai diff dengan nomor baris barunya, supaya temuannya menunjuk ke baris yang benar. */
+/** One file as a diff with its new line numbers, so that findings point to the right line. */
 export function numbered(before, after) {
   const clean = (t) => t.replace(/\r\n/g, '\n').replace(/\n$/, '');
   let now = 0;
@@ -32,7 +32,7 @@ Answer with only a JSON array in a \`\`\`json block, most serious first, at most
 ${shown.map((f) => `=== ${f.path} (${f.kind})\n${f.text}`).join('\n\n')}${left.length ? `\n\nAlso changed, but too large to include. Read them yourself:\n${left.map((f) => `- ${f.path} (${f.kind})`).join('\n')}` : ''}`;
 }
 
-/** Temuan dari jawaban agent, atau `null` kalau bentuknya tidak dikenali. */
+/** The findings in the agent's answer, or `null` when it has an unknown shape. */
 export function parse(reply, files) {
   const blocks = [...reply.matchAll(/```(?:json)?\s*\n([^]*?)```/g)].map((m) => m[1]), from = reply.indexOf('['), whole = from < 0 ? [] : [reply.slice(from, reply.lastIndexOf(']') + 1)];
   for (const text of [...blocks.reverse(), ...whole]) {
@@ -50,7 +50,7 @@ export function parse(reply, files) {
 
 export const fixText = (list, who) => `${who} reviewed your changes and reported ${list.length === 1 ? 'this problem' : 'these problems'}. Check whether each one is real, and fix the ones that are. Tell me briefly which ones you did not change, and why.\n\n${list.map((f, i) => `${i + 1}. \`${f.path}\`${f.line ? ` line ${f.line}` : ''}: ${f.title}${f.detail ? `\n   ${f.detail.replace(/\n/g, '\n   ')}` : ''}`).join('\n')}`;
 
-/** Baris tempat temuannya sekarang: bisa bergeser karena temuan lain sudah diperbaiki. */
+/** The line a finding is at now: it can move when other findings were fixed. */
 export function anchor(finding, lines) {
   if (!finding.line) return null;
   if (!finding.code?.trim() || lines[finding.line - 1] === finding.code) return finding.line;
@@ -62,10 +62,10 @@ const button = (text, onclick, className = '') => el('button', { type: 'button',
 const STATE = { sent: 'Sent to be fixed', dismissed: 'Dismissed' };
 export const actionsOf = (review, f, { fix, change }) => (f.state === 'open' ? [button('Dismiss', () => { f.state = 'dismissed'; change(review); }), button('Fix this', () => fix(review, [f]))] : [el('small', { textContent: STATE[f.state] })]);
 
-/** Temuan di dalam diff. */
+/** A finding within the diff. */
 export const inline = (review, f, does) => el('div', { className: `finding ${f.level}`, tabIndex: -1 }, el('strong', { textContent: f.title }), el('div', { className: 'about' }, ...markdown(f.detail)), el('div', { className: 'buttons' }, el('small', { textContent: `${LEVEL[f.level]} · ${review.who}` }), ...actionsOf(review, f, does)));
 
-/** Kartu di percakapan. Digambar ulang di tempat yang sama setiap kali keadaannya berubah. */
+/** The card in the conversation. Drawn again in the same place whenever its state changes. */
 export function card(review, does) {
   const node = el('div', { className: 'ask review', role: 'group' });
   review.paint = () => {

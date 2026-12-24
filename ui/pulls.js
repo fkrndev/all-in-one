@@ -1,8 +1,8 @@
-// Mengikuti pull request sebuah sesi: memperbaiki yang gagal, dan mengarsipkan sesinya setelah selesai.
+// Follows a session's pull request: fixes what fails, and archives the session when it is done.
 
 const ROUNDS = 5;
 
-/** Yang perlu dikerjakan sekarang, atau `null`. Pemeriksaan ditunggu selesai semua, supaya diperbaiki sekaligus. */
+/** What needs work now, or `null`. Checks are awaited until all have finished, so they are fixed together. */
 export function trouble(pr, comments, watch) {
   const failed = pr.checks.some((c) => c.result === 'running') ? [] : pr.checks.filter((c) => c.result === 'failed'), conflict = pr.mergeable === 'CONFLICTING', fresh = comments.filter((c) => !(watch.seen ?? []).includes(c.id));
   const key = failed.length || conflict ? `${pr.headRefOid}:${conflict ? 'conflict' : ''}:${failed.map((c) => c.name).sort().join()}` : null;
@@ -21,8 +21,8 @@ export function fixRequest(pr, { failed, conflict, comments }) {
 }
 
 /**
- * `invoke` memanggil sisi Rust, `store` catatan yang bertahan, `find(mark)` sesinya. `send(s, text)` mengirim pesan ke agent,
- * `tell(s, text, important)` memberi tahu pengguna.
+ * `invoke` calls the Rust side, `store` holds notes that last, `find(mark)` the session. `send(s, text)` messages the agent,
+ * `tell(s, text, important)` informs the user.
  */
 export function pullWatch({ invoke, store, find, resting, send, tell, archive, archives, changed, every = 60_000 }) {
   const all = () => store.get('autofix', {}), put = (mark, watch) => { const next = all(); if (watch) next[mark] = watch; else delete next[mark]; store.set('autofix', next); };
@@ -39,7 +39,7 @@ export function pullWatch({ invoke, store, find, resting, send, tell, archive, a
     const comments = await invoke('pr_comments', { cwd: s.cwd, number: watch.number, since: watch.since }).catch(() => []), what = trouble(pr, comments, watch);
     if (!what) { if (pr.checks.length && pr.checks.every((c) => c.result === 'passed') && watch.rounds) put(mark, { ...watch, rounds: 0 }); return; }
     const { branch } = await invoke('git_state', { cwd: s.cwd });
-    // Selama menunggu tadi, pengguna bisa saja mematikannya atau mengirim pesan.
+    // During that wait the user may have turned it off or sent a message.
     if (!all()[mark] || !resting(s)) return;
     if (branch !== pr.headRefName) { if (!watch.away) { put(mark, { ...watch, away: true }); tell(s, `Auto-fix is waiting: pull request #${pr.number} is on ${pr.headRefName}, but this folder is on ${branch ?? 'no branch'}.`); } return; }
     const rounds = (watch.rounds ?? 0) + (what.failed.length || what.conflict ? 1 : 0);

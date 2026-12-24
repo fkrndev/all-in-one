@@ -1,9 +1,9 @@
-// Suara dan notifikasi saat agent butuh pengguna atau selesai bekerja.
+// Sounds and notifications when an agent needs the user or is done.
 import { play } from './sounds.js';
 
 const { invoke } = window.__TAURI__.core;
 
-/** Apakah jawaban terakhir agent berakhir dengan pertanyaan untuk pengguna. */
+/** Whether the agent's last answer ends with a question for the user. */
 export function asksUser(text) {
   const last = text.replace(/```[^]*?```|`[^`]*`|https?:\/\/\S+/g, '').trim().split(/\n\s*\n/).pop() ?? '';
   return /\?[\s"'”’)*_`]*$/.test(last) || /\?/.test(last.split('\n').pop());
@@ -11,15 +11,15 @@ export function asksUser(text) {
 
 export function alarm({ setting, failed, present }) {
   let sound = null, playing = null, ringing = false;
-  // Sesi yang masih menunggu pengguna; alarm berbunyi selama daftar ini berisi dan All in One Code tidak dilihat.
+  // Sessions still waiting for the user; the alarm rings while this list is not empty and nobody looks at All in One Code.
   const waiting = new Set();
 
-  /** Memutar satu suara, menggantikan yang sedang berbunyi. Hasilnya panjang suaranya dalam detik. */
+  /** Plays one sound, replacing the one that is playing. The result is its length in seconds. */
   async function sing(kind, id = setting(kind)) {
     sound ??= new AudioContext();
     playing?.stop();
     playing = null;
-    // Tanpa menunggu, awal nada pertama terpotong saat perangkat suara baru dibangunkan.
+    // Without a pause, the start of the first note is cut off while the sound device wakes up.
     await sound.resume();
     const now = await play(sound, kind, id, setting('volume'));
     playing?.stop();
@@ -41,25 +41,25 @@ export function alarm({ setting, failed, present }) {
   }
 
   return {
-    /** Agent tidak bisa lanjut tanpa pengguna: bunyi berulang sampai All in One Code dibuka. */
+    /** The agent cannot go on without the user: ring repeatedly until All in One Code is opened. */
     async needsUser(s, title, body) {
       if (present()) return ring('urgent');
       waiting.add(s);
       send(s, title, body, true);
       ringing = true;
       const length = await ring('urgent');
-      // Selama suaranya disiapkan, pengguna bisa saja sudah kembali.
+      // While the sound was being prepared, the user may have come back.
       if (!ringing) { playing?.stop(); return; }
-      // Kejadian baru memulai hitungan lima menit dari awal lagi.
+      // Something new starts the five minutes over.
       if (setting('repeat') && length) invoke('start_ring', { seconds: length + 1.5 });
     },
-    /** Tugas selesai: bunyi sekali, dan tidak memotong alarm yang sedang berbunyi. */
+    /** A task is done: ring once, and do not cut off an alarm that is ringing. */
     finished(s, title, body) {
       if (!ringing) ring('done');
       if (!present()) send(s, title, body, false);
     },
     answered(s) { waiting.delete(s); if (!waiting.size) quiet(); },
-    /** Pengguna kembali ke All in One Code. */
+    /** The user is back in All in One Code. */
     back() {
       if (!waiting.size) return;
       waiting.clear();

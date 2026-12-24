@@ -1,18 +1,18 @@
-// Tab "Usage": pemakaian konteks dan token sesi ini, dari perintah Devin yang tidak memakai model.
+// The "Usage" tab: context and tokens used by this session, from Devin commands that do not use a model.
 import { el, markdown } from './render.js';
 import { icon } from './icons.js';
 
 const NAMES = { systemPrompt: 'System prompt', tools: 'Tools', messages: 'Messages', files: 'Files', rules: 'Rules', skills: 'Skills' };
 const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
-/** Perintah atau jawaban laporan pemakaian di riwayat sesi. */
+/** A usage report's command or answer in the session's history. */
 export function isReport(u) {
   const text = u.content?.text ?? '';
   if (u.sessionUpdate === 'user_message_chunk') return text === '/context' || text === '/session-stats';
   return Boolean(u._meta?.['cognition.ai/contextUsage'] ?? u._meta?.['cognition.ai/sessionStats']) || text.startsWith('**Context Usage');
 }
 
-/** Jumlah token dan biaya semua giliran. */
+/** Tokens and cost of all turns. */
 export function totals(requests) {
   const sum = { turns: requests.length, input: 0, cached: 0, output: 0, cost: 0 };
   const NAME = { input_tokens: 'input', cached_input_tokens: 'cached', output_tokens: 'output' };
@@ -23,7 +23,7 @@ export function totals(requests) {
   return sum;
 }
 
-/** Seberapa jauh periodenya sudah berjalan, dalam persen; dibandingkan dengan pemakaiannya terlihat apakah terlalu cepat. */
+/** How much of a period has passed, in percent; next to the usage it shows whether that goes too fast. */
 export function elapsedShare({ kind, resets }, now = Date.now()) {
   const span = /^(session|five_hour)$/.test(kind) ? 5 * 3600_000 : /^(weekly|seven)/.test(kind) ? 7 * 86_400_000 : 0, left = resets - now;
   return span && resets && left > 0 && left <= span ? Math.round((1 - left / span) * 100) : null;
@@ -36,7 +36,7 @@ const quotaBar = (x) => {
   return bar;
 };
 
-/** Kotak kecil di atas lingkaran pemakaian. `read()` mengembalikan { title, used, limits, link }. */
+/** The small box above the usage ring. `read()` returns { title, used, limits, link }. */
 export function usageCard({ ring, read, open }) {
   const card = el('div', { id: 'usage-card', popover: 'manual' });
   let timer = null;
@@ -77,7 +77,7 @@ export function usageView({ ask, plan }) {
   }
 
   let running = null;
-  /** Permintaan yang datang selagi yang lama berjalan memakai hasil yang sama. */
+  /** A request that comes while an older one is running shares its result. */
   function refresh(s) {
     if (running?.s !== s) running = { s, done: load(s).finally(() => { if (running?.s === s) running = null; }) };
     return running.done;
@@ -88,7 +88,7 @@ export function usageView({ ask, plan }) {
     return [row('Turns', String(t.turns)), row('Input tokens', short(t.input)), row('Cached input tokens', short(t.cached)), row('Output tokens', short(t.output)), row('Cost', t.cost ? `$${t.cost.toFixed(t.cost < 0.1 ? 4 : 2)}` : 'Free')];
   }
 
-  /** Sisa kuota paket, di atas pemakaian sesi. */
+  /** What is left of the plan, above the usage of the session. */
   function quota(s) {
     const { limits, link } = plan(s);
     return [el('h2', { textContent: 'Plan' }), ...limits.flatMap((x) => {

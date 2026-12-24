@@ -3,8 +3,8 @@
 <meta charset="utf-8">
 <title>All in One Code call transcript</title>
 <script>
-// Dua pengenal suara: yang diputar komputer ("others") dan mikrofon ("me"). Berjalan sampai aplikasi menghentikannya.
-const QUIET = 15 * 60000; // Berhenti sendiri kalau tidak ada yang bicara selama ini.
+// Two speech recognizers: what the computer plays ("others") and the microphone ("me"). They run until the app stops them.
+const QUIET = 15 * 60000; // Stops by itself when nobody has spoken for this long.
 let sending = Promise.resolve(), over = false, stopping = false, heard = Date.now(), alive = 0, problem = null;
 const recs = new Set();
 const say = (message) => (sending = sending.then(() => fetch('say', { method: 'POST', body: JSON.stringify(message) })).catch(gone));
@@ -31,7 +31,7 @@ function hear(who, track, began = 0) {
     if (over) return;
     if (open) say({ who, line: open });
     say({ who, interim: '' });
-    // Google menutup sambungannya setiap beberapa menit; dibuka lagi sampai pengguna berhenti.
+    // Google closes the connection every few minutes; it is opened again until the user stops.
     const quick = Date.now() - start < 1500 ? began + 1 : 1;
     if (!stopping && !problem && Date.now() - heard < QUIET) return setTimeout(() => (stopping ? finish() : hear(who, track, quick)), quick > 3 ? 2000 : 0);
     finish();
@@ -47,7 +47,7 @@ async function finish() {
   window.close();
 }
 
-/** Suara dari aplikasi, potongan PCM 16 kHz, menjadi trek yang bisa didengar pengenalnya. */
+/** Sound from the app, pieces of 16 kHz PCM, as a track the recognizer can listen to. */
 async function computer() {
   const c = new AudioContext({ sampleRate: 16000 }), out = c.createMediaStreamDestination();
   await c.resume();
@@ -67,7 +67,7 @@ async function computer() {
     const node = c.createBufferSource();
     node.buffer = buffer;
     node.connect(out);
-    // Kalau tertinggal terlalu jauh, lebih baik melompat daripada terus terlambat.
+    // When it falls too far behind, skipping is better than staying late.
     if (at > c.currentTime + 3) at = c.currentTime + 0.15;
     at = Math.max(at, c.currentTime + 0.15);
     node.start(at);

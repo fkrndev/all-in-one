@@ -1,10 +1,10 @@
-// Dijalankan dengan Node.js. Membaca sesi Claude lewat Agent SDK resmi, dan menghapus satu sesi kalau diminta.
+// Runs with Node.js. Reads Claude sessions through the official Agent SDK, and deletes one session when asked.
 const [url, what, id, dir] = process.argv.slice(1);
 const { listSessions, getSessionMessages, deleteSession } = await import(url);
 const MAX_TEXT = 60_000, MAX_IMAGE = 3_000_000;
 let images = 12_000_000;
 
-/** Isi yang hanya memberatkan tampilan dipotong: keluaran panjang, dan gambar yang terlalu banyak. */
+/** Content that would only weigh on the interface is cut: long output, and too many pictures. */
 function light(block, inside = false) {
   if (block?.type === 'image') {
     const size = block.source?.data?.length ?? 0;
@@ -24,7 +24,7 @@ if (what === 'list') {
   out = (await listSessions({ includeProgrammatic: false })).filter((s) => s.cwd && !s.archived)
     .map((s) => ({ id: s.sessionId, cwd: s.cwd, title: s.customTitle || s.summary || s.firstPrompt || '', updatedAt: new Date(s.lastModified).toISOString() }));
 } else if (what === 'delete') {
-  // Yang memang tidak ada tidak perlu dihapus.
+  // What does not exist need not be deleted.
   await deleteSession(id, { dir }).catch((e) => { if (!/not found/i.test(e?.message)) throw e; });
   out = {};
 } else {

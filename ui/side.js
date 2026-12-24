@@ -1,4 +1,4 @@
-// Panel kanan bertab: perubahan git, tugas latar, dan isi file. Setiap folder proyek punya tabnya sendiri.
+// The side panel with tabs: git changes, background tasks and files. Every project folder has its own tabs.
 import { el, markdown, parse } from './render.js';
 import { icon } from './icons.js';
 import { menu, confirmAction, clipboard } from './ui.js';
@@ -26,7 +26,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
 
   // ---- Jendela sendiri ----
 
-  /** Tab yang sudah dilepas. Changes dan sejenisnya mengikuti sesi yang terbuka; file dan Preview milik satu folder. */
+  /** Detached tabs. Changes and the like follow the open session; files and Preview belong to one folder. */
   const out = [], loose = (id) => out.find((x) => x.tab.id === id && (FIXED[id] && id !== 'preview' ? true : x.tab.key === key()));
   function detach(t) {
     if (!t || !all.includes(t)) return;
@@ -35,11 +35,11 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
       const entry = { tab: t, win: null };
       entry.win = floating({ title: one ? t.title : `${t.title} · ${folderName(folder())}`, node: t.node, ready: attach, zoom, resized: t.resized, closed() {
         out.splice(out.indexOf(entry), 1);
-        // Kembali ke panel, supaya suntingan yang belum disimpan tidak hilang.
+        // Back into the panel, so that unsaved edits are not lost.
         if (!one || key()) { if (one) t.key = key(); if (!all.some((x) => x.id === t.id && x.key === t.key)) all.push(t); active.set(t.key, t); }
         if (!node.hidden || t.dirty?.()) { shown(); draw(); t.refresh?.(); }
       } });
-      // Halaman tunggal seperti Changes hanya punya satu isi untuk semua folder.
+      // Single pages such as Changes have only one content for all folders.
       all = all.filter((x) => (one ? x.id !== t.id : x !== t));
       out.push(entry);
       if (now() === t) active.set(t.key, mine[at + 1] ?? mine[at - 1]);
@@ -72,7 +72,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
     unsaved(pending());
     if (!here().length) hide(); else draw();
   }
-  /** Nama file yang suntingannya belum disimpan, di semua folder. */
+  /** Names of files with unsaved edits, in all folders. */
   const pending = () => [...all, ...out.map((x) => x.tab)].filter((t) => t.dirty?.()).map((t) => t.title);
 
   function draw() {
@@ -163,7 +163,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
       }
       try {
         const next = await invoke('read_text', { path });
-        // Penyuntingan bisa saja dimulai selama filenya dibaca.
+        // Editing may have started while the file was being read.
         if (edit) return;
         text = next;
         if (text !== null) return paint();
@@ -196,17 +196,17 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
   let last = null, followed = null;
   return {
     open, openFile,
-    /** Menutup tab yang sedang terlihat. */
+    /** Closes the tab in view. */
     closeTab() { if (now()) close(now()); },
-    /** Panel dibuka lewat tombolnya: pakai tab terakhir, atau perubahan git. */
+    /** The panel was opened with its button: use the last tab, or the git changes. */
     start: () => (now() ? draw() : open('changes')),
-    /** Folder bisa saja berganti. */
+    /** The folder may have changed. */
     sync() { if (key() && key() !== followed) { followed = key(); for (const { tab } of out) if (FIXED[tab.id] && tab.id !== 'preview') tab.refresh?.(); } if (node.hidden || !key() || key() === last) return; last = key(); if (now()) { draw(); now().refresh?.(); } else open('changes'); },
-    /** Isi file mungkin baru diubah agent. */
+    /** The agent may just have changed the file. */
     reload() { for (const { tab } of out) tab.refresh?.(); if (!node.hidden) now()?.refresh?.(); },
-    /** `floating: false` hanya menanyakan panelnya sendiri. */
+    /** `floating: false` only asks about the panel itself. */
     showing: (id, floating = true) => (!node.hidden && now()?.id === id) || (floating && out.some((x) => x.tab.id === id)),
-    /** Tema, ukuran, dan mode tampilan jendela yang dilepas menyusul. */
+    /** Theme, size and view of the detached windows follow. */
     follow() { for (const { win } of out) win.follow(); },
     collapse() { document.body.classList.remove('side-full'); wide.replaceChildren(icon('expand')); },
   };

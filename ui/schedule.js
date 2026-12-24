@@ -1,4 +1,4 @@
-// Tugas terjadwal: pesan yang dikirim sendiri ke sesi baru pada waktunya, selama All in One Code terbuka.
+// Scheduled tasks: messages sent to a new session by themselves when their time comes, while All in One Code is open.
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu, form, confirmAction } from './ui.js';
@@ -6,17 +6,17 @@ import { agents, agentOf } from './agents.js';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** Nama server dan alatnya untuk agent. */
+/** The names of the server and its tools for agents. */
 export const TOOLS = ['list', 'propose', 'remove'];
 const REPEAT = { manual: 'Only when I run it', once: 'Once', hourly: 'Every hour', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week' };
-/** Lebih lambat dari ini berarti waktunya terlewat, misalnya karena aplikasinya tertutup. */
+/** Later than this means the time was missed, for example because the app was closed. */
 const LATE = 10 * 60_000, KEEP = 10;
 
-// ---- Hitungan waktu, tanpa keadaan ----
+// ---- Working out times, without any state ----
 
 const fits = (task, day) => task.repeat === 'daily' || (task.repeat === 'weekdays' && day > 0 && day < 6) || (task.repeat === 'weekly' && day === task.day);
 
-/** Jadwal terdekat: yang terakhir sampai `now` (`step` -1), atau yang pertama sesudahnya (`step` 1). Waktunya waktu setempat. */
+/** The nearest scheduled time: the last one up to `now` (`step` -1), or the first one after it (`step` 1). Times are local. */
 export function slot(task, now, step) {
   if (task.repeat === 'manual') return null;
   const [hour, minute] = task.time.split(':').map(Number), n = new Date(now), side = (at) => (step < 0 ? at <= now : at > now);
@@ -28,7 +28,7 @@ export function slot(task, now, step) {
   return null;
 }
 
-/** Apa yang harus dilakukan sekarang: `run`, `missed`, atau `null`. Berapa kali pun terlewat, hasilnya hanya satu. */
+/** What to do now: `run`, `missed`, or `null`. However many were missed, the result is only one. */
 export function due(task, now) {
   const last = task.on ? slot(task, now, -1) : null;
   if (last === null || last <= task.seen) return null;
@@ -40,7 +40,7 @@ export const describe = (task) => (task.repeat === 'manual' ? REPEAT.manual : ta
 const dateOf = (date) => { const [y, m, d] = date.split('-').map(Number), at = new Date(y, m - 1, d); return `${DAYS[at.getDay()].slice(0, 3)} ${d} ${MONTHS[m - 1]}`; };
 export const dayText = (at) => { const d = new Date(at); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); };
 
-/** Usulan agent menjadi isi formulir, atau kalimat tentang apa yang salah. */
+/** An agent's proposal as the content of the form, or a sentence about what is wrong. */
 export function proposal(args, old, now) {
   const t = { ...old }, text = (key) => (typeof args[key] === 'string' ? args[key].trim() : '');
   if (text('name')) t.name = text('name').slice(0, 60);
@@ -67,14 +67,14 @@ export function when(at, now) {
 const STATE = { running: 'Running', done: 'Finished', failed: 'Failed', stopped: 'Interrupted', skipped: 'Skipped', missed: 'Missed' };
 
 /**
- * `start(task)` membuka sesi dan mengirim pesannya; hasilnya `{ session, done }`, dengan `done` yang selesai bersama gilirannya
- * dan berisi galatnya kalau gagal.
+ * `start(task)` opens a session and sends the message; the result is `{ session, done }`, where `done` ends together with the turn
+ * and holds the error if it failed.
  */
 export function schedule({ store, start, failed, folders, pick, models, modes, open, opened, guard, find: caller, ask, answered, unasked, note, within = 50_000 }) {
   const all = () => store.get('schedules', []), find = (id) => all().find((t) => t.id === id);
   const node = el('div', { className: 'page scheduled' }), active = new Set();
 
-  // Selalu dibaca ulang sebelum ditulis, karena jendela aplikasi yang lain bisa mengubahnya juga.
+  // Always read again before writing, because another window of the app may change it too.
   function change(id, edit) { store.set('schedules', all().map((t) => (t.id === id ? { ...t, ...edit(t) } : t))); draw(); }
   const log = (id, at, entry) => change(id, (t) => ({ history: t.history.some((h) => h.at === at) ? t.history.map((h) => (h.at === at ? { ...h, ...entry } : h)) : [{ at, ...entry }, ...t.history].slice(0, KEEP) }));
 
@@ -97,18 +97,18 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
   async function tick() {
     const now = Date.now();
     for (const task of all()) {
-      // Jam komputernya dimundurkan.
+      // The computer's clock was set back.
       if (task.seen > now) { change(task.id, () => ({ seen: now })); continue; }
       const what = due(task, now);
       if (!what) continue;
-      // Dicatat sebelum dijalankan, supaya satu jadwal tidak pernah berjalan dua kali.
+      // Noted before it runs, so that one scheduled time never runs twice.
       change(task.id, () => ({ seen: now }));
       if (what === 'run') run(task.id); else log(task.id, now, { state: 'missed', note: 'All in One Code was closed.' });
     }
     if (node.isConnected) draw();
   }
 
-  /** Hanya satu jendela aplikasi yang menjalankan jadwal; yang lain menunggu gilirannya. */
+  /** Only one window of the app runs the schedule; the others wait for their turn. */
   function begin() {
     navigator.locks.request('schedules', () => new Promise(() => {
       for (const t of all()) if (t.history.some((h) => h.state === 'running')) change(t.id, (x) => ({ history: x.history.map((h) => (h.state === 'running' ? { ...h, state: 'stopped' } : h)) }));
@@ -124,7 +124,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
 
   const blank = (cwd, agent = agents.devin) => ({ name: '', prompt: '', cwd, agent: agent.id, model: '', mode: '', repeat: 'daily', time: '09:00', day: 1, date: dayText(Date.now()), catchUp: true });
 
-  /** Formulirnya; hasilnya tugas yang disimpan, atau `null`. `title` ada kalau isinya usulan agent. */
+  /** The form; the result is the saved task, or `null`. `title` is set when an agent proposed the content. */
   async function edit(old, title = null) {
     const t = { ...blank(folders()[0] ?? ''), ...old };
     const name = el('input', { value: t.name, required: true, maxLength: 60, ariaLabel: 'Name', placeholder: 'Morning check' }), prompt = el('textarea', { value: t.prompt, required: true, rows: 5, ariaLabel: 'Message', placeholder: 'What should the agent do each time?' });
@@ -151,7 +151,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
       el('div', { className: 'pairs' }, field('Repeat', repeat), dayField, dateField, timeField), late], 'Save');
     if (!good) return null;
     const made = { name: name.value.trim() || 'Scheduled task', prompt: prompt.value.trim(), cwd: project.value, agent: agent.value, model: model.value, mode: mode.value, repeat: repeat.value, time: time.value || '09:00', day: Number(day.value), date: date.value, catchUp: catchUp.checked };
-    // Jadwal yang sudah lewat hari ini tidak langsung dijalankan hanya karena tugasnya baru disimpan.
+    // A time that already passed today does not run at once just because the task was saved now.
     return keep(t.id, made);
   }
 
@@ -167,11 +167,11 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
     return true;
   }
 
-  // ---- Usulan dari agent ----
+  // ---- Proposals from agents ----
 
   let line = Promise.resolve();
   const say = (text, bad = false) => ({ content: [{ type: 'text', text }], ...(bad ? { isError: true } : {}) });
-  /** Satu usulan pada satu waktu. Agent tidak dibuat menunggu lama; keputusan pengguna tetap berlaku sesudahnya. */
+  /** One proposal at a time. The agent is not kept waiting long; the user's decision still counts afterwards. */
   async function decide(s, text, show) {
     ask(s, text);
     const decided = line = line.catch(() => {}).then(show).finally(() => answered(s));
@@ -187,7 +187,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
     const line1 = (t) => `- id ${t.id}: “${t.name}”, ${describe(t)}${t.on ? '' : ' (paused)'}, ${agents[t.agent].name}. Message: ${t.prompt}`;
     if (tool === 'list') return say(`It is now ${DAYS[new Date(now).getDay()]} ${dayText(now)} ${when(now, now).slice(-5)}, local time.\n${own.length ? own.map(line1).join('\n') : 'There are no scheduled tasks for this project.'}`);
     if (args?.id && !task) return say(`There is no task with id ${args.id} in this project.`, true);
-    // Di mode Bypass pengguna sudah memilih untuk tidak ditanya; ia tetap diberi tahu di percakapannya.
+    // In Bypass mode the user chose not to be asked; the conversation still tells them.
     if (tool === 'remove' && task && unasked(s)) { drop(task); note(s, `${me.name} deleted the scheduled task “${task.name}”.`); return say('Deleted.'); }
     if (tool === 'remove') return task ? decide(s, `${me.name} wants to delete a scheduled task`, async () => say(await erase(task, `${me.name} suggests deleting this task`) ? 'Deleted.' : 'The user kept the task.')) : say('Give the id of the task.', true);
     if (tool !== 'propose') return say(`Unknown tool: ${tool}`, true);
@@ -195,7 +195,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
     if (typeof wanted === 'string') return say(wanted, true);
     const ahead = (t) => { const next = slot(t, Date.now(), 1); return next ? `\nNext run: ${when(next, Date.now())}.` : ''; };
     if (unasked(s)) {
-      // Izin tugasnya sendiri tetap izin biasa: Bypass hanya berlaku untuk percakapan yang memintanya.
+      // The task itself keeps ordinary permissions: Bypass only applies to the conversation that asked for it.
       const { id: old, history, on, seen, ...made } = wanted, saved = keep(old, { ...made, mode: made.mode || agents[made.agent].startMode });
       note(s, `${me.name} ${old ? 'changed the' : 'added a'} scheduled task: “${saved.name}”, ${describe(saved)}. You can change it under Scheduled.`);
       return say(`Saved, and it is active now:\n${line1(saved)}${ahead(saved)}`);

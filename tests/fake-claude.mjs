@@ -1,15 +1,15 @@
-// Claude Code tiruan untuk mencoba aplikasi tanpa memakai kuota. Bentuk pesannya mengikuti definisi resmi
+// A stand-in for Claude Code to try the app without using any quota. Its messages follow the official definitions
 // `@anthropic-ai/claude-agent-sdk` 0.3.357. Jalankan lewat `AIO_CLAUDE=...\tests\fake-claude.cmd`.
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 
-// Konektor: yang diminta dicatat ke FAKE_MCP_LOG, bukan dipasang.
+// Connectors: what was asked for is written to FAKE_MCP_LOG instead of being installed.
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'mcp' && ['add', 'add-json', 'remove', 'login'].includes(process.argv[3])) {
   const args = process.argv.slice(2), input = args.includes('-') ? readFileSync(0, 'utf8') : null;
   appendFileSync(process.env.FAKE_MCP_LOG, `${JSON.stringify({ agent: 'claude', args, input, secret: process.env.MCP_CLIENT_SECRET })}\n`);
-  if ('claude' === 'devin' && args[2] === 'gagal') { console.error('Server gagal already exists'); process.exit(1); }
+  if ('claude' === 'devin' && args[2] === 'gagal') { console.error('Server broken already exists'); process.exit(1); }
   process.exit();
 }
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'plugin') {
@@ -35,7 +35,7 @@ const levels = ['low', 'medium', 'high', 'xhigh', 'max'], cwd = process.cwd();
 const models = [['default', 'Default (recommended)', 'Opus 5.6 · $4/$20 per Mtok'], ['opus', 'Opus', 'Opus 5.6'], ['fable', 'Fable', 'Fable 5.2 · $8/$40 per Mtok'], ['sonnet', 'Sonnet', 'Sonnet 5.6 · $2/$10 per Mtok'], ['haiku', 'Haiku', 'Haiku 5.5']]
   .map(([value, displayName, description]) => ({ value, displayName, description, supportsEffort: true, supportedEffortLevels: levels }));
 const config = option('--mcp-config') ? JSON.parse(readFileSync(option('--mcp-config'), 'utf8')).mcpServers : {};
-// Seperti yang asli: ingatan percakapan dipotong di `--resume-session-at`, dan isi file dicadangkan per pesan.
+// Like the real one: the conversation's memory is cut at `--resume-session-at`, and files are backed up per message.
 const past = known[option('--resume')] ?? {}, cut = (past.turns ?? []).findIndex((x) => x.leaf === option('--resume-session-at'));
 const memory = { turns: (past.turns ?? []).slice(0, option('--resume-session-at') ? cut + 1 : undefined), backups: past.backups ?? {} };
 const state = { map: Object.keys(config).join(), allowed: (option('--allowedTools') ?? '').split(',').filter(Boolean).length, key: Boolean(process.env.ANTHROPIC_API_KEY), model: option('--model') ?? 'default', effort: option('--effort') ?? 'default', mode: option('--permission-mode') ?? 'default', cost: 0, folders: args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : [])) };
@@ -60,7 +60,7 @@ async function say(text, thinking) {
 }
 const result = (id, content, extra, { parent = null, failed = false } = {}) => send({ type: 'user', parent_tool_use_id: parent, tool_use_result: extra, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: failed }] } });
 
-/** Memakai satu alat; `ask` berarti meminta izin dulu. */
+/** Uses one tool; `ask` means asking for permission first. */
 async function use(name, input, { ask = false, parent = null, done = () => ['ok', {}] } = {}) {
   const id = `toolu_${randomUUID().slice(0, 8)}`;
   assistant([{ type: 'tool_use', id, name, input }], parent);
@@ -155,7 +155,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     return;
   }
   const text = m.message.content.map((c) => c.text ?? `[${c.type}]`).join(' ');
-  // STATE melaporkan pengaturan yang benar-benar dipakai proses ini.
+  // STATE reports the settings this process really uses.
   const [, note = '', plain = text] = text.match(/^(<handoff id=[^]*?<\/handoff>)\s*([^]*)$/) ?? [];
   shownNote = /SHOWNOTE|^Continue where/.test(plain) ? ` Note: ${note || 'none'}` : '';
   const seen = plain.includes('STATE') ? `${plain} ${JSON.stringify(state)}` : plain;

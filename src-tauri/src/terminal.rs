@@ -1,4 +1,4 @@
-//! Terminal sungguhan (ConPTY di Windows) untuk panel terminal.
+//! A real terminal (ConPTY on Windows) for the terminal panel.
 
 use crate::place::Place;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -10,10 +10,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, State};
 
-/// Shell ditahan kalau tampilan tertinggal sejauh ini, supaya keluaran deras tidak memenuhi memori.
+/// The shell is held back when the interface falls this far behind, so that a flood of output does not fill the memory.
 const MAX_BEHIND: usize = 1 << 20;
 
-/// Jumlah byte yang sudah dikirim tapi belum digambar; `None` berarti terminalnya sudah ditutup.
+/// Bytes sent but not drawn yet; `None` means the terminal is closed.
 type Behind = Arc<(Mutex<Option<usize>>, Condvar)>;
 
 struct Terminal {
@@ -33,15 +33,15 @@ fn size(cols: u16, rows: u16) -> PtySize {
     PtySize { cols: cols.max(2), rows: rows.max(1), pixel_width: 0, pixel_height: 0 }
 }
 
-/// Sebagian program membuka aplikasi lain dengan Ctrl+C dimatikan, dan pengaturan itu diwariskan.
-/// Tanpa ini, Ctrl+C di terminal tidak menghentikan apa pun.
+/// Some programs open others with Ctrl+C turned off, and that setting is inherited.
+/// Without this, Ctrl+C in the terminal would stop nothing.
 fn restore_ctrl_c() {
     #[cfg(windows)]
     {
         unsafe extern "system" {
             fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
         }
-        // SAFETY: handler kosong dengan `add = 0` hanya mengembalikan perilaku bawaan Ctrl+C.
+        // SAFETY: an empty handler with `add = 0` only restores the default behavior of Ctrl+C.
         unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
     }
 }
@@ -78,7 +78,7 @@ impl Terminals {
                 if let Some(count) = count.as_mut() {
                     *count += n;
                 }
-                // Setelah ditutup, sisa keluaran tetap dibaca supaya ConPTY bisa selesai.
+                // After closing, the remaining output is still read, so that ConPTY can finish.
                 drop(changed.wait_while(count, |count| count.is_some_and(|n| n > MAX_BEHIND)).unwrap());
             }
         });
@@ -92,7 +92,7 @@ impl Terminals {
         Ok(id)
     }
 
-    /// Melepas terminal; ConPTY ikut menghentikan program yang masih menempel padanya.
+    /// Lets go of a terminal; ConPTY also stops programs still attached to it.
     fn release(&self, id: u32) {
         let terminal = self.open.lock().unwrap().remove(&id);
         if let Some(mut terminal) = terminal {
@@ -108,7 +108,7 @@ impl Terminals {
     }
 
     fn write(&self, id: u32, data: &str) -> Result<(), String> {
-        // Kunci daftar dilepas dulu, karena menulis bisa tertahan kalau programnya tidak membaca.
+        // The lock on the list is released first, because writing can block when the program does not read.
         let writer = self.open.lock().unwrap().get(&id).map(|t| t.writer.clone());
         let Some(writer) = writer else { return Ok(()) };
         let mut writer = writer.lock().unwrap();
@@ -125,12 +125,12 @@ impl Terminals {
     }
 }
 
-/// PowerShell 7 kalau terpasang, selain itu PowerShell bawaan Windows.
+/// PowerShell 7 when it is installed, otherwise the one that comes with Windows.
 fn shell() -> CommandBuilder {
     if cfg!(windows) {
         let modern = std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("pwsh.exe").is_file()));
         let mut command = CommandBuilder::new(if modern { "pwsh.exe" } else { "powershell.exe" });
-        // Kode halaman bawaan Windows PowerShell membuang huruf seperti "✓" dan merusak keluaran UTF-8.
+        // Windows PowerShell's default code page drops characters such as "✓" and breaks UTF-8 output.
         let utf8 = "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)";
         command.args(["-NoLogo", "-NoExit", "-Command", utf8]);
         command
@@ -192,7 +192,7 @@ mod tests {
         let id = terminals
             .start(command, &std::env::temp_dir(), (80, 24), move |d| { let _ = data.send(d); }, move |_, code| { let _ = done.send(code); })
             .unwrap();
-        // ConPTY menanyakan posisi kursor dulu; di aplikasi, xterm.js yang menjawab.
+        // ConPTY first asks for the cursor position; in the app xterm.js answers that.
         terminals.write(id, "\x1b[1;1R").unwrap();
         (id, output, exit)
     }

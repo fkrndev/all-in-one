@@ -1,23 +1,23 @@
-//! Menerjemahkan pesan `stream-json` Claude Code menjadi bentuk yang sama dengan agent ACP,
-//! supaya tampilan tidak perlu tahu agent mana yang sedang bekerja. Tidak ada proses atau berkas di sini.
+//! Translates Claude Code's `stream-json` messages into the shape ACP agents use,
+//! so the interface need not know which agent is working. No processes or files in here.
 
 use acp::Event;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-/// Keluaran alat yang lebih panjang dari ini dipotong, karena tampilan hanya perlu ujungnya.
+/// Tool output longer than this is cut, because the interface only needs the end of it.
 const MAX_OUTPUT: usize = 60_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Out {
     Event(Event),
-    /// Bagian percakapan yang sudah utuh, untuk disimpan di catatan aplikasi.
+    /// A complete part of the conversation, to be kept in the app's record.
     Record(Value),
-    /// Giliran selesai: alasan berhenti, atau pesan galat.
+    /// The turn ended: the reason, or an error message.
     Done(Result<String, String>),
 }
 
-/// Izin atau pertanyaan yang belum dijawab.
+/// Permissions or questions not answered yet.
 enum Ask {
     Tool { input: Value, suggestions: Value },
     Question { input: Value },
@@ -28,15 +28,15 @@ enum Ask {
 pub struct Translator {
     session: String,
     asks: HashMap<String, Ask>,
-    /// Pesan yang teksnya sudah dialirkan sedikit demi sedikit, supaya tidak tampil dua kali.
+    /// Messages whose text was already streamed bit by bit, so that it does not appear twice.
     streamed: HashSet<String>,
     message: String,
-    /// `tool_use` yang belum selesai: nama dan masukannya.
+    /// `tool_use` blocks not finished yet: name and input.
     tools: HashMap<String, (String, Value)>,
-    /// Tugas latar: ID tugas ke ID `tool_use`-nya, dan apakah itu subagent.
+    /// Background tasks: task ID to the ID of its `tool_use`, and whether it is a subagent.
     tasks: HashMap<String, (String, bool)>,
     todos: Vec<(String, Value)>,
-    /// Pesan terakhir percakapan utama: titik untuk melanjutkan kalau yang sesudahnya dibatalkan.
+    /// The last message of the main conversation: where to continue when what follows is undone.
     leaf: Value,
     running: bool,
     pub interrupted: bool,
@@ -62,7 +62,7 @@ impl Translator {
         Out::Event(Event::Notice { name: name.to_owned(), params })
     }
 
-    /// Tampil sekarang dan masuk catatan.
+    /// Show it now and add it to the record.
     fn both(&self, out: &mut Vec<Out>, update: Value) {
         out.push(self.update(update.clone()));
         out.push(Out::Record(update));
@@ -92,7 +92,7 @@ impl Translator {
         out
     }
 
-    /// Claude bisa memulai giliran sendiri, misalnya saat tugas latarnya selesai.
+    /// Claude can start a turn by itself, for example when a background task ends.
     fn begin(&mut self, out: &mut Vec<Out>) {
         if !self.running {
             self.running = true;
@@ -154,7 +154,7 @@ impl Translator {
         }
     }
 
-    /// Konteks yang terpakai, dari pemakaian token pesan terakhir.
+    /// How much context is used, from the token counts of the last message.
     fn context(&self, message: &Value, out: &mut Vec<Out>) {
         let count = |key: &str| message["usage"][key].as_u64().unwrap_or_default();
         let used = count("input_tokens") + count("cache_read_input_tokens") + count("cache_creation_input_tokens") + count("output_tokens");
@@ -173,7 +173,7 @@ impl Translator {
             }
             return;
         }
-        // Pertanyaannya tampil sebagai kartu, jadi tidak perlu baris langkah.
+        // Its question appears as a card, so it needs no step of its own.
         if name == "AskUserQuestion" {
             return;
         }
@@ -194,13 +194,13 @@ impl Translator {
         }
     }
 
-    /// Daftar tugas Claude, baik yang ditulis utuh maupun satu per satu.
+    /// Claude's task list, whether written as a whole or one by one.
     fn plan(&mut self, id: &str, name: &str, input: &Value) -> Option<Value> {
         match name {
             "TodoWrite" => {
                 self.todos = input["todos"].as_array()?.iter().map(|t| (String::new(), entry(&t["content"], &t["status"]))).collect();
             }
-            // ID tugasnya baru diketahui dari hasil alatnya; sebelum itu dipakai ID `tool_use`.
+            // The task's ID only becomes known from the tool result; until then the `tool_use` ID is used.
             "TaskCreate" => self.todos.push((id.to_owned(), entry(&input["subject"], &"pending".into()))),
             "TaskUpdate" => {
                 let task = text_of(&input["taskId"]);
@@ -223,7 +223,7 @@ impl Translator {
         Some(json!({ "sessionUpdate": "plan", "entries": entries }))
     }
 
-    /// Hasil alat datang sebagai pesan `user`.
+    /// Tool results arrive as `user` messages.
     fn results(&mut self, message: &Value, out: &mut Vec<Out>) {
         let parent = message["parent_tool_use_id"].as_str();
         let extra = &message["tool_use_result"];
@@ -232,7 +232,7 @@ impl Translator {
             let Some((name, input)) = self.tools.remove(id) else { continue };
             let failed = block["is_error"] == true;
             if name == "TaskCreate" {
-                // Tanpa keterangan terpisah, nomornya hanya ada di kalimatnya: "Task #3 created …".
+                // Without separate details, the number is only in the sentence: "Task #3 created …".
                 let task = match text_of(&extra["task"]["id"]) {
                     id if id.is_empty() => output(&block["content"]).split_once('#').map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect()).unwrap_or_default(),
                     id => id,
@@ -244,10 +244,10 @@ impl Translator {
             if matches!(name.as_str(), "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" | "AskUserQuestion") {
                 continue;
             }
-            // Hasil subagent untuk Claude dibungkus catatan internal; laporannya sendiri ada di `tool_use_result`.
+            // A subagent's result for Claude is wrapped in internal notes; the report itself is in `tool_use_result`.
             let report = is_agent(&name).then(|| output(&extra["content"])).filter(|text| !text.is_empty());
             let text = report.unwrap_or_else(|| output(&block["content"]));
-            // Perintah yang dipindah ke latar belum selesai; akhirnya datang lewat `task_notification`.
+            // A command moved to the background is not finished; its end arrives as `task_notification`.
             let background = extra["backgroundTaskId"].as_str();
             if let Some(task) = background {
                 self.tasks.insert(task.to_owned(), (id.to_owned(), false));
@@ -292,7 +292,7 @@ impl Translator {
                     self.begin(out);
                 }
             }
-            // Subagent yang ditunggu selesai lewat hasil alatnya, jadi hanya yang di latar yang dicatat di sini.
+            // A subagent that is waited for ends through its tool result, so only background ones are noted here.
             "task_started" if message["task_type"] == "local_agent" && message["is_backgrounded"] == false => {}
             "commands_changed" => out.push(self.update(commands(&message["commands"]))),
             "task_started" => {
@@ -322,7 +322,7 @@ impl Translator {
     }
 
     fn result(&mut self, message: &Value, out: &mut Vec<Out>) {
-        // Pesan susulan yang masih mengantre akan dijawab di giliran berikutnya.
+        // A message still waiting in line is answered in the next turn.
         if message["queued_turn_count"].as_u64().unwrap_or_default() > 0 {
             return;
         }
@@ -390,7 +390,7 @@ impl Translator {
         Out::Event(Event::Question { id: id.into(), params })
     }
 
-    /// Balasan untuk izin. `option` kosong berarti dibatalkan; `command` mengganti perintah yang akan dijalankan.
+    /// The reply to a permission request. No `option` means canceled; `command` replaces the command that will run.
     pub fn permission_reply(&mut self, id: &str, option: Option<&str>, command: Option<String>) -> Option<Value> {
         let Some(Ask::Tool { mut input, suggestions }) = self.asks.remove(id) else { return None };
         if let Some(command) = command {
@@ -404,7 +404,7 @@ impl Translator {
         })
     }
 
-    /// Balasan untuk pertanyaan, dari jawaban ACP `{ action, content }`.
+    /// The reply to a question, from the ACP answer `{ action, content }`.
     pub fn question_reply(&mut self, id: &str, answer: &Value) -> Option<Value> {
         let accepted = answer["action"] == "accept";
         Some(match self.asks.remove(id)? {
@@ -419,12 +419,12 @@ impl Translator {
     }
 }
 
-/// Pesan bantuan dari Claude Code sendiri, yang tidak pernah ditulis pengguna.
+/// Helper messages from Claude Code itself, which the user never wrote.
 const INTERNAL: [&str; 9] = [
     "system-reminder", "task-notification", "agent-message", "artifact-view-context", "local-command-caveat", "local-command-stdout", "local-command-stderr", "bash-stdout", "bash-stderr",
 ];
 
-/// Yang benar-benar ditulis pengguna, atau `None` kalau tidak ada.
+/// What the user really wrote, or `None`.
 fn said(text: &str) -> Option<String> {
     let between = |tag: &str| text.split_once(&format!("<{tag}>"))?.1.split_once(&format!("</{tag}>")).map(|(inside, _)| inside.trim());
     if let Some(name) = between("command-name") {
@@ -442,7 +442,7 @@ fn said(text: &str) -> Option<String> {
     (!text.is_empty() && !text.starts_with("[Request interrupted")).then(|| text.to_owned())
 }
 
-/// Percakapan yang sudah tersimpan, dari Agent SDK, menjadi catatan yang sama dengan percakapan di aplikasi ini.
+/// A stored conversation from the Agent SDK, turned into the same record as conversations in this app.
 pub fn replay(messages: &[Value]) -> Vec<Value> {
     let mut all = Translator::default();
     let (mut out, mut open) = (Vec::new(), false);
@@ -491,7 +491,7 @@ fn chunk(kind: &str, text: &Value) -> Value {
     json!({ "sessionUpdate": kind, "content": { "type": "text", "text": text } })
 }
 
-/// Menandai pembaruan milik subagent.
+/// Marks updates that belong to a subagent.
 fn owned(mut update: Value, parent: Option<&str>) -> Value {
     if let Some(parent) = parent {
         update["_meta"]["cognition.ai/subagent_context"] = json!({ "parentAgentId": parent });
@@ -521,7 +521,7 @@ fn first_word(command: &str) -> &str {
     command.split_whitespace().next().unwrap_or("a command")
 }
 
-/// Judul, jenis, dan isi satu langkah, dengan nama jenis dari ACP.
+/// Title, kind and content of one step, with the kinds ACP uses.
 fn describe(name: &str, input: &Value) -> Value {
     let path = input["file_path"].as_str().or(input["notebook_path"].as_str());
     let diff = |old: Option<&Value>, new: &Value| {
@@ -555,7 +555,7 @@ fn describe(name: &str, input: &Value) -> Value {
     call
 }
 
-/// Isi berkas sebelum dan sesudah, kalau Claude menyertakan isi aslinya.
+/// The file's content before and after, when Claude includes the original.
 fn full_diff(name: &str, input: &Value, extra: &Value) -> Option<Value> {
     let path = input["file_path"].as_str()?;
     let before = &extra["originalFile"];
@@ -595,7 +595,7 @@ fn output(content: &Value) -> String {
     format!("… {}", &text[from..])
 }
 
-/// Aturan yang akan ditambahkan kalau pengguna memilih "jangan tanya lagi".
+/// The rules that are added when the user picks "don't ask again".
 fn rules(suggestions: &Value) -> String {
     let names: Vec<_> = suggestions
         .as_array()
@@ -620,7 +620,7 @@ fn rules(suggestions: &Value) -> String {
 
 const OTHER: &str = "__other";
 
-/// Pertanyaan Claude menjadi formulir, dengan pilihan "Other" yang isinya ditulis sendiri.
+/// Claude's question as a form, with an "Other" choice that takes the user's own words.
 fn question_form(input: &Value) -> Value {
     let mut fields = serde_json::Map::new();
     let mut required = Vec::new();

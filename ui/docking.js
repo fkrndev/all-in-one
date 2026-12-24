@@ -1,9 +1,9 @@
-// Menggeser panel kanan ke sisi lain, mengurutkan tabnya, dan melebarkannya.
+// Moves the side panel to another side, orders its tabs, and resizes it.
 import { el } from './render.js';
 
 const SPOTS = { left: 'Left', right: 'Right', bottom: 'Bottom' };
 
-/** `tabAt(node)` tab di bawah sebuah simpul, `reorder(tab, before)`, `detach(tab)` saat tabnya dijatuhkan di luar jendela. */
+/** `tabAt(node)` is the tab under a node, `reorder(tab, before)`, and `detach(tab)` when a tab is dropped outside the window. */
 export function docking({ node, middle, terminal, bar, tabAt, reorder, detach }) {
   let spot = localStorage.getItem('side-spot') ?? 'right';
   const grip = el('div', { className: 'side-grip' }), saved = (key) => Number(localStorage.getItem(key)) || 0;
@@ -47,7 +47,7 @@ export function docking({ node, middle, terminal, bar, tabAt, reorder, detach })
     const move = (m) => {
       if (!zones) {
         if (Math.hypot(m.clientX - x, m.clientY - y) < 8) return;
-        // Baru ditangkap setelah benar-benar digeser, supaya klik biasa pada tab tetap berlaku.
+        // Only captured once it really is dragged, so an ordinary click on a tab still works.
         bar.setPointerCapture(e.pointerId);
         zones = el('div', { className: 'zones' }, ...Object.entries(SPOTS).map(([id, name]) => el('div', { className: `zone ${id}` }, el('span', { textContent: name }))), el('p', { textContent: tab ? 'Drop outside the window to open this tab on its own' : 'Drop on a side' }));
         middle.parentNode.append(zones);
@@ -65,7 +65,7 @@ export function docking({ node, middle, terminal, bar, tabAt, reorder, detach })
       zones.remove();
       document.body.classList.remove('dragging');
       if (u.type === 'pointercancel' || !over) return;
-      // Klik yang mengikuti geseran tidak boleh memilih tab lain.
+      // The click that follows a drag must not select another tab.
       addEventListener('click', (c) => { c.stopPropagation(); c.preventDefault(); }, { capture: true, once: true });
       setTimeout(() => dispatchEvent(new MouseEvent('click')), 0);
       if (over.out) detach(tab);

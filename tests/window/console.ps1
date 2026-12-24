@@ -1,4 +1,4 @@
-# Melaporkan setiap jendela konsol baru yang terlihat, sampai dihentikan. Batas waktunya hanya pengaman.
+# Reports every new visible console window until it is stopped. The time limit is only a safeguard.
 Add-Type @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
 public static class Consoles {

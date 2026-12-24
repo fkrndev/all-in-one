@@ -1,5 +1,5 @@
-//! Plugin Devin dan Claude, lewat CLI masing-masing. Plugin bisa menjalankan perintah di komputer pengguna, jadi memasangnya
-//! selalu lewat persetujuan di tampilan, yang menyebutkan sumbernya.
+//! Devin and Claude plugins, through each CLI. A plugin can run commands on the user's computer, so installing one
+//! always goes through a confirmation in the interface that names its source.
 
 use serde_json::{Value, json};
 
@@ -31,7 +31,7 @@ fn parse_claude(all: &Value) -> Value {
     let name = |id: &Value| id.as_str().unwrap_or_default().split('@').next().unwrap_or_default().to_owned();
     let installed: Vec<_> = list("installed")
         .map(|p| {
-            // Yang disinkronkan dari akun atau dari proyek tidak bisa dihapus dari sini.
+            // What is synced from the account or the project cannot be removed from here.
             json!({ "id": p["id"], "name": p["displayName"].as_str().map_or_else(|| name(&p["id"]), str::to_owned), "version": p["version"], "detail": short(&p["summary"], 200), "scope": p["scope"], "enabled": p["enabled"] == true, "removable": p["scope"] == "user" })
         })
         .collect();
@@ -49,7 +49,7 @@ pub async fn list_plugins(agent: String) -> Result<Value, String> {
     Ok(json!({ "installed": parse_devin(&run("devin", &["plugins", "list"], 60).await?), "available": [] }))
 }
 
-/// Apa saja yang akan ditambahkan, menurut Devin sendiri. Tanpa `-y` ia menunjukkannya lalu berhenti.
+/// What would be added, according to Devin itself. Without `-y` it shows this and then stops.
 #[tauri::command]
 pub async fn preview_plugin(source: String) -> Result<String, String> {
     let program = crate::program();
@@ -65,12 +65,12 @@ pub async fn preview_plugin(source: String) -> Result<String, String> {
     }
 }
 
-/// `install`, `remove`, `enable`, `disable`, atau `marketplace`.
+/// `install`, `remove`, `enable`, `disable`, or `marketplace`.
 #[tauri::command]
 pub async fn change_plugin(agent: String, action: String, name: String) -> Result<(), String> {
     let name = checked(&name)?;
     let args: Vec<&str> = match (agent.as_str(), action.as_str()) {
-        // Hanya di komputer ini, supaya tidak ikut mengubah plugin pribadi di akun Devin.
+        // Only on this computer, so the personal plugins in the Devin account do not change along with it.
         ("devin", "install") => vec!["plugins", "install", name, "--local", "-y"],
         ("devin", "remove") => vec!["plugins", "remove", name, "--local", "-y"],
         ("claude", "install") => vec!["plugin", "install", name, "--scope", "user"],

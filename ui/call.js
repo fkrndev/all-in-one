@@ -1,4 +1,4 @@
-// Tab "Call transcript": menulis yang diucapkan di panggilan, dengan ucapan pengguna dan peserta lain terpisah.
+// The "Call transcript" tab: writes down what is said in a call, with the user and the others apart.
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { clipboard, confirmAction } from './ui.js';
@@ -13,7 +13,7 @@ const PROBLEMS = {
 };
 const two = (n) => String(n).padStart(2, '0'), clock = (at) => { const d = new Date(at); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 
-/** Ucapan yang berurutan dari orang yang sama digabung, kecuali jedanya panjang. */
+/** Consecutive sentences of the same speaker are joined, unless the pause is long. */
 export function join(lines, { who, text, at }, gap = 20_000) {
   const last = lines.at(-1);
   if (last?.who === who && at - last.until < gap && last.text.length < 600) { last.text += ` ${text}`; last.until = at; } else lines.push({ who, text, at, until: at });
@@ -45,7 +45,7 @@ export function callView({ language, languageName, guard, attach, reveal, change
     if (follow) log.scrollTop = log.scrollHeight;
   }
   async function save() { clearTimeout(saving); saving = null; if (lines.length) path = await invoke('save_transcript', { name, text: transcript(lines, started) }); }
-  /** Disimpan sambil jalan, supaya tidak hilang kalau aplikasinya tertutup. */
+  /** Saved along the way, so nothing is lost when the app closes. */
   const soon = () => { saving ??= setTimeout(() => save().catch(() => {}), 5000); };
   async function drop() {
     if (!await confirmAction('Delete this transcript?', 'The saved file is deleted too.', 'Delete')) return;

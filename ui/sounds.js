@@ -1,8 +1,8 @@
-// Suara alarm dari Pixabay; kreditnya ada di sounds/CREDITS.md. Kalau berkasnya tidak bisa dimuat, All in One Code
-// memainkan nada buatan sendiri di bagian bawah berkas ini.
+// Alarm sounds from Pixabay; credits are in sounds/CREDITS.md. When a file cannot be loaded, All in One Code
+// plays notes of its own, made at the bottom of this file.
 const PAGE = 'https://pixabay.com/sound-effects/';
 
-/** `urgent` berulang sampai All in One Code dibuka, `done` sekali saja. Yang pertama adalah bawaan. */
+/** `urgent` repeats until All in One Code is opened, `done` plays once. The first of each is the default. */
 export const SOUNDS = {
   urgent: [
     { id: 'ringtone-023', name: 'Mellow', about: 'Soft and low', by: 'Universfield', page: `${PAGE}film-special-effects-ringtone-023-376906/` },
@@ -26,7 +26,7 @@ function load(context, id) {
   return loaded.get(id);
 }
 
-/** Memainkan satu suara. Hasilnya: panjangnya dalam detik, dan `stop` untuk meredamnya lebih awal. */
+/** Plays one sound. The result: its length in seconds, and `stop` to fade it out early. */
 export async function play(context, kind, id, loudness = 1) {
   const buffer = await load(context, (SOUNDS[kind].find((s) => s.id === id) ?? SOUNDS[kind][0]).id);
   const volume = context.createGain(), start = context.currentTime + 0.03;
@@ -49,7 +49,7 @@ export async function play(context, kind, id, loudness = 1) {
   };
 }
 
-// ---- Nada cadangan: seperti piano yang palunya dilapisi kain ----
+// ---- Fallback notes: like a piano with cloth on its hammers ----
 
 const NOTES = { D4: 293.66, A4: 440, D5: 587.33, E5: 659.26, 'F#5': 739.99 };
 const LAYERS = [[1, 1, 1.4], [0.5, 0.16, 1.2], [2, 0.07, 0.5]];
@@ -66,7 +66,7 @@ function tune(context, output, kind, start) {
   for (const [name, at, strength] of TUNES[kind]) for (const [ratio, level, length] of LAYERS) {
     const source = context.createOscillator(), volume = context.createGain(), from = start + at;
     source.frequency.value = NOTES[name] * ratio;
-    // Awal dan akhir yang melandai sampai benar-benar nol mencegah bunyi "klik".
+    // A start and end that slope all the way to zero prevent a "click".
     volume.gain.setValueAtTime(0, from);
     volume.gain.linearRampToValueAtTime(level * strength, from + 0.028);
     volume.gain.exponentialRampToValueAtTime(level * strength * 0.001, from + length - 0.03);

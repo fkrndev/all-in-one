@@ -53,30 +53,30 @@ for (const node of document.querySelectorAll('[data-icon]')) {
 
 const scroll = $('scroll'), input = $('input'), send = $('send'), banner = $('banner');
 const sessions = new Map();
-// Daftar perintah bisa datang sebelum `new_session` selesai menjawab.
+// The list of commands can arrive before `new_session` has answered.
 const commands = new Map();
 let prices = new Map();
 const priceOf = (s, model) => (agentOf(s) === agents.devin ? prices.get(model) : undefined);
 let current = null;
 const folder = () => current?.home ?? store.get('folder', null);
-/** Salinan proyek yang dibuat untuk satu sesi: { home, root, branch } menurut folder kerjanya. */
+/** Copies of the project made for one session: { home, root, branch } by working folder. */
 const worktrees = store.get('worktrees', {});
 const apart = (cwd) => worktrees[cwd.toLowerCase()];
-/** Bahasa dikte. Mode Indonesia juga mengenali kata Inggris di tengah kalimat. */
+/** The dictation language. The Indonesian mode also recognizes English words within a sentence. */
 function language() { return store.get('dictation-language', 'id-ID'); }
-/** Agent untuk sesi baru: yang terakhir dipilih. */
+/** The agent for new sessions: the one picked last. */
 const chosen = () => agents[store.get('agent', 'devin')] ?? agents.devin;
 
-/** Peta kode untuk agent: { on, status, error }. */
+/** The code map for agents: { on, status, error }. */
 let codeMap = { on: true, status: 'missing' }, paintCodeMap = () => {};
-/** Batas paket Claude, sama untuk semua sesinya. */
+/** The limits of the Claude plan, the same for all of its sessions. */
 let limits = [], warned = null;
-/** Devin hanya menampilkan sisa kuotanya di terminalnya sendiri dan di situsnya. */
+/** Devin only shows its remaining quota in its own terminal and on its website. */
 function plan(s) {
   if (s && agentOf(s) === agents.claude) return { limits: limits.map((x) => ({ ...x, reset: resetText(x.resets) })), link: limits.length ? null : { text: 'Plan limits appear after Claude answers.', label: '', url: '' } };
   return { limits: [], link: { text: 'Devin shows your remaining quota on its website:', label: 'open usage', url: 'https://app.devin.ai/settings/usage' } };
 }
-/** Mengingatkan sekali per periode sebelum kuotanya benar-benar habis. */
+/** Warns once per period before the quota really runs out. */
 function setLimits(s, next) {
   limits = next;
   const tight = limits.find((x) => x.percent >= 90 && x.percent < 100), key = tight && `${tight.name}|${tight.resets}`;
@@ -86,12 +86,12 @@ function setLimits(s, next) {
 let focused = true;
 const talk = chat({ openSession: (mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark || x.id === mark); if (s) select(s); else guard(() => { throw 'That session is no longer here.'; }); }, scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
-// All in One Code yang terbuka tapi tidak disentuh selama ini dianggap ditinggal pergi.
+// When All in One Code is open but untouched for this long, the user counts as away.
 const AWAY = 60_000;
 let touched = Date.now();
 const present = () => focused && Date.now() - touched < AWAY;
 const bell = alarm({ setting: preference, present, failed: (error) => guard(() => { throw error; }) });
-// Perintah yang dijalankan aplikasi ini sendiri, bukan dikirim sebagai pesan.
+// Commands this app runs itself instead of sending them as a message.
 const LOCAL = [
   { name: 'btw', description: 'Ask a side question without interrupting the work' }, { name: 'recap', description: 'Summarize this session so far, in the side chat' }, { name: 'fork', description: 'Continue from here in a new session' },
   { name: 'revert', description: 'Undo a message, its file changes and everything after it' }, { name: 'usage', description: 'Show context and token usage' },
@@ -119,7 +119,7 @@ const env = environment({ node: $('environment'), guard, listConnectors, addFold
 });
 const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1, plan });
 const sidePage = sideChat({ talk, view: subview, send: askAside });
-/** Devin mengalirkan jawabannya; Claude menjawab sekaligus dan tidak mengingat pertanyaan sebelumnya. */
+/** Devin streams its answer; Claude answers all at once and does not remember earlier questions. */
 async function askAside(s, text) {
   await prepare(s);
   if (agentOf(s) === agents.devin) return invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true });
@@ -133,13 +133,13 @@ const changes = changesPanel({ review: () => current?.review ?? null, reviewers:
   send: (text) => { const s = current; if (!s) return; guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }); }, found: (git) => { env.setGit(git); env.draw(current); } });
 function suggestions() { return store.get('suggestions', true); }
 function teamwork() { return store.get('teamwork', true); }
-/** Sesi yang dilihat pengguna: sesi pembantu diwakili sesi yang memintanya. */
+/** The session the user sees: a helper session is represented by the one that asked for it. */
 const front = (s) => s.helperOf ?? s;
 const helpers = {
   async create(s, agent) {
     const made = await invoke('new_session', { cwd: s.cwd, agent: agent.id, helper: true });
     const x = session(made.sessionId, s.cwd);
-    // Dicatat supaya sesinya dihapus saat aplikasi dibuka lagi, kalau belum sempat dihapus sekarang.
+    // Noted, so the session is deleted when the app opens again if there was no chance to do it now.
     store.set('helpers', [...store.get('helpers', []), x.id]);
     Object.assign(x, { helperOf: s, options: made.configOptions ?? [], ready: true, title: `Helper for ${s.title}` });
     await applyOptions(x, startOptions(s.home, agent).filter((o) => o.id !== 'mode'));
@@ -192,7 +192,7 @@ const links = crossing({
     talk.suggestion(s, task, [['Dismiss', (over) => over('Dismissed')], ['Do it here', here], ['Start in a worktree', start(true)], ['Start session', start(false), true]]);
   },
 });
-/** Sesi baru di belakang, dengan agent dan pilihan yang sama seperti sesi asalnya. */
+/** A new session in the background, with the same agent and choices as the one it comes from. */
 async function spawn(s, { title, message }, tree) {
   const agent = agentOf(s), cwd = tree ? await newTree(s.home, title) : s.home, made = await create(cwd, agent);
   await applyOptions(made, keepable(s));
@@ -222,7 +222,7 @@ function agentPreview() { return store.get('agent-preview', true); }
 function verifies() { return store.get('verify', true); }
 const tellPreview = () => invoke('preview_for_agents', { on: agentPreview(), verify: verifies() });
 const browser = previews({
-  /** Perintahnya berasal dari berkas proyek, yang bisa ditulis agent sendiri, jadi ditanyakan sekali per perintah. */
+  /** The command comes from a file in the project, which an agent can write itself, so it is asked once per command. */
   async approveRun(cwd, command) {
     const key = `${cwd.toLowerCase()}|${command}`, known = store.get('servers-allowed', []), s = [...sessions.values()].find((x) => x.busy && x.cwd.toLowerCase() === cwd.toLowerCase()) ?? current;
     if (known.includes(key) || (s && unasked(s))) return true;
@@ -240,7 +240,7 @@ const browser = previews({
     return confirmAction(`Let ${who} use ${host}?`, `${who} can then open this site in the Preview panel, read it, click and type there. The preview has its own profile, so you are not signed in to anything unless you signed in there.`, 'Allow', false).finally(() => { if (s) bell.answered(s); });
   },
 });
-// Penutupan jendela hanya ditahan selama ada suntingan yang belum disimpan.
+// Closing the window is only held back while there are unsaved edits.
 let holding = null, unsavedNames = [];
 function holdWindow(names) {
   unsavedNames = names;
@@ -258,7 +258,7 @@ const dock = sidePanel({
   mention: (path) => { if (current) box.insert(`${mention(path)} `); }, openTerminal: () => shells.toggle(true),
   shown: () => panel('side'), hide: () => panel(null), attach: (doc) => equip(doc), zoom: () => zoom,
 });
-// Tanpa sesi, terminal terbuka di folder home, supaya login tidak perlu menunggu folder proyek.
+// Without a session the terminal opens in the home folder, so signing in need not wait for a project folder.
 const home = await window.__TAURI__.path.homeDir();
 const shells = terminals({
   // Without a session the terminal opens at home, or in the remote folder that could not be opened.
@@ -278,7 +278,7 @@ function session(id, cwd) {
   return s;
 }
 
-// Sesi yang dibuat tapi belum dipakai, supaya daftar sesi Devin tidak penuh sesi kosong.
+// Sessions created but not used yet, so that Devin's list does not fill up with empty ones.
 const unused = {
   all: () => store.get('unused', []),
   add: (id) => store.set('unused', [...unused.all(), id]),
@@ -305,16 +305,16 @@ async function visit(cwd) {
 }
 
 async function loadList() {
-  // Sesi gabungan dulu, supaya sesi agent di dalamnya tidak muncul dua kali.
+  // Combined sessions first, so the agent sessions inside them do not appear twice.
   const inside = new Set();
   for (const info of await invoke('list_links')) {
     for (const id of Object.values(info.parts)) inside.add(id);
     Object.assign(session(info.parts[info.active], info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.folders ?? [], link: info });
   }
-  // Sesi pembantu dari pemakaian sebelumnya: tidak ditampilkan, dan dihapus. Milik Claude dihapus oleh catatannya sendiri.
+  // Helper sessions from an earlier run: not shown, and deleted. Claude's are deleted by its own record.
   for (const id of store.get('helpers', [])) { inside.add(id); if (!id.startsWith('claude:')) invoke('delete_session', { session: id }).catch(() => {}); }
   store.set('helpers', []);
-  // Kegagalan satu agent tidak boleh menyembunyikan sesi agent yang lain.
+  // A failure of one agent must not hide the sessions of the other.
   const claude = invoke('list_claude_sessions').then((list) => {
     for (const info of list) if (!inside.has(info.sessionId)) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
     refresh();
@@ -336,7 +336,7 @@ async function loadList() {
   for (const result of await Promise.allSettled([claude, devin])) if (result.status === 'rejected') throw result.reason;
 }
 
-// Sesi Claude Desktop dan terminal. Isinya baru dibaca saat dibuka, dan menjadi milik aplikasi ini saat dilanjutkan.
+// Sessions from Claude Desktop and the terminal. Their content is only read when opened, and becomes this app's when continued.
 let outside = { on: store.get('outside', true), status: 'loading', count: 0 }, paintOutside = () => {}, outsideAt = 0;
 function setOutsideState(next) { outside = { ...outside, ...next }; paintOutside(); }
 async function loadOutside() {
@@ -351,7 +351,7 @@ async function loadOutside() {
       if (sessions.has(sessionId) && !sessions.get(sessionId).outside) continue;
       const s = session(sessionId, cwd);
       found.add(s);
-      // Percakapannya sudah bertambah di tempat asalnya.
+      // The conversation has grown where it came from.
       if (s.ready && !scrollerOf(s) && updatedAt > s.updatedAt) s.ready = false;
       Object.assign(s, { title, updatedAt, outside: true });
     }
@@ -382,17 +382,17 @@ async function remove(s) {
   return gone?.left ?? null;
 }
 
-/** Pilihan awal sesi baru: yang disimpan untuk folder ini, atau bawaan. */
+/** The choices a new session starts with: those saved for this folder, or the defaults. */
 const savedKey = (cwd, agent) => (agent === agents.devin ? '' : `${agent.id}|`) + cwd.toLowerCase();
 const startOptions = (cwd, agent) => store.get('saved', {})[savedKey(cwd, agent)] ?? agent.defaults;
-// Bypass dan kecepatan berbayar sengaja tidak ikut disimpan, supaya selalu dinyalakan secara sadar.
+// Bypass and paid speed are left out on purpose, so they are always turned on knowingly.
 const keepable = (s) => ['mode', 'model', 'thought_level'].flatMap((id) => s.options.filter((o) => o.id === id && !/^bypass/.test(o.currentValue)).map((o) => ({ id, currentValue: o.currentValue })));
 const same = (s, wanted) => {
   const start = new Map(wanted.map((o) => [o.id, o.currentValue]));
   return keepable(s).every((o) => (start.get(o.id) ?? (o.id === 'mode' ? agentOf(s).startMode : o.id === 'thought_level' && agentOf(s) === agents.claude ? 'default' : o.currentValue)) === o.currentValue);
 };
 
-/** Pilihan model dan mode terakhir yang ditawarkan setiap agent, untuk formulir yang tidak punya sesi. */
+/** The last models and modes each agent offered, for forms that have no session. */
 function learn(agent, options) {
   const list = (id) => (options.find((o) => o.id === id) ? choices(options.find((o) => o.id === id)).map((c) => [c.value, c.name]) : []);
   store.set('offers', { ...store.get('offers', {}), [agent.id]: { model: list('model'), mode: list('mode').filter(([v]) => !/^bypass/.test(v)) } });
@@ -410,11 +410,11 @@ async function create(cwd, agent) {
 }
 
 let starting = false;
-/** Sesi baru di `cwd`; sesi kosong yang sudah terbuka di folder itu dipakai lagi. */
+/** A new session in `cwd`; an empty one already open in that folder is used again. */
 function startIn(cwd, agent = chosen()) {
   if (!cwd) return pickFolder();
   if (current?.empty && current.cwd === cwd && agentOf(current) === agent) { if (!scroll.contains(current.log)) show(current); return input.focus(); }
-  // Kotak pesannya tetap bisa diketik selama sesi berikutnya disiapkan.
+  // The message box can still be typed in while the next session is being prepared.
   starting = Boolean(current);
   return guard(async () => {
     await leave();
@@ -424,7 +424,7 @@ function startIn(cwd, agent = chosen()) {
     show(null, 'Starting a session…');
     let s;
     try { s = await create(cwd, agent); } finally { starting = false; refresh(); }
-    // Pengguna bisa saja sudah membuka sesi lain sementara ini dibuat.
+    // The user may have opened another session while this one was being made.
     if (agent === agents.devin) visit(cwd);
     if (current) await remove(s); else { show(s); if (eager) { eager = false; submit(); } }
   }, () => startIn(cwd, agent));
@@ -437,14 +437,14 @@ async function pickFolder() {
   if (picked) startIn(picked);
 }
 
-/** Menyiapkan sesi yang belum tersambung ke Devin; aman dipanggil berkali-kali. */
+/** Prepares a session not connected to its agent yet; safe to call any number of times. */
 function prepare(s) {
   if (s.ready) return unfold(s);
   s.loading ??= (s.empty ? renew(s) : load(s).then(() => { if (s.outside) talk.note(s, 'This session comes from Claude Desktop or a terminal. When you send a message, it continues here as a copy; the original stays as it is.'); })).finally(() => { s.loading = null; });
   return s.loading;
 }
 
-/** Memasang sesi agent yang sekarang aktif di dalam sesi gabungan. */
+/** Puts the agent session that is now active into the combined session. */
 function adopt(s, { link, session: id, configOptions }) {
   turnsOf.move(markOf(s), link.id);
   const marks = ['pinned', 'archived'].filter((name) => link.id !== markOf(s) && marked(name, s));
@@ -461,7 +461,7 @@ function adopt(s, { link, session: id, configOptions }) {
   for (const name of marks) setMark(name, s, true);
 }
 
-/** Pilihan awal untuk agent yang baru bergabung. Izin tidak pernah ikut dari agent sebelumnya. */
+/** The first choices for an agent that just joined. Permissions never carry over from the previous agent. */
 async function settle(s, created) {
   if (created) {
     await applyOptions(s, startOptions(s.home, agentOf(s)));
@@ -473,10 +473,10 @@ async function settle(s, created) {
 
 // ---- Riwayat panjang ----
 
-/** Giliran yang digambar saat sesi dibuka, yang ditambahkan setiap kali menggulir ke atas, dan batas sebelum dirapikan. */
+/** Turns drawn when a session opens, those added with every scroll upwards, and the limit before tidying up. */
 const SHOWN = 12, MORE = 12, MOST = 40;
 
-/** Yang tetap perlu diketahui tentang bagian yang tidak digambar: tugas latar dan file yang dihasilkan. */
+/** What still has to be known about the part that is not drawn: background tasks and files produced. */
 function note(s, u) {
   if (u.sessionUpdate === 'agent_switch') { for (const task of [...s.tasks.values(), ...s.agents.values()]) if (task.end === null) end(task); return; }
   if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return;
@@ -489,7 +489,7 @@ function remember(s, data) {
   const path = data.content?.find((c) => c.type === 'diff')?.path ?? data.locations?.[0]?.path;
   if (path) { s.outputs.delete(path); s.outputs.add(path); }
 }
-/** Hanya keluaran tugas latar yang masih bisa dibuka dari luar percakapan. */
+/** Only the output of background tasks can still be opened from outside the conversation. */
 function forgetTools(s) {
   const calls = new Set([...s.tasks.values()].map((t) => t.call));
   for (const id of s.kept.keys()) if (!calls.has(id)) s.kept.delete(id);
@@ -497,7 +497,7 @@ function forgetTools(s) {
 
 function paintOne(s, u, known) {
   if (u.sessionUpdate === 'user_message_chunk') {
-    // Dua pesan berturut-turut tanpa jawaban di antaranya tetap dua gelembung.
+    // Two messages in a row without an answer in between stay two bubbles.
     if (known.mark !== markIn(u)) s.block = null;
     known.mark = markIn(u);
     talk.stream(s, 'user', u.content, u._meta?.['cognition.ai/clientMessageId'] ?? null);
@@ -505,19 +505,19 @@ function paintOne(s, u, known) {
   else if (u.sessionUpdate !== 'tool_call_update' || known.has(u.toolCallId)) { if (u.toolCallId) known.add(u.toolCallId); draw1(s, u); }
 }
 
-/** Menggambar giliran `from` sampai sebelum `to` di luar layar, dan mengembalikan simpulnya. */
+/** Draws the turns from `from` up to `to` off screen, and returns their nodes. */
 async function paintTurns(s, from, to) {
   const list = await s.past.read(from, to), box = el('div', { className: 'log' }), known = new Set();
-  // Fungsi gambarnya selalu menambah di ujung `s.log`, jadi ujungnya dipinjam sebentar. Tidak ada jeda di antaranya.
+  // The drawing functions always add at the end of `s.log`, so that end is borrowed briefly. Nothing happens in between.
   const keep = Object.fromEntries(['log', 'block', 'group', 'plan', 'status', 'marker', 'tools', 'loading', 'lastText'].map((k) => [k, s[k]]));
   Object.assign(s, { log: box, block: null, group: null, plan: null, status: null, marker: null, tools: new Map(), loading: true });
   try { for (const u of list) paintOne(s, u, known); talk.finish(s); } finally { Object.assign(s, keep); }
-  // Teksnya menyusul paling lambat 50 ms, dan tingginya harus sudah pasti sebelum disisipkan.
+  // The text follows within 50 ms at most, and its height has to be settled before it is inserted.
   await new Promise((r) => setTimeout(r, 70));
   return [...box.children];
 }
 
-/** Menggambar giliran terakhir setelah riwayatnya lengkap. */
+/** Draws the last turns once the history is complete. */
 async function openPast(s) {
   s.filling = false;
   s.past ??= past();
@@ -532,7 +532,7 @@ async function openPast(s) {
   s.block = s.group = null;
 }
 
-/** Giliran yang lebih lama, saat pengguna menggulir mendekati atas. Posisi bacanya tidak bergeser. */
+/** Older turns, when the user scrolls near the top. The reading position does not shift. */
 async function older(s) {
   if (!s?.hidden || s.digging || s.loading) return;
   s.digging = true;
@@ -550,7 +550,7 @@ async function older(s) {
   if (box && s.hidden && box.scrollTop < 300) return older(s);
 }
 
-/** Melepas giliran lama dari layar begitu terlalu banyak, asal pengguna sedang di bawah. */
+/** Takes old turns off the screen once there are too many, as long as the user is at the bottom. */
 function trim(s, most = MOST, keep = SHOWN) {
   const box = scrollerOf(s), count = messagesIn(s) - s.hidden;
   if (!s.past || s.busy || s.digging || count <= most || (box && box.scrollHeight - box.scrollTop - box.clientHeight > 200)) return;
@@ -562,7 +562,7 @@ function trim(s, most = MOST, keep = SHOWN) {
   forgetTools(s);
 }
 
-/** Sesi yang tidak terlihat dan tidak bekerja: gambarnya dilepas, dan digambar lagi dari catatan saat dibuka. */
+/** Sessions that are out of sight and not working: their drawing is released, and drawn again from the record when opened. */
 const WARM = 2;
 const resting = (s) => s.ready && !s.busy && !s.empty && !s.asks.size && !s.queue.length && !s.loading && !s.digging && !s.helperOf && !s.helper && ![...s.tasks.values(), ...s.agents.values()].some((t) => t.end === null);
 function release() {
@@ -584,7 +584,7 @@ async function unfold(s) {
   await s.loading;
 }
 
-/** Setiap sesi Claude punya prosesnya sendiri, ratusan MB. Yang lama menganggur ditutup; pesan berikutnya membukanya lagi. */
+/** Every Claude session has its own process of hundreds of MB. Those idle for long are closed; the next message opens them again. */
 const REST = store.get('rest', 10 * 60_000);
 setInterval(() => {
   release();
@@ -607,7 +607,7 @@ async function fetchPast(s) {
   if (s.link) {
     s.steps = [];
     const all = await invoke('load_link', { link: s.link.id });
-    // Langkah revert biasanya datang sebelum jawabannya, jadi jangan sampai terhapus.
+    // Revert steps usually arrive before the answer, so they must not be cleared.
     const steps = s.steps;
     adopt(s, all);
     s.steps = steps;
@@ -622,7 +622,7 @@ async function fetchPast(s) {
   Object.assign(s, { ready: true, options: loaded.configOptions ?? s.options });
 }
 
-/** Devin tidak menyimpan sesi kosong, jadi setelah Devin mati sesinya dibuat lagi dengan pilihan yang sama. */
+/** Devin does not store empty sessions, so after Devin dies the session is made again with the same choices. */
 async function renew(s) {
   const wanted = s.options, old = s.id;
   const made = await invoke('new_session', { cwd: s.cwd, agent: agentOf(s).id });
@@ -639,7 +639,7 @@ async function renew(s) {
 
 const choices = (o) => o.options.flatMap((c) => c.options ?? [c]);
 
-/** Memasang pilihan yang berbeda, asal memang tersedia untuk akun atau model ini. */
+/** Sets the choices that differ, as long as this account or model really offers them. */
 async function applyOptions(s, wanted) {
   for (const { id, currentValue } of wanted) {
     const now = s.options.find((o) => o.id === id);
@@ -659,10 +659,10 @@ async function leave() {
   if (s?.empty) await remove(s).catch(() => {});
 }
 
-// Riwayat tombol kembali dan maju.
+// History for the back and forward buttons.
 const trail = { list: [], at: -1 };
 function reachable(step) {
-  // Sesi kosong tidak masuk riwayat, jadi dari sana "kembali" berarti ke sesi terakhir di riwayat.
+  // An empty session is not in the history, so from there "back" means the last session in it.
   const outside = step < 0 && current?.id !== trail.list[trail.at] ? 1 : 0;
   for (let i = trail.at + step + outside; trail.list[i]; i += step) if (sessions.has(trail.list[i])) return i;
   return -1;
@@ -674,7 +674,7 @@ function walk(step) {
   select(sessions.get(trail.list[i]), false);
 }
 
-// ---- Dua sesi berdampingan ----
+// ---- Two sessions side by side ----
 
 let second = null;
 const pane = split({
@@ -705,7 +705,7 @@ function openBeside(s) {
 function closeBeside() { second = null; pane.show(null); refresh(); }
 
 async function select(s, remember = true) {
-  // Yang di samping menjadi yang utama, dan sebaliknya.
+  // The one on the side becomes the main one, and the other way around.
   if (s === second) { second = current && !current.empty ? current : null; pane.show(second); }
   if (s !== current) await leave();
   if (remember && trail.list[trail.at] !== s.id) { trail.list.splice(trail.at + 1, Infinity, s.id); trail.at = trail.list.length - 1; }
@@ -720,7 +720,7 @@ async function select(s, remember = true) {
   refresh();
 }
 
-/** Layar tunggu; yang berakhir dengan "…" memang sedang mengerjakan sesuatu. */
+/** The waiting screen; one that ends in "…" is really doing something. */
 const waitScreen = (message) => el('div', { className: 'welcome' }, ...(message.endsWith('…') ? [el('span', { className: 'spark' }, el('i'), el('i'), el('i'))] : []), el('span', { textContent: message }));
 
 function show(s, message = '') {
@@ -733,7 +733,7 @@ function show(s, message = '') {
   refresh();
 }
 
-/** Claude membaca daftar konektornya hanya saat prosesnya mulai, jadi proses yang sedang menganggur diganti. */
+/** Claude only reads its list of connectors when its process starts, so an idle process is replaced. */
 async function reconnected() {
   const s = current;
   if (s?.ready && !s.busy && agentOf(s) === agents.claude) await invoke('claude_folders', { session: s.id, folders: s.folders });
@@ -769,13 +769,13 @@ function mapped(next) {
   codeMap = next;
   paintCodeMap();
   refresh();
-  // Sesi yang masih kosong dibuat lagi supaya langsung ikut; yang sudah berjalan tidak diganggu.
+  // A session that is still empty is made again so it takes part at once; running ones are left alone.
   const s = current;
   if (changed && s?.empty && s.ready && !s.busy && !s.reading && !s.folders.length && scroll.contains(s.log)) guard(async () => { current = null; await remove(s); await startIn(s.cwd, agentOf(s)); });
 }
 async function setCodeMap(on) {
   store.set('code-map', on);
-  // Sakelarnya langsung berubah; jawabannya menyusul.
+  // The switch changes at once; the answer follows.
   codeMap = { ...codeMap, on };
   mapped(await invoke('code_map', { on }));
 }
@@ -793,24 +793,24 @@ const planner = schedule({
     try {
       const wanted = ['model', 'mode'].filter((id) => task[id]).map((id) => ({ id, currentValue: task[id] }));
       await applyOptions(s, wanted);
-      // Tanpa pengguna di depan layar, lebih baik gagal daripada diam-diam memakai izin atau model yang lain.
+      // With no user at the screen, failing is better than silently using another permission mode or model.
       for (const { id, currentValue } of wanted) if (s.options.find((o) => o.id === id)?.currentValue !== currentValue) throw `${agent.name} no longer offers the ${id === 'mode' ? 'permission mode' : 'model'} “${currentValue}”. Edit the task to choose another.`;
       if (/^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue)) throw 'Scheduled tasks do not run with permissions bypassed.';
     } catch (error) { await remove(s).catch(() => {}); throw error; }
     Object.assign(s, { title: `${task.name} · ${when(Date.now(), 0)}`, named: true });
     const turn = deliver(s, { text: task.prompt, blocks: [{ type: 'text', text: task.prompt }] });
     return { session: s.id, done: turn.then(({ reason, failed }) => {
-      // Devin baru menyimpan sesinya setelah ada pesan. Judul yang gagal disimpan tidak menggagalkan tugasnya.
+      // Devin only stores a session once it has a message. A title that could not be saved does not fail the task.
       if (!s.link) invoke('rename_session', { session: s.id, title: s.title }).catch(() => {});
       return failed ?? (reason === 'cancelled' ? 'You stopped it.' : STOP[reason] ?? null);
     }) };
   },
 });
-/** Sesi yang memuat ID agent ini, walaupun agent-nya sudah berganti. */
+/** The session that holds this agent ID, even when its agent has changed since. */
 const owner = (id) => sessions.get(id) ?? [...sessions.values()].find((s) => Object.values(s.link?.parts ?? {}).includes(id));
 function openScheduled() { scroll.replaceChildren(planner.node); planner.show(); scroll.scrollTop = 0; }
 
-/** Seberapa banyak pekerjaan agent yang ditampilkan di percakapan. */
+/** How much of the agent's work the conversation shows. */
 const VIEWS = { summary: ['Summary', 'Only messages, answers and changed files'], normal: ['Normal', 'Steps folded into one line'], verbose: ['Verbose', 'Every step and thought unfolded'] };
 function setView(id) {
   store.set('view', id);
@@ -837,7 +837,7 @@ function openSettings() {
   scroll.scrollTop = 0;
 }
 
-/** Sematan dan arsip hanya catatan aplikasi ini; sesinya sendiri tidak disentuh. */
+/** Pins and the archive are only notes of this app; the sessions themselves are not touched. */
 const marked = (name, s) => store.get(name, []).includes(markOf(s));
 function setMark(name, s, on) {
   const rest = store.get(name, []).filter((id) => id !== markOf(s));
@@ -859,7 +859,7 @@ function actions(s) {
   return [
     ...(s === second ? [{ label: 'Close side by side', run: closeBeside }] : s === current || s.empty ? [] : [{ label: 'Open side by side', key: 'Ctrl+click', run: () => openBeside(s) }]),
     { label: pin ? 'Unpin' : 'Pin', run: () => { setMark('pinned', s, !pin); refresh(); } },
-    // Yang asli milik Claude Desktop atau terminal, jadi menghapusnya punya peringatan sendiri.
+    // The original belongs to Claude Desktop or the terminal, so deleting it has a warning of its own.
     ...(s.outside ? [] : [{ label: 'Rename', run: () => rename(s) }]),
     ...(s.outside || s.empty || s.link ? [] : [{ label: 'Duplicate', hint: 'Continue in a copy of this conversation. This one stays as it is', run: () => guard(async () => { await prepare(s); for (let i = 0; i < 30 && !s.steps.length; i++) await new Promise((r) => setTimeout(r, 100)); await fork(s, s.steps.at(-1)?.stepId); }) }]),
     ...(s.empty ? [] : [{ label: 'Archive', run: () => archive(s, true) }]),
@@ -871,7 +871,7 @@ async function rename(s) {
   if (title && title !== s.title) guard(async () => { await (s.link ? invoke('update_link', { link: s.link.id, title }) : invoke('rename_session', { session: s.id, title })); s.title = title; refresh(); });
 }
 
-/** Sesi asli milik Claude Desktop atau terminal, atas permintaan pengguna. */
+/** The original session of Claude Desktop or the terminal, at the user's request. */
 async function removeOriginal(s) {
   if (!await confirmAction('Delete the original session?', [`“${s.title}” was made in Claude Desktop or a terminal. Deleting it removes the conversation there too, not only from this list. This can't be undone.`, 'To only hide it here, archive it instead.'], 'Delete everywhere')) return;
   guard(async () => {
@@ -894,7 +894,7 @@ async function confirmRemove(s) {
   guard(async () => {
     const home = s.home, left = await remove(s);
     if (left) setTimeout(() => guard(() => { throw `The session is deleted here, but Claude Code's own copy could not be: ${left}`; }), 300);
-    // Kalau ini lanjutan dari sesi Claude Desktop, yang asli muncul lagi.
+    // If this continued a Claude Desktop session, the original appears again.
     if (agentsOf(s).includes(agents.claude)) loadOutside();
     if (s === current) { current = null; await startIn(home); }
     refresh();
@@ -905,7 +905,7 @@ async function confirmRemove(s) {
   });
 }
 
-/** Menjalankan aksi; kegagalannya tampil di atas percakapan. */
+/** Runs an action; a failure appears above the conversation. */
 async function guard(action, retry) {
   try {
     await action();
@@ -925,7 +925,7 @@ async function guard(action, retry) {
 
 // ---- Kerangka ----
 
-/** Akun agent yang sedang dipakai, dibaca dari CLI-nya masing-masing. */
+/** The agent's account in use, read from its own CLI. */
 const accounts = new Map();
 let shownAccount = null;
 const readAccount = (agent) => (agent === agents.devin
@@ -937,7 +937,7 @@ function loadAccount(agent) {
   readAccount(agent).catch(() => ({ name: 'Not signed in', plan: '', email: '' })).then((x) => { accounts.set(agent.id, x); shownAccount = null; refresh(); });
 }
 function drawAccount(agent) {
-  // Keduanya dibaca, karena menu akun menawarkan ganti akun untuk setiap agent.
+  // Both are read, because the account menu offers to switch accounts for each agent.
   Object.values(agents).forEach(loadAccount);
   const x = accounts.get(agent.id), key = JSON.stringify([agent.id, x]);
   if (key === shownAccount) return;
@@ -959,7 +959,7 @@ async function signOut(agent) {
     refresh();
   });
 }
-/** Update resmi CLI-nya di panel terminal, karena ia bisa bertanya. Versi barunya dipakai begitu agent-nya tidak bekerja. */
+/** The CLI's official update in the terminal panel, because it may ask something. The new version is used once the agent is not working. */
 async function updateAgent(agent, done) {
   const before = versions[agent.id];
   await shells.run(await invoke('update_command', { agent: agent.id }));
@@ -973,7 +973,7 @@ async function updateAgent(agent, done) {
     return;
   }
 }
-/** Menjalankan login resmi CLI-nya di panel terminal, lalu menunggu sampai akunnya terbaca. */
+/** Runs the CLI's official sign-in in the terminal panel, then waits until the account can be read. */
 let signing = 0;
 async function signIn(agent) {
   if (placeOf(current?.cwd)) {
@@ -989,7 +989,7 @@ async function signIn(agent) {
     await new Promise((r) => setTimeout(r, 3000));
     const x = await readAccount(agent).catch(() => null);
     if (!x?.signedIn || x.key || JSON.stringify(x) === before) continue;
-    // Tepat setelah login, CLI kadang belum tahu email dan paketnya.
+    // Right after signing in, the CLI sometimes does not know the email and plan yet.
     if (!x.email && i < 95) { i = Math.max(i, 90); continue; }
     accounts.set(agent.id, x);
     shownAccount = null;
@@ -1017,7 +1017,7 @@ function refresh() {
   requestAnimationFrame(() => { planned = false; draw(); });
 }
 
-/** Pesan yang menunggu giliran: dikirim sekarang juga ke pekerjaan yang berjalan, atau dibatalkan. */
+/** Messages waiting in line: sent into the running work right away, or removed. */
 const queueRows = (s) => (s?.queue ?? []).map((message) => el('div', {},
     el('small', { textContent: 'Queued' }), el('span', { textContent: unrelay(message.text)?.text ?? (message.text || 'Attachment') }),
     el('button', { type: 'button', textContent: 'Send now', onclick: () => { s.queue = s.queue.filter((x) => x !== message); deliver(s, message); } }),
@@ -1063,7 +1063,7 @@ function draw() {
   if (dock.showing('side')) sidePage.draw(s);
 }
 
-/** Selama Devin bekerja, tombol menghentikan; kalau ada pesan baru, tombol mengirimnya. */
+/** While the agent works the button stops it; with a new message in the box it sends that. */
 const stops = () => Boolean(current?.busy) && box.isEmpty();
 function refreshSend() {
   send.disabled = !current || (!current.busy && box.isEmpty());
@@ -1074,17 +1074,17 @@ function refreshSend() {
 }
 
 const EFFORT = / (Low|Medium|High|XHigh|Max)$/;
-/** "SWE-2.1 Medium" membingungkan di sebelah pilihan effort yang sebenarnya, jadi akhirannya dilepas. */
+/** "SWE-2.1 Medium" is confusing next to the real effort choice, so that ending is dropped. */
 const modelName = (c, hasEffort) => (hasEffort && !c.value.startsWith('fusion') ? c.name.replace(EFFORT, '') : c.name);
 
-/** Menu model: empat model utama, lalu Effort dan semua model lain sebagai submenu. */
+/** The model menu: four main models, then Effort and all other models as submenus. */
 function modelMenu(button, s, model, effort, change) {
   const all = choices(model), start = startOptions(s.home, agentOf(s)).find((o) => o.id === 'model')?.currentValue;
   const find = (test) => all.filter(test);
   const top = [...new Set([
     ...find((c) => c.value === start), ...find((c) => priceOf(s, c.value)?.free), ...agentOf(s).featured.flatMap((re) => find((c) => re.test(c.value)).slice(0, 1)), ...all,
   ])].slice(0, 4);
-  // Model yang sedang dipakai selalu terlihat di menu utama.
+  // The model in use is always visible in the main menu.
   const now = all.find((c) => c.value === model.currentValue);
   if (now && !top.includes(now)) top[top.length - 1] = now;
   const names = all.map((c) => modelName(c, effort));
@@ -1128,7 +1128,7 @@ function drawOptions(s) {
       const model = list.find((x) => x.category === 'model')?.currentValue, on = now === all[1];
       const cost = priceOf(s, `${model}-lightning`) ?? priceOf(s, `${model}-fast`), base = priceOf(s, model);
       const flip = async () => {
-        // Kecepatan tinggi bisa membuat model gratis jadi berbayar.
+        // High speed can turn a free model into a paid one.
         if (!on && !cost?.free && !await confirmAction(`Turn on ${all[1].name}?`, `${base?.free ? 'This model is free at standard speed. ' : ''}${all[1].name} costs ${cost ? `${cost.price} per 1M tokens` : 'more'} and uses your ${agentOf(s).name} quota.`, 'Turn on', false)) return;
         change(o, other.value);
       };
@@ -1171,7 +1171,7 @@ async function runLocal(s, name, text) {
   }
 }
 
-/** Salinan proyek di cabang baru; hasilnya folder kerjanya. */
+/** A copy of the project on a new branch; the result is its working folder. */
 async function newTree(home, name) {
   const made = await invoke('worktree_add', { cwd: home, name: name.slice(0, 80) });
   worktrees[made.path.toLowerCase()] = { home, root: made.root, branch: made.branch };
@@ -1179,7 +1179,7 @@ async function newTree(home, name) {
   return made.path;
 }
 
-/** Memindahkan sesi kosong ke salinan proyek di cabang baru, dengan pilihan yang sama. */
+/** Moves an empty session into a copy of the project on a new branch, with the same choices. */
 async function branchOff(s) {
   const home = s.cwd, wanted = keepable(s), agent = agentOf(s), { folders } = s;
   const next = await create(await newTree(home, input.value.trim()), agent);
@@ -1194,20 +1194,20 @@ async function branchOff(s) {
 let eager = false;
 async function submit(queue = false) {
   let s = current;
-  // Kalimatnya belum selesai: tombol kirim menutup diktenya dulu, supaya hasilnya bisa diperiksa.
+  // The sentence is not finished: the send button ends dictation first, so the result can be checked.
   if (mic.active()) return mic.stop();
-  // Enter ditekan saat sesinya masih disiapkan: dikirim begitu siap.
+  // Enter was pressed while the session was still being prepared: sent as soon as it is ready.
   if (!s && !box.isEmpty()) { eager = true; return; }
   if (!s || box.isEmpty() || s.reading) return;
   s.reading = true;
   try {
-    // Sebelum isinya dibaca, supaya file yang disebut menunjuk ke salinannya.
+    // Before the content is read, so that files mentioned point into the copy.
     if (s.empty && s.apart && !/^\/(usage|add-dir)\b/.test(input.value)) { const old = s; input.readOnly = true; try { s = await branchOff(old); s.reading = true; } finally { old.reading = false; input.readOnly = false; } }
     const message = await box.read();
     const [, local, rest] = message.text.match(/^\/(btw|recap|code-review|fork|revert|usage|add-dir)(?:\s+([^]*))?$/) ?? [];
     if (local) return await runLocal(s, local, rest?.trim());
     if (!scroll.contains(s.log) && s === current) show(s);
-    // Isi kotak dibiarkan sampai sesi siap, supaya tidak hilang kalau Devin gagal menyambung.
+    // The box keeps its content until the session is ready, so nothing is lost when connecting fails.
     s.running++;
     refresh();
     try { await prepare(s); } finally { s.running--; }
@@ -1221,21 +1221,21 @@ async function submit(queue = false) {
   }
 }
 
-// Sesudah sebanyak ini giliran otomatis tanpa pesan pengguna, All in One Code berhenti supaya tidak berputar tanpa akhir.
+// After this many automatic turns without a user message, All in One Code stops, so nothing goes on forever.
 const AUTO_LIMIT = 10;
-/** Jawaban yang terpotong dilanjutkan sendiri, paling banyak sekian kali berturut-turut. */
+/** Answers that were cut off are continued automatically, at most this many times in a row. */
 const CUTS = 3;
 function resumes() { return store.get('resume', true); }
 function continues() { return store.get('auto-continue', true); }
 
-/** Perintah latar selesai sendiri: kabari agent, digabung dengan yang selesai hampir bersamaan. */
+/** A background command ended by itself: tell the agent, together with others that ended at about the same time. */
 function announce(s, task) {
   if (agentOf(s).continuesAlone) return;
   s.exited = Date.now();
   if (!s.auto || !continues() || (task.kind !== 'agent' && !s.busy && wakes())) return;
   s.finished.push(task);
   clearTimeout(s.timer);
-  // Devin yang baru biasanya bangun sendiri. Kabar dari sini hanya cadangan kalau ternyata tidak.
+  // Newer Devin versions usually wake up by themselves. Telling them from here is only for when they do not.
   const patient = wakesItself(versions.devin);
   s.timer = setTimeout(tell, 1500);
   function tell() {
@@ -1253,11 +1253,11 @@ function announce(s, task) {
   }
 }
 
-// ---- Giliran yang dimulai agent sendiri ----
+// ---- Turns the agent starts by itself ----
 
 const versions = {}, PATIENCE = store.get('patience', 10_000);
 const readVersion = (agent) => invoke('agent_version', { agent: agent.id }).catch(() => null).then((version) => (versions[agent.id] = version));
-/** Devin versi ini sudah pernah terlihat bangun sendiri. */
+/** This version of Devin has been seen waking up by itself. */
 function wakes() { return Boolean(versions.devin) && store.get('devin-wakes', null) === versions.devin; }
 
 function aloneBegin(s) { s.alone = true; s.running++; s.lastText = ''; talk.begin(s); refresh(); }
@@ -1273,10 +1273,10 @@ function aloneEnd(s, quiet = false) {
   if (s.queue.length && !quiet) deliver(s, s.queue.shift()); else if (!quiet) tellUser(s, 'end_turn', null);
   refresh();
 }
-/** Devin tidak mengabarkan awal dan akhir giliran yang dimulainya sendiri, jadi keduanya dikenali dari kegiatannya. */
+/** Devin does not announce the start and end of a turn it begins itself, so both are recognized by its activity. */
 function stir(s, u) {
   if (agentOf(s) !== agents.devin || s.loading) return;
-  // Keluaran perintah yang masih jalan di latar bukan tanda Devin sedang bekerja.
+  // Output of a command still running in the background is no sign that Devin is working.
   if (u.toolCallId && [...s.tasks.values()].some((t) => t.call === u.toolCallId)) return;
   if (!s.alone) {
     if (s.running || !s.exited || Date.now() - s.exited > 90_000 || !['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(u.sessionUpdate)) return;
@@ -1289,7 +1289,7 @@ function stir(s, u) {
   s.exited = Date.now();
   clearTimeout(s.calm);
   const rest = () => { if (s.asks.size) s.calm = setTimeout(rest, 4000); else aloneEnd(s); };
-  // Sesudah jawaban biasanya memang selesai; sesudah langkah lain masih ada lanjutannya.
+  // After an answer it is usually really over; after another step there is more to come.
   s.calm = setTimeout(rest, u.sessionUpdate === 'agent_message_chunk' ? 4000 : 45_000);
 }
 
@@ -1316,7 +1316,7 @@ const turnLook = turnView({
     dock.reload();
   }),
 });
-/** Bisa datang sesaat sebelum gilirannya dianggap selesai. */
+/** Can arrive just before its turn counts as finished. */
 function showHint(s) {
   const text = s.hint;
   s.hint = null;
@@ -1325,7 +1325,7 @@ function showHint(s) {
 const messagesIn = (s) => (s.hidden ?? 0) + s.log.querySelectorAll('.message').length;
 const stepOf = (message) => message?.querySelector('.user')?.dataset.step;
 
-/** Memotret proyek sebelum agent bekerja. Proyek yang lambat dipotret tidak boleh menahan pesannya. */
+/** Records the project before the agent works. A project that is slow to record must not hold up the message. */
 async function openTurn(s) {
   await s.closing;
   const known = new Set(s.tools.keys()), shot = invoke('turn_start', { cwd: s.cwd, session: markOf(s) }).catch(() => null);
@@ -1333,7 +1333,7 @@ async function openTurn(s) {
   s.turn = { from, known, key: markOf(s) };
   if (from) turnsOf.room(s.turn.key, s.turn.key);
 }
-/** Kartu dan tombolnya disisipkan di tempatnya, walaupun pesan berikutnya sudah dikirim. */
+/** The card and its buttons are inserted in their place, even when the next message was already sent. */
 function closeTurn(s) {
   const turn = s.turn, message = [...s.log.querySelectorAll('.message')].at(-1), at = Date.now(), n = messagesIn(s);
   s.turn = null;
@@ -1349,7 +1349,7 @@ function closeTurn(s) {
     talk.after(s, last, ...(record.files.length ? [turnLook.card(s, record)] : []), ...(answer ? [turnLook.foot(s, answer, at, () => stepOf(message))] : []));
   })().catch(() => {});
 }
-/** Untuk giliran yang digambar dari riwayat: kartu yang tercatat, dan tombol di bawah setiap jawaban. `nodes` ikut bertambah. */
+/** For turns drawn from the history: the recorded card, and the buttons below every answer. `nodes` grows along. */
 function dress(s, nodes, offset) {
   const box = el('div');
   box.append(...nodes);
@@ -1388,9 +1388,9 @@ async function deliver(s, message) {
   s.hint = null;
   try {
     if (s.running === 1) await openTurn(s);
-    // Pesan yang dikirim saat Devin bekerja digabungkan Devin ke giliran yang sedang berjalan.
+    // Devin merges a message sent while it works into the running turn.
     const answer = invoke('prompt', { session: s.id, blocks: message.blocks, side: false, link: s.link?.id ?? null });
-    // Dihentikan selagi proyeknya dipotret: pesannya tetap tercatat di agent, lalu berhenti.
+    // Stopped while the project was being recorded: the message still reaches the agent, which then stops.
     if (s.halt) setTimeout(() => invoke('cancel', { session: s.id }).catch(() => {}), 150);
     reason = (await answer).stopReason;
     if (s.link) s.link.pending = false;
@@ -1418,7 +1418,7 @@ async function deliver(s, message) {
   if (s === current) { changes.soon(); dock.reload(); }
   if (onward) { const text = resume(s.cuts, reason); return deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); }
   if (cut && s.cuts > CUTS && !s.queue.length) talk.offer(s, `${agentOf(s).name} hit the limit ${s.cuts} times in a row. It may be going around in circles; a smaller or clearer request often helps.`, 'Continue anyway', () => { s.cuts = 0; const text = resume(2, reason); deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); });
-  // Antrean ditahan kalau giliran ini dihentikan atau gagal, supaya pengguna yang memutuskan.
+  // The queue is held when this turn was stopped or failed, so the user decides.
   if (s.queue.length && !failed && reason !== 'cancelled') { deliver(s, s.queue.shift()); return { reason, failed }; }
   s.usedAt = Date.now();
   setTimeout(() => trim(s), 600);
@@ -1450,7 +1450,7 @@ function fixFindings(review, list) {
   findingsChanged(review);
   guard(async () => { await prepare(s); const text = fixText(list, review.who), message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); });
 }
-/** Diperiksa oleh sesi baru yang belum melihat percakapannya, lalu sesi itu dihapus. */
+/** Reviewed by a new session that has not seen the conversation; that session is deleted afterwards. */
 function startReview(s, agent = agentOf(s)) {
   return guard(async () => {
     if (s.reviewing) throw 'A review is already running.';
@@ -1486,7 +1486,7 @@ function startReview(s, agent = agentOf(s)) {
       if (stopped) talk.note(s, 'Review stopped.'); else throw error;
     } finally {
       s.reviewing = false;
-      // Tampilannya tetap ada di Background tasks; sesinya sendiri tidak dipakai lagi.
+      // What it did stays visible under Background tasks; the session itself is no longer used.
       if (x) { x.ready = false; remove(x).catch(() => {}); }
       refresh();
     }
@@ -1504,7 +1504,7 @@ const watcher = pullWatch({
   changed: () => changes.refresh(),
 });
 function archives() { return store.get('archive-merged', false); }
-/** Mencatat pull request yang dibuat dari sesi ini. */
+/** Notes a pull request that was made from this session. */
 function ownPull(s, text) { const number = Number(text?.match(/https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/(\d+)/)?.[1]); if (number) watcher.own(markOf(s), { number }); }
 function pullMenu(pr, redraw) {
   const s = current, mark = markOf(s), on = watcher.fixing(mark, pr.number), me = agentOf(s).name;
@@ -1523,7 +1523,7 @@ function pullMenu(pr, redraw) {
 
 // ---- Pindah agent ----
 
-/** Agent lain melanjutkan sesi ini. `unfinished`: pesan yang belum sempat dikerjakan agent sebelumnya. */
+/** The other agent continues this session. `unfinished`: a message the previous agent did not get to. */
 function switchAgent(s, agent, unfinished = null) {
   const from = agentOf(s);
   if (agent === from) return;
@@ -1534,7 +1534,7 @@ function switchAgent(s, agent, unfinished = null) {
       if (!await confirmAction(`Stop what ${from.name} runs in the background?`, `Only one agent works on the files at a time, so ${working.length === 1 ? `“${working[0].command}” stops` : `${working.length} background tasks stop`} before ${agent.name} takes over.`, 'Stop and switch')) return;
       for (const task of working) { await kill(s, task); if (task.end === null) return; }
     }
-    // Selama pindah tidak boleh ada pesan yang masuk ke agent yang lama.
+    // While switching, no message may reach the old agent.
     s.reading = true;
     s.running++;
     talk.begin(s);
@@ -1556,7 +1556,7 @@ function switchAgent(s, agent, unfinished = null) {
   });
 }
 
-/** Mengembalikan file proyek ke saat agent berganti. Percakapannya tetap. */
+/** Brings the project's files back to when the agents switched. The conversation stays. */
 function restore(s, point) {
   return guard(async () => {
     if (s.busy) throw `Stop ${agentOf(s).name} before restoring files.`;
@@ -1575,7 +1575,7 @@ function restore(s, point) {
   });
 }
 
-/** Perintah yang diartikan Devin sendiri tidak boleh didahului catatan serah terima. */
+/** Commands Devin interprets itself must not be preceded by a handover note. */
 function settled(s) { if (s.link?.pending) throw `Send ${agentOf(s).name} a message first, so it knows what happened before.`; }
 
 // ---- Kemampuan khusus Devin ----
@@ -1585,27 +1585,27 @@ function extra(s, name, params = {}) {
   return invoke('devin_extra', { session: s.id, name, params });
 }
 
-/** Wadah percakapan kecil yang digambar dengan modul yang sama: isi subagent dan obrolan samping. */
+/** Holds a small conversation drawn by the same module: a subagent's work, or the side chat. */
 function subview(cwd) {
   const v = { cwd, loading: true, folders: [], agents: new Map(), steps: [] };
   talk.reset(v);
   return v;
 }
 
-/** Menjalankan perintah Devin yang dijawab langsung tanpa model, tanpa menampilkannya di percakapan. */
+/** Runs a Devin command that is answered directly without a model, without showing it in the conversation. */
 async function quiet(s, text, fresh = false) {
-  // Sesi agent yang baru dibuat pasti belum bekerja, walau pesan pertamanya sudah menunggu.
+  // A newly made agent session is surely not working yet, even when its first message is waiting.
   if ((s.busy && !fresh) || s.capture) throw `Wait until ${agentOf(s).name} is done.`;
   s.capture = { text: '', meta: {} };
   try {
     await invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: false });
-    // Jawabannya bisa sampai sesaat setelah gilirannya dinyatakan selesai.
+    // The answer can arrive just after its turn was declared finished.
     for (let i = 0; i < 20 && !s.capture.text; i++) await new Promise((r) => setTimeout(r, 50));
     return s.capture;
   } finally { s.capture = null; }
 }
 
-/** Devin mengubah folder lewat perintahnya sendiri; Claude hanya saat prosesnya dimulai. */
+/** Devin changes folders with its own commands; Claude only when its process starts. */
 async function setFolders(s, folders, before = s.folders, fresh = false) {
   if (!agentOf(s).extras) await invoke('claude_folders', { session: s.id, folders });
   else {
@@ -1625,7 +1625,7 @@ async function addFolder(s, typed) {
 
 function removeFolder(s, path) { return guard(() => setFolders(s, s.folders.filter((x) => x !== path))); }
 
-/** Laporan untuk halaman Usage, dalam bentuk yang sama untuk kedua agent. */
+/** Reports for the Usage page, in the same shape for both agents. */
 async function report1(s, name) {
   if (agentOf(s).extras) return quiet(s, name);
   const get = (subtype) => invoke('claude_control', { session: s.id, request: { subtype } });
@@ -1635,7 +1635,7 @@ async function report1(s, name) {
   return { text: '', meta: { 'cognition.ai/sessionStats': { requests: sessionOf(usage) } } };
 }
 
-/** Status langsung dari Devin kalau sudah tersambung; sebelum itu dari perintah CLI-nya. */
+/** Live status from Devin when it is connected; before that from its CLI command. */
 async function listConnectors() {
   if (current && !agentOf(current).extras) return current.ready ? connectorsOf(await invoke('claude_control', { session: current.id, request: { subtype: 'mcp_status' } })) : [];
   if (!current?.ready) return (await invoke('devin_info', { kind: 'connectors', cwd: current?.cwd ?? null }).then(parseConnectors)).map((c) => ({ ...c, off: [] }));
@@ -1643,7 +1643,7 @@ async function listConnectors() {
   return servers.map((c) => ({ name: c.serverId, enabled: !c.disabled, status: c.connectionStatus, source: c.sourcePath, off: c.disabledTools ?? [], detail: c.serverUrl ?? c.url ?? [c.command, ...(c.args ?? [])].filter(Boolean).join(' ') }));
 }
 
-/** "Login" menjadi "Login (2)", lalu "Login (3)". */
+/** "Login" becomes "Login (2)", then "Login (3)". */
 function forkTitle(title) {
   const bare = title.replace(/ \(\d+\)$/, ''), taken = new Set([...sessions.values()].map((s) => s.title));
   let n = 2;
@@ -1690,7 +1690,7 @@ async function revert(s, stepId, text) {
   });
 }
 
-/** Devin tidak menerima perintah yang diubah dari aplikasi lain, jadi yang asli ditolak dan versi pengguna diminta sebagai gantinya. */
+/** Devin does not accept edited commands from other apps, so the original is refused and the user's version requested instead. */
 function runEdited(s, command) {
   s.approved = command;
   const text = `I changed that command before approving it. Run exactly this instead:\n\`\`\`\n${command}\n\`\`\``;
@@ -1707,7 +1707,7 @@ async function kill(s, task) {
   task.stopping = true;
   refresh();
   const stopIt = () => (task.cancel ? task.cancel() : task.helper ? crew.stop(s, task.id) : !agentOf(s).extras ? invoke('claude_control', { session: s.id, request: { subtype: 'stop_task', task_id: task.taskId ?? task.id } }) : task.kind === 'agent' ? extra(s, 'subagent/cancel', { agentId: task.id }) : invoke('kill_task', { session: s.id, task: task.id }));
-  // Devin menjawab "ok" bahkan untuk perintah yang tidak dikenalnya, jadi yang dipercaya hanya kabar bahwa prosesnya keluar.
+  // Devin answers "ok" even to commands it does not know, so only the news that the process ended is trusted.
   await guard(async () => {
     try {
       await stopIt();
@@ -1719,7 +1719,7 @@ async function kill(s, task) {
 
 function stop(s) {
   s.halt = true;
-  // Sesudah dihentikan pengguna, tugas latar yang selesai tidak boleh menjalankan agent lagi.
+  // After the user stopped it, a finished background task must not set the agent going again.
   s.auto = false;
   crew.stop(s);
   for (const answer of [...s.asks.values()]) answer(null);
@@ -1727,9 +1727,9 @@ function stop(s) {
   invoke('cancel', { session: s.id }).catch((e) => talk.note(s, String(e), 'error'));
 }
 
-// ---- Kejadian dari Devin ----
+// ---- Events from the agents ----
 
-/** Menggambar satu pembaruan ke wadah kecil. */
+/** Draws one update into a small container. */
 function draw1(view, u) {
   if (u.sessionUpdate === 'agent_message_chunk') talk.stream(view, 'agent', u.content);
   else if (u.sessionUpdate === 'agent_thought_chunk') talk.stream(view, 'thought', u.content);
@@ -1740,7 +1740,7 @@ function draw1(view, u) {
 await listen('update', ({ payload: { sessionId, update: u, _meta: about } }) => {
   if (u.sessionUpdate === 'available_commands_update') { commands.set(sessionId, u.availableCommands); return; }
   const s = sessions.get(sessionId);
-  // Sesi yang baru dibuat atau baru dihapus; yang penting sudah ada di jawaban `new_session`.
+  // A session just made or just deleted; what matters is already in the answer to `new_session`.
   if (s) receive(s, u, about);
 });
 
@@ -1750,18 +1750,18 @@ function receive(s, u, about) {
     if (s.side && u.sessionUpdate !== 'usage_update') { draw1(s.side, u); sidePage.receive(); }
     return;
   }
-  // Perintah diam hanya dijalankan saat agent tidak bekerja, jadi semua teks yang datang adalah jawabannya.
+  // A quiet command only runs while the agent is not working, so all text that arrives is its answer.
   if (s.capture && u.sessionUpdate === 'agent_message_chunk') {
-    // `/context` juga melaporkan setiap subagent; yang ditampilkan hanya agent utama.
+    // `/context` also reports every subagent; only the main agent is shown.
     if (!ownerOf(u)) { s.capture.text += u.content?.text ?? ''; Object.assign(s.capture.meta, u._meta); }
     return;
   }
-  // Laporan dari halaman Usage bukan bagian percakapan, jadi tidak ikut tampil saat riwayat dimuat.
+  // Reports for the Usage page are not part of the conversation, so they do not show when history loads.
   if (s.loading && isReport(u)) return;
   const helper = trackAgent(s.agents, u, !s.loading);
   if (helper) {
     helper.view ??= subview(s.cwd);
-    // Selesai saat agent utama sudah diam berarti tidak ada yang menunggu hasilnya.
+    // Ending while the main agent is idle means nobody is waiting for the result.
     if (helper.end !== null && !s.loading && !agentOf(s).continuesAlone && helper.background && !helper.stopping && !s.busy) announce(s, helper);
     return refresh();
   }
@@ -1775,18 +1775,18 @@ function receive(s, u, about) {
     stir(s, u);
     s.past ??= past();
     s.past.add(u);
-    // Riwayat dicatat dulu; yang digambar hanya giliran terakhirnya, sesudah semuanya datang.
+    // History is recorded first; only its last turns are drawn, once everything has arrived.
     if (s.filling) return note(s, u);
   }
   switch (u.sessionUpdate) {
-    // Devin hanya mengirim pesan pengguna saat sesi lama dimuat, bukan untuk pesan baru.
+    // Devin only sends user messages when an old session loads, not for new ones.
     case 'user_message_chunk': return talk.stream(s, 'user', u.content, u._meta?.['cognition.ai/clientMessageId']);
     case 'agent_message_chunk': return talk.stream(s, 'agent', u.content);
     case 'agent_thought_chunk': return talk.stream(s, 'thought', u.content);
     case 'tool_call':
     case 'tool_call_update':
       talk.tool(s, u);
-      // Penanda latar bisa datang belakangan, tanpa perintahnya.
+      // The mark for the background can come later, without its command.
       const running = [...s.tasks.values()].filter((t) => t.end === null);
       track(s.tasks, { ...s.tools.get(u.toolCallId).data, ...u }, !s.loading);
       for (const task of running) if (task.end !== null && !task.stopping && u._meta?.terminal_exit) announce(s, task);
@@ -1798,7 +1798,7 @@ function receive(s, u, about) {
     case 'plan': return talk.plan(s, u.entries);
     case 'config_option_update': s.options = u.configOptions; break;
     case 'agent_switch':
-      // Yang masih berjalan milik agent sebelumnya sudah dihentikan saat pindah.
+      // What the previous agent still had running was stopped during the switch.
       for (const task of [...s.tasks.values(), ...s.agents.values()]) if (task.end === null) end(task);
       return talk.switched(s, u);
     case 'session_info_update': if (!u.title || s.link || s.named) return; s.title = u.title; break;
@@ -1819,7 +1819,7 @@ await listen('permission', ({ payload: { id, params } }) => {
     talk.note(s, 'Your edited command was allowed because it matches exactly.');
     return reply(once.optionId);
   }
-  // Judulnya biasanya sudah datang bersama langkahnya, bukan bersama permintaan izinnya.
+  // The title usually came with the step, not with the request for permission.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
   if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
   const main = front(s);
@@ -1832,7 +1832,7 @@ await listen('permission', ({ payload: { id, params } }) => {
 await listen('question', ({ payload: { id, params } }) => {
   const s = sessions.get(params.sessionId);
   const reply = (answer) => invoke('answer_question', { session: params.sessionId, id, answer }).catch((e) => s && talk.note(s, String(e), 'error'));
-  // Hanya formulir di dalam sesi yang bisa ditampilkan.
+  // Only forms within a session can be shown.
   if (!s || (params.mode ?? 'form') !== 'form') return reply({ action: 'cancel' });
   if (s.helperOf) (s.asking ??= new Set()).add(id);
   talk.question(front(s), id, params, reply);
@@ -1844,7 +1844,7 @@ let reading = null;
 /** Kabar khusus Claude. */
 function claudeNotice(s, name, params) {
   if (name === 'turn') {
-    // Claude bisa memulai giliran sendiri, misalnya setelah tugas latarnya selesai.
+    // Claude can start a turn by itself, for example after its background task ends.
     if (params.running && !s.running) aloneBegin(s);
     if (!params.running) aloneEnd(s);
   }
@@ -1865,7 +1865,7 @@ await listen('notice', ({ payload: { name, params } }) => {
   if (name === 'revert/stepsUpdated') {
     const s = sessions.get(params.sessionId);
     if (!s) return;
-    // Di sesi gabungan, revert hanya boleh sampai titik agent ini mengambil alih.
+    // In a combined session, revert may only go back to where this agent took over.
     const from = s.link ? params.steps.findIndex((x) => x.summary?.startsWith(`<handoff id="${s.link.handoff.id}"`)) : -1;
     const steps = !s.link ? params.steps : from < 0 ? [] : params.steps.slice(from + 1);
     s.steps = steps;
@@ -1878,9 +1878,9 @@ await listen('notice', ({ payload: { name, params } }) => {
 
 await listen('closed', ({ payload }) => {
   for (const s of sessions.values()) {
-    // Claude memakai satu proses per sesi; Devin satu untuk semuanya.
+    // Claude uses one process per session; Devin one for all of them.
     if (payload?.devin === undefined ? s.id !== payload : !agentOf(s).extras || placeKey(s.cwd) !== payload.devin) continue;
-    // Prosesnya sengaja ditutup karena menganggur; percakapannya tetap siap dipakai.
+    // Its process was closed on purpose because it was idle; the conversation is still ready to use.
     if (s.asleep) continue;
     s.ready = false;
     for (const task of [...s.tasks.values(), ...s.agents.values()]) end(task);
@@ -1891,10 +1891,10 @@ await listen('closed', ({ payload }) => {
 
 const back = () => { focused = true; touched = Date.now(); bell.back(); };
 await listen('tauri://blur', () => { focused = false; });
-// Windows kadang mengirim sinyal fokus padahal jendelanya tidak dibuka, misalnya saat notifikasi menutup.
+// Windows sometimes signals focus although the window was not opened, for example when a notification closes.
 await listen('tauri://focus', async () => { if (await appWindow.isFocused() && !await appWindow.isMinimized()) { back(); if (outside.status === 'ready' && Date.now() - outsideAt > 60_000) loadOutside(); } });
 for (const kind of ['pointerdown', 'keydown', 'wheel']) addEventListener(kind, back, { capture: true, passive: true });
-// Browser juga mengirim gerakan palsu saat isi di bawah kursor berubah; yang palsu tidak punya jarak.
+// Browsers also send false movement when content under the cursor changes; those have no distance.
 addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back(); }, { capture: true, passive: true });
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
@@ -1988,7 +1988,7 @@ $('calling').onclick = () => dock.open('call');
 $('composer').onsubmit = (e) => { e.preventDefault(); if (stops()) stop(current); else submit(); };
 for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => appWindow[b.dataset.window]();
 
-/** Sesi berikutnya atau sebelumnya menurut urutan yang terlihat di sidebar. */
+/** The next or previous session in the order the sidebar shows. */
 function step(by) {
   const rows = [...$('sessions').querySelectorAll('li')].filter((li) => li.querySelector('.open:not(.dim)')), now = rows.findIndex((li) => li.classList.contains('current'));
   if (rows.length) rows[now < 0 ? (by > 0 ? 0 : rows.length - 1) : (now + by + rows.length) % rows.length].querySelector('.open').click();
@@ -2030,7 +2030,7 @@ const keysOf = shortcuts([
 ]);
 function openShortcuts() { scroll.replaceChildren(keysOf.page()); scroll.scrollTop = 0; }
 const fileMenus = fileMenu({ folder: () => current?.cwd, guard, mention: (path) => { if (current) box.insert(`${mention(path)} `); }, open: (path) => { panel('side'); dock.openFile(path); } });
-/** Yang berlaku di setiap jendela: pintasan, menu file, tautan, dan tanda bahwa pengguna ada. */
+/** What applies in every window: shortcuts, the file menu, links, and signs that the user is there. */
 function equip(doc) {
   keysOf.attach(doc);
   fileMenus(doc);
@@ -2049,7 +2049,7 @@ window.addEventListener('focus', () => { stage.doc = document; });
 // ---- Mulai ----
 
 focused = await appWindow.isFocused();
-// Sebelum sesi pertama dibuat, supaya sesi itu sudah membawanya.
+// Before the first session is made, so that it already comes with them.
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 await tellPreview();
 await invoke('team_for_agents', { on: teamwork() });

@@ -1,7 +1,7 @@
-//! Sesi Claude yang dibuat di luar aplikasi ini, misalnya di Claude Desktop atau terminal.
-//! Bentuk berkasnya urusan dalam Claude dan bisa berubah, jadi dibaca lewat Agent SDK resminya. SDK itu bukan bagian
-//! dari aplikasi ini: pengguna mengunduhnya dari npm, versinya dipatok, dan isinya dicocokkan dengan checksum.
-//! Melanjutkan sesi luar membuat salinan, jadi yang asli tidak berubah. Yang asli hanya dihapus kalau pengguna memintanya.
+//! Claude sessions made outside this app, for example in Claude Desktop or a terminal.
+//! The shape of their files is Claude's internal business and can change, so they are read through its official Agent SDK. The SDK is
+//! not part of this app: the user downloads it from npm, with a pinned version and a checked checksum.
+//! Continuing an outside session makes a copy, so the original does not change. The original is only deleted when the user asks for it.
 
 use crate::claude_sessions::{Sessions, own};
 use crate::download::{self, Archive};
@@ -19,7 +19,7 @@ const SDK: Archive = Archive {
 };
 const READER: &str = include_str!("outside.mjs");
 
-/// Kuncinya supaya SDK tidak diunduh dua kali bersamaan.
+/// A lock, so the SDK is not downloaded twice at the same time.
 #[derive(Default)]
 pub struct Outside(Mutex<()>);
 
@@ -53,12 +53,12 @@ async fn read(app: &AppHandle, args: &[&str]) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
-/// Menghapus catatan percakapan milik Claude Code sendiri.
+/// Deletes the record Claude Code itself keeps of a conversation.
 pub async fn erase(app: &AppHandle, id: &str, cwd: &str) -> Result<(), String> {
     read(app, &["delete", id, cwd]).await.map(drop)
 }
 
-/// Menghapus sesi luar dari tempat asalnya, jadi juga hilang dari Claude Desktop dan terminal.
+/// Deletes an outside session where it came from, so it also disappears from Claude Desktop and the terminal.
 #[tauri::command]
 pub async fn delete_outside(app: AppHandle, claude: State<'_, Sessions>, session: String, cwd: String) -> Result<(), String> {
     let id = own(&session).ok_or("Not a Claude session")?;
@@ -69,7 +69,7 @@ pub async fn delete_outside(app: AppHandle, claude: State<'_, Sessions>, session
     erase(&app, id, &cwd).await
 }
 
-/// Sesi yang foldernya masih ada dan belum dilanjutkan di aplikasi ini.
+/// Sessions whose folder still exists and that were not continued in this app yet.
 #[tauri::command]
 pub async fn list_outside(app: AppHandle, claude: State<'_, Sessions>) -> Result<Vec<Value>, String> {
     let all = read(&app, &["list"]).await?;
@@ -83,7 +83,7 @@ pub async fn list_outside(app: AppHandle, claude: State<'_, Sessions>) -> Result
         .collect())
 }
 
-/// Menyalin percakapannya ke catatan aplikasi, supaya bisa dibuka seperti sesi lain.
+/// Copies the conversation into the app's record, so it can be opened like any other session.
 #[tauri::command]
 pub async fn open_outside(app: AppHandle, claude: State<'_, Sessions>, session: String, cwd: String, title: String) -> Result<(), String> {
     let id = own(&session).ok_or("Not a Claude session")?;

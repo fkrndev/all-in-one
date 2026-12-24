@@ -3,8 +3,8 @@
 <meta charset="utf-8">
 <title>All in One Code dictation</title>
 <script>
-// Dibuka oleh aplikasi di Chrome tanpa jendela. Teksnya dikirim balik ke aplikasi, dan mikrofon dilepas begitu selesai.
-const QUIET = 30000; // Berhenti sendiri kalau tidak ada yang bicara selama ini.
+// Opened by the app in Chrome without a window. The text goes back to the app, and the microphone is released when done.
+const QUIET = 30000; // Stops by itself when nobody has spoken for this long.
 const join = (a, b) => [a.trim(), b.trim()].filter(Boolean).join(' ');
 let sending = Promise.resolve();
 const say = (message) => (sending = sending.then(() => fetch('say', { method: 'POST', body: JSON.stringify(message) })).catch(gone));
@@ -26,7 +26,7 @@ function listen() {
   mic.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') problem = e.error; };
   mic.onend = async () => {
     if (over) return;
-    // Yang belum sempat dipastikan tetap disimpan daripada hilang.
+    // What was not confirmed yet is kept rather than lost.
     done = join(done, join(...last));
     last = ['', ''];
     quickEnds = Date.now() - began < 1500 ? quickEnds + 1 : 0;
@@ -41,7 +41,7 @@ function listen() {
   mic.start();
 }
 
-// Tanpa aplikasinya, misalnya saat berkas ini dibuka langsung, mikrofon tidak boleh menyala.
+// Without the app, for example when this file is opened directly, the microphone must not turn on.
 const real = !'{{lang}}'.startsWith('{');
 (async () => {
   while (real && !over) {

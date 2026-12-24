@@ -1,4 +1,4 @@
-// Panel perubahan git: diff, komentar per baris untuk agent, commit, push, dan pull request.
+// The git changes panel: diffs, comments per line for the agent, commit, push, and pull requests.
 import { el } from './render.js';
 import { diffTable } from './diff.js';
 import { icon } from './icons.js';
@@ -10,12 +10,12 @@ import { anchor, inline, numbered } from './review.js';
 const { invoke } = window.__TAURI__.core;
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-/** Pesan untuk agent dari komentar di baris diff. */
+/** The message for the agent made from comments on diff lines. */
 export function reviewText(comments) {
   return `Please address these review comments on the uncommitted changes:\n\n${comments.map((c, i) => `${i + 1}. \`${c.path}\` line ${c.line}${c.kind === 'del' ? ' (removed line)' : ''}: \`${c.code.trim().slice(0, 160)}\`\n   ${c.text.replace(/\n/g, '\n   ')}`).join('\n')}`;
 }
 
-/** Hasil pemeriksaan PR dalam satu baris. */
+/** The results of a pull request's checks in one line. */
 export function checkText(checks) {
   const count = (r) => checks.filter((c) => c.result === r).length, parts = [['failed', 'failed'], ['running', 'running'], ['passed', 'passed']].flatMap(([r, word]) => (count(r) ? [`${count(r)} ${word}`] : []));
   return parts.length ? `Checks: ${parts.join(', ')}` : 'No checks';
@@ -33,7 +33,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     try { found = await invoke('changes', { cwd }); } catch (error) { failure = String(error); }
     if (now !== turn || cwd !== folder()) return;
     report(found);
-    // Komentar yang sedang ditulis tidak boleh hilang karena agent mengubah file.
+    // A comment being written must not be lost because the agent changes a file.
     if (writing) { late = true; return; }
     if (!visible()) return;
     state = found ? await invoke('git_state', { cwd }).catch(() => null) : null;
@@ -43,7 +43,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     if (found) try { view = await invoke('compare', { cwd, base: side.kind === 'base' ? side.name : null, commit: side.kind === 'commit' ? side.name : null }); } catch (error) { failure = String(error); }
     if (now !== turn) return;
     const rows = (view?.files ?? []).map((f, i) => row(view, f, i));
-    // Ditunggu sebentar supaya panelnya tidak berkedip kosong, tapi file yang lambat tidak menahan yang lain.
+    // Waits briefly so the panel does not flash empty, but one slow file does not hold up the others.
     await Promise.race([Promise.all(rows.map((x) => x.ready)), new Promise((done) => setTimeout(done, 400))]);
     if (now !== turn) return;
     const empty = failure ?? (found ? (side.kind === 'work' ? 'No uncommitted changes.' : 'Nothing is different.') : 'This folder is not a git repository.');
@@ -59,7 +59,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     if (found) lookUp(cwd);
   }
 
-  // ---- Commit, push, dan PR ----
+  // ---- Commit, push and pull requests ----
 
   function actions(cwd, found) {
     const button = (text, title, onclick, primary) => el('button', { type: 'button', textContent: text, title, className: primary ? 'primary' : '', onclick });
@@ -71,7 +71,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     return el('div', { className: 'git-actions' }, ...list, ...(state?.behind ? [el('small', { textContent: `${plural(state.behind, 'commit')} behind the server` })] : []));
   }
 
-  /** Menonaktifkan tombol selama git bekerja, lalu menggambar ulang. */
+  /** Disables the buttons while git works, then draws again. */
   function work(run) {
     return guard(async () => {
       for (const b of panel.querySelectorAll('.git-actions button')) b.disabled = true;
@@ -106,7 +106,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     return b;
   }
 
-  /** Baris pull request; diisi belakangan karena `gh` bertanya ke server. */
+  /** The pull request line; filled in later, because `gh` asks the server. */
   function pull(cwd) {
     const pr = pulls.get(cwd.toLowerCase())?.pr;
     if (!pr) return '';
@@ -122,13 +122,13 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     if (!state?.remote || !state.upstream || state.branch === state.base) { pulls.delete(key); return; }
     if (old && old.branch === state.branch && Date.now() - old.at < 25_000) return again(cwd, old.pr);
     const branch = state.branch, pr = await invoke('pr_view', { cwd }).catch(() => undefined);
-    // Tanpa `gh`, atau bukan GitHub: panelnya tetap berguna tanpa bagian ini.
+    // Without `gh`, or not on GitHub: the panel is still useful without this part.
     if (pr === undefined) return;
     pulls.set(key, { branch, pr, at: Date.now() });
     if (cwd === folder() && JSON.stringify(old?.branch === branch ? old.pr : undefined) !== JSON.stringify(pr)) return refresh();
     again(cwd, pr);
   }
-  /** Selama pemeriksaannya berjalan dan panelnya terlihat, statusnya diperbarui sendiri. */
+  /** While its checks run and the panel is visible, the status updates by itself. */
   function again(cwd, pr) { if (pr?.checks.some((c) => c.result === 'running')) watch = setTimeout(() => { if (visible() && cwd === folder()) lookUp(cwd); }, 30_000); }
 
   // ---- Komentar ----
@@ -167,7 +167,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
 
   // ---- Code review ----
 
-  /** Perubahan yang sedang dibandingkan, sebagai diff bernomor untuk diperiksa. */
+  /** The changes being compared, as a numbered diff to review. */
   async function patches() {
     const cwd = folder(), side = kept(), view = await invoke('compare', { cwd, base: side.kind === 'base' ? side.name : null, commit: side.kind === 'commit' ? side.name : null });
     const files = await Promise.all(view.files.map(async (f) => {
@@ -177,7 +177,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     return files;
   }
   const findings = (path) => (review()?.list ?? []).filter((f) => f.path === path && f.state === 'open');
-  /** Membuka dan menggulir ke satu temuan. */
+  /** Opens and scrolls to one finding. */
   function go() {
     const f = wanted, node = [...panel.querySelectorAll('details.change')].find((x) => x.dataset.path === f.path);
     wanted = null;
@@ -190,7 +190,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
   }
   function walk(f) { wanted = f; const key = [...drawn.keys()].find((k) => k.endsWith(`/${f.path}`)); if (key) { shut.delete(key); opened.add(key); } return refresh(); }
 
-  // ---- File dan diff-nya ----
+  // ---- Files and their diffs ----
 
   function table(path, versions) {
     const lines = versions.after.replace(/\r\n/g, '\n').split('\n'), spots = new Map(), placed = new Set();
@@ -202,12 +202,12 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
       const here = mine().filter((c) => c.path === path && c.line === at && c.kind === line.kind);
       return [...here.map((c) => el('button', { type: 'button', className: 'line-comment', title: 'Edit this comment', textContent: c.text, onclick: (e) => comment(path, spot, e.currentTarget, c) })), ...(line.kind === 'del' ? [] : (spots.get(line.now) ?? []).map(show))];
     });
-    // Yang barisnya tidak terlihat di diff ini tampil di atasnya.
+    // Findings whose line this diff does not show appear above it.
     made.prepend(...findings(path).filter((f) => !placed.has(f)).map(show));
     return made;
   }
 
-  /** Terbuka sendiri kalau tidak terlalu besar, kecuali pengguna menutupnya atau sudah meninjaunya. */
+  /** Opens by itself when it is not too large, unless the user closed it or already reviewed it. */
   const wide = (file, i) => i < 12 && file.kind !== 'deleted' && (file.added ?? 0) + (file.removed ?? 0) <= 600;
 
   function row(view, file, i) {
@@ -220,7 +220,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     const node = el('details', { className: `change ${done ? 'done' : ''}` },
       el('summary', { title: file.old ? `${file.old} → ${file.path}` : file.path }, icon('right'), el('strong', { textContent: parts.at(-1) }), el('small', { className: 'dir', textContent: file.old ? `from ${file.old}` : parts.slice(0, -1).join('/') }), ...(file.kind === 'modified' ? [] : [el('span', { className: `kind ${file.kind}`, textContent: file.kind })]), el('span', { className: 'space' }),
         ...(file.added ? [el('span', { className: 'plus', textContent: `+${file.added}` })] : []), ...(file.removed ? [el('span', { className: 'minus', textContent: `−${file.removed}` })] : []), check, ...(file.kind === 'deleted' ? [] : [act('outward', 'Open file', () => openFile(full))]), more), body);
-    // Diff yang isinya sama dipakai lagi, supaya lipatan yang sudah dibuka tidak menutup setiap kali agent bekerja.
+    // A diff with the same content is used again, so opened folds do not close every time the agent works.
     const fill = async () => {
       const same = `${sign}${notes()}`, old = drawn.get(key);
       if (old?.same === same) return body.replaceChildren(old.view);

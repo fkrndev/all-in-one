@@ -1,18 +1,18 @@
-// Semua yang berbeda antar-agent ada di sini. Setiap sesi milik satu agent, dikenali dari awalan ID-nya.
+// Everything that differs between agents is here. Every session belongs to one agent, recognized by the prefix of its ID.
 export const agents = {
   devin: {
     id: 'devin',
     name: 'Devin',
-    // SWE-2.1 Max. Urutannya penting: Devin mengembalikan effort ke Medium setiap kali model dipasang.
+    // SWE-2.1 Max. The order matters: Devin puts effort back to Medium every time a model is set.
     defaults: [{ id: 'model', currentValue: 'swe-2-1-medium' }, { id: 'thought_level', currentValue: 'max' }],
     startMode: 'accept-edits',
-    // Mengisi menu utama setelah model bawaan dan model gratis; sisanya ada di "More models".
+    // Fills the main menu after the default model and the free models; the rest is under "More models".
     featured: [/^claude-opus-5-6/, /^claude-sonnet-5-6/, /^claude-fable-5-2/],
     paidBadge: 'Uses quota',
     instructions: 'AGENTS.md',
-    // Fork, revert, obrolan samping, dan Devin Cloud hanya ada di Devin.
+    // Fork, revert, side chat and Devin Cloud exist only in Devin.
     extras: true,
-    // Claude menerima perintah yang diubah dan melanjutkan sendiri setelah tugas latar; Devin tidak.
+    // Claude accepts edited commands and continues by itself after background tasks; Devin does not.
     editsCommands: false,
     continuesAlone: false,
   },
@@ -30,11 +30,11 @@ export const agents = {
   },
 };
 
-/** Semua agent yang pernah mengerjakan sesi ini. */
+/** All agents that ever worked on this session. */
 export const agentsOf = (s) => (s.link ? Object.values(agents).filter((a) => s.link.parts[a.id]) : [agentOf(s)]);
 export const otherThan = (agent) => (agent === agents.devin ? agents.claude : agents.devin);
 
-/** Galat karena kuota habis, bukan karena terlalu cepat atau masalah lain yang bisa dicoba lagi. */
+/** An error because the quota ran out, not because of going too fast or another problem that can be tried again. */
 export const outOfQuota = (text) => /quota[^.\n]*(exhausted|exceeded|used up|reached)|exhausted[^.\n]*quota|(session|weekly|usage|5-hour|opus|sonnet|subscription) limit|purchase on-demand usage/i.test(text);
 
 export const agentOf = (s) => (s?.id?.startsWith('claude:') ? agents.claude : agents.devin);

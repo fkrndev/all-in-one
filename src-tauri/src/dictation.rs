@@ -1,6 +1,6 @@
-//! Dikte: Google Chrome yang terpasang dijalankan tanpa jendela, dengan profil sendiri, untuk membuka satu halaman
-//! milik aplikasi yang memakai Web Speech API. Chrome mengirim suaranya ke Google dan mengembalikan teksnya.
-//! Halamannya dilayani dari komputer ini saja, dengan alamat acak yang berganti setiap kali dikte.
+//! Dictation: the installed Google Chrome runs without a window, with its own profile, to open one page
+//! of this app that uses the Web Speech API. Chrome sends the sound to Google and returns the text.
+//! The page is only served to this computer, at a random address that changes with every dictation.
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -15,11 +15,11 @@ use tokio::task::JoinHandle;
 
 const PAGE: &str = include_str!("dictation.html");
 const CALL_PAGE: &str = include_str!("call.html");
-/// Halamannya harus membuka mikrofon dalam waktu ini.
+/// The page has to open the microphone within this time.
 const START: Duration = Duration::from_secs(20);
-/// Setelah diminta berhenti, waktu untuk kata-kata terakhir.
+/// Time for the last words after it was asked to stop.
 const LAST_WORDS: Duration = Duration::from_secs(4);
-/// Halaman bertanya lagi secepat ini, jadi ia segera tahu kalau aplikasinya sudah tidak ada.
+/// The page asks again this often, so it soon knows when the app is gone.
 const POLL: Duration = Duration::from_secs(10);
 const MAX_REQUEST: usize = 256 * 1024;
 
@@ -31,11 +31,11 @@ struct Running {
 #[derive(Default)]
 pub struct Dictation(Mutex<Option<Running>>);
 
-/// Transkrip panggilan: terpisah dari dikte, supaya keduanya bisa dipakai bersamaan.
+/// Call transcripts: separate from dictation, so both can be used at once.
 #[derive(Default)]
 pub struct Call(pub Dictation);
 
-/// Suara komputer untuk halamannya, diambil sekali oleh permintaan pertama.
+/// Computer sound for its page, taken once by the first request.
 type Sound = std::sync::Arc<std::sync::Mutex<Option<mpsc::UnboundedReceiver<Vec<u8>>>>>;
 
 impl Dictation {
@@ -45,7 +45,7 @@ impl Dictation {
         }
     }
 
-    /// Menghentikan seketika; prosesnya ikut mati karena dimiliki tugas ini.
+    /// Stops at once; the process dies with the task that owns it.
     pub async fn close(&self) {
         if let Some(running) = self.0.lock().await.take() {
             running.task.abort();
@@ -65,13 +65,13 @@ fn chrome() -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Mulai mendengarkan. `output` menerima `{listening}`, `{text, interim}`, `{error}`, dan selalu ditutup dengan `{ended}`.
+/// Starts listening. `output` receives `{listening}`, `{text, interim}`, `{error}`, and always ends with `{ended}`.
 #[tauri::command]
 pub async fn start_dictation(app: AppHandle, dictation: State<'_, Dictation>, lang: String, output: Channel<Value>) -> Result<(), String> {
     start(&app, &dictation, "dictation", PAGE, &lang, None, output).await
 }
 
-/// Menulis ucapan di sebuah panggilan. `output` menerima `{who, line}`, `{who, interim}`, dan kabar yang sama seperti dikte.
+/// Writes down what is said in a call. `output` receives `{who, line}`, `{who, interim}`, and the same news as dictation.
 #[tauri::command]
 pub async fn start_call(app: AppHandle, call: State<'_, Call>, lang: String, microphone: bool, output: Channel<Value>) -> Result<(), String> {
     let (tx, rx) = mpsc::unbounded_channel();
@@ -87,7 +87,7 @@ pub async fn stop_call(call: State<'_, Call>) -> Result<(), String> {
     Ok(())
 }
 
-/// Menyimpan transkrip di folder data aplikasi, dan mengembalikan lokasinya.
+/// Saves the transcript in the app's data folder, and returns its path.
 #[tauri::command]
 pub fn save_transcript(app: AppHandle, name: String, text: String) -> Result<PathBuf, String> {
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || " -.".contains(c)) || name.contains("..") {
@@ -121,7 +121,7 @@ async fn start(app: &AppHandle, dictation: &Dictation, folder: &str, page: &str,
     let page = page.replace("{{lang}}", lang);
     let sound = Sound::new(std::sync::Mutex::new(sound));
     let task = tokio::spawn(async move {
-        // Dipegang sampai selesai: begitu tugas ini berakhir, Chrome dan mikrofonnya ikut berhenti.
+        // Held until the end: when this task is over, Chrome and its microphone stop too.
         let _child = child;
         listen(listener, key, page, sound, stopped, |message| output.send(message).is_ok()).await;
         let _ = output.send(json!({ "ended": true }));
@@ -130,7 +130,7 @@ async fn start(app: &AppHandle, dictation: &Dictation, folder: &str, page: &str,
     Ok(())
 }
 
-/// Selesai bicara. Teks terakhir masih dikirim sebelum `{ended}`.
+/// Done speaking. The last text still arrives before `{ended}`.
 #[tauri::command]
 pub async fn stop_dictation(dictation: State<'_, Dictation>) -> Result<(), String> {
     dictation.finish().await;
@@ -142,11 +142,11 @@ fn launch(program: &Path, profile: &Path, url: &str) -> Result<tokio::process::C
     command
         .arg("--autoplay-policy=no-user-gesture-required")
         .args(["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--mute-audio"])
-        // Pertanyaan izin mikrofon tidak bisa tampil tanpa jendela. Pengguna sudah menyetujuinya di aplikasi, dan profil ini
-        // hanya pernah membuka halaman di atas.
+        // The question about the microphone cannot appear without a window. The user agreed in the app, and this profile
+        // only ever opens the page above.
         .arg("--use-fake-ui-for-media-stream")
         .arg(format!("--user-data-dir={}", profile.display()));
-    // Untuk tes: suara dari berkas sebagai ganti mikrofon.
+    // For tests: sound from a file instead of the microphone.
     if let Ok(extra) = std::env::var("AIO_CHROME_ARGS") {
         command.args(extra.split('|').filter(|arg| !arg.is_empty()));
     }
@@ -156,7 +156,7 @@ fn launch(program: &Path, profile: &Path, url: &str) -> Result<tokio::process::C
     command.spawn().map_err(|e| format!("Could not start Google Chrome: {e}"))
 }
 
-/// Melayani halaman dikte sampai selesai, dihentikan, atau tidak ada kabar.
+/// Serves the dictation page until it is done, stopped, or silent.
 async fn listen(listener: TcpListener, key: String, page: String, sound: Sound, mut stopped: watch::Receiver<bool>, mut tell: impl FnMut(Value) -> bool) {
     let (said, mut hear) = mpsc::unbounded_channel();
     let (mut started, mut stopping) = (false, false);
@@ -231,7 +231,7 @@ async fn serve(mut stream: TcpStream, key: String, page: String, sound: Sound, m
     let _ = stream.shutdown().await;
 }
 
-/// Baris pertama permintaan dan isinya.
+/// The first line of the request, and its body.
 async fn read(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     let mut data = Vec::new();
     let mut chunk = [0; 8192];
