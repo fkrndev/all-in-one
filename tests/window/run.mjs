@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..'), here = import.meta.dirname;
-const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'question', 'extras', 'claude', 'switch', 'signin', 'auto', 'alarm', 'term', 'letters', 'tones', 'console'];
+const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'question', 'extras', 'claude', 'switch', 'signin', 'auto', 'alarm', 'term', 'letters', 'tones', 'dictate', 'console'];
 // Port debug hanya ada di build tes; aplikasi rilis tidak membukanya.
 const window = { title: 'All in One Code (tes)', width: 1366, height: 729, decorations: false, backgroundColor: '#191919', additionalBrowserArgs: '--remote-debugging-port=9333' };
 const now = new Date();
@@ -21,7 +21,7 @@ copyFileSync(join(root, 'target/debug/all-in-one-code.exe'), exe);
 let failed = 0;
 for (const name of names) {
   console.log(`\n== ${name}`);
-  const env = { ...process.env, AIO_DEVIN: join(root, 'tests/fake-devin.cmd'), FAKE_DEVIN_STATE: join(dir, 'fake.json'), AIO_CLAUDE: join(root, 'tests/fake-claude.cmd'), FAKE_CLAUDE_STATE: join(dir, 'fake-claude.json') };
+  const env = { ...process.env, AIO_DEVIN: join(root, 'tests/fake-devin.cmd'), FAKE_DEVIN_STATE: join(dir, 'fake.json'), AIO_CLAUDE: join(root, 'tests/fake-claude.cmd'), ...(process.env.REAL_CHROME ? {} : { AIO_CHROME: join(root, 'tests/fake-chrome.cmd') }), FAKE_CLAUDE_STATE: join(dir, 'fake-claude.json') };
   if (spawnSync(process.execPath, [join(here, `${name}.mjs`), exe, dir], { stdio: 'inherit', env }).status) failed++;
 }
 console.log(failed ? `\n${failed} tes gagal. Gambar jendelanya ada di ${dir}` : '\nSemua tes lolos.');

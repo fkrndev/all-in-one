@@ -112,7 +112,7 @@ export function composer({ input, menu, chips, folder, folders, commands, change
   }
 
   return {
-    addPaths,
+    addPaths, update,
     insert(text) {
       const before = input.value.slice(0, input.selectionStart);
       input.setRangeText((before && !before.endsWith('\n') ? '\n' : '') + text, input.selectionStart, input.selectionEnd, 'end');

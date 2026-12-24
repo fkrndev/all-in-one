@@ -18,6 +18,7 @@ import { usageView, isReport } from './usage.js';
 import { agents, agentOf, otherThan, outOfQuota } from './agents.js';
 import { contextOf, sessionOf, limitText, connectorsOf, accountOf } from './claude.js';
 import { alarm, asksUser } from './alarm.js';
+import { dictation } from './dictation.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
 
@@ -42,6 +43,8 @@ let prices = new Map();
 const priceOf = (s, model) => (agentOf(s) === agents.devin ? prices.get(model) : undefined);
 let current = null;
 const folder = () => current?.cwd ?? store.get('folder', null);
+/** Bahasa dikte. Mode Indonesia juga mengenali kata Inggris di tengah kalimat. */
+function language() { return store.get('dictation-language', 'id-ID'); }
 /** Agent untuk sesi baru: yang terakhir dipilih. */
 const chosen = () => agents[store.get('agent', 'devin')] ?? agents.devin;
 
@@ -63,6 +66,15 @@ const box = composer({
   input, menu: $('menu'), chips: $('chips'), submit,
   folder: () => current?.cwd, folders: () => current?.folders ?? [], commands: () => { const mine = LOCAL.filter((x) => agentOf(current).extras || !x.extra); return [...mine, ...(commands.get(current?.id) ?? []).filter((c) => !mine.some((x) => x.name === c.name))]; },
   changed: refreshSend, failed: (message) => guard(() => { throw message; }),
+});
+const mic = dictation({
+  button: $('dictate'), input, updated: () => box.update(), language, failed: (message) => guard(() => { throw message; }),
+  async agreed() {
+    if (store.get('dictation-agreed', false)) return true;
+    const yes = await confirmAction('Turn on dictation?', 'Google Chrome listens in the background and sends your voice to Google, which returns the text. The microphone is only on while the button is red, and it turns off after 30 seconds of silence.', 'Turn on', false);
+    if (yes) store.set('dictation-agreed', true);
+    return Boolean(yes);
+  },
 });
 const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, create: startIn, rename, remove: confirmRemove });
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
@@ -290,6 +302,7 @@ async function select(s, remember = true) {
 }
 
 function show(s, message = '') {
+  if (s !== current) mic.stop();
   current = s;
   banner.hidden = true;
   scroll.replaceChildren(s ? s.log : el('div', { className: 'welcome', textContent: message }));
@@ -316,7 +329,7 @@ function openPage(kind) {
 function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
-    continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom,
+    continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
   }));
   scroll.scrollTop = 0;
 }
@@ -430,7 +443,7 @@ function draw() {
   $('share').disabled = !s || s.empty;
   $('back').disabled = reachable(-1) < 0;
   $('forward').disabled = reachable(1) < 0;
-  input.disabled = $('attach').disabled = !s;
+  input.disabled = $('attach').disabled = $('dictate').disabled = !s;
   input.placeholder = s?.busy ? 'Ctrl+Enter to queue' : 'Describe a task or ask a question';
   $('folder-name').textContent = folder() ? folderName(folder()) : 'Choose folder';
   $('folder').title = folder() ?? '';
@@ -568,6 +581,8 @@ async function runLocal(s, name, text) {
 
 async function submit(queue = false) {
   const s = current;
+  // Kalimatnya belum selesai: tombol kirim menutup diktenya dulu, supaya hasilnya bisa diperiksa.
+  if (mic.active()) return mic.stop();
   if (!s || box.isEmpty() || s.reading) return;
   s.reading = true;
   try {
@@ -1088,7 +1103,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && current?.busy) stop(current);
   if (!e.ctrlKey || e.altKey) return;
   const run = {
-    n: () => startIn(folder()), k: search, ',': openSettings, b: () => toggleSidebar(), d: () => togglePanel('side'),
+    n: () => startIn(folder()), k: search, m: () => mic.toggle(), ',': openSettings, b: () => toggleSidebar(), d: () => togglePanel('side'),
     '=': () => setZoom(zoom + 0.1), '+': () => setZoom(zoom + 0.1), '-': () => setZoom(zoom - 0.1), 0: () => setZoom(0.8),
   }[e.key.toLowerCase()];
   if (run) { e.preventDefault(); run(); }

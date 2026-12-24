@@ -3,6 +3,7 @@
 
 mod claude_sessions;
 mod combined;
+mod dictation;
 mod handoff;
 mod notify;
 mod snapshot;
@@ -388,10 +389,11 @@ fn main() {
         .manage(Combined::default())
         .manage(terminal::Terminals::default())
         .manage(notify::Alarm::default())
+        .manage(dictation::Dictation::default())
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_folders, claude_mode_changed,
+            dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, sign_in_connector, kill_task,
@@ -403,6 +405,7 @@ fn main() {
             if let RunEvent::Exit = event {
                 app.state::<terminal::Terminals>().close_all();
                 tauri::async_runtime::block_on(async {
+                    app.state::<dictation::Dictation>().close().await;
                     app.state::<Sessions>().close_all().await;
                     if let Some(agent) = app.state::<Devin>().0.lock().await.take() {
                         agent.stop().await;

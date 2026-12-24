@@ -36,6 +36,13 @@ Klik nama agent di bawah kotak pesan, lalu pilih yang lain. Percakapannya tetap 
 - Di repositori git, kondisi file dicatat setiap kali berganti agent (`refs/all-in-one/`, di luar cabang mana pun) dan bisa dikembalikan
   lewat **Restore files**.
 
+## Dikte
+
+Tombol mikrofon di kotak pesan (atau `Ctrl+M`) mengubah ucapan jadi teks, yang bisa diperbaiki dulu sebelum dikirim. Pengenalnya
+[Web Speech API](https://developer.mozilla.org/docs/Web/API/Web_Speech_API) milik Google Chrome yang terpasang, dijalankan tanpa
+jendela dengan profil sendiri. **Suaranya dikirim ke Google** selama tombolnya merah; mikrofon mati sendiri setelah 30 detik hening.
+Tidak perlu akun atau kunci API. Google tidak mengumumkan batas pemakaiannya, jadi bisa berubah sewaktu-waktu.
+
 ## Menjalankan
 
 Perlu [Rust](https://rustup.rs), [Tauri CLI 2](https://tauri.app), dan setidaknya salah satu dari
@@ -48,7 +55,7 @@ cargo tauri build --no-bundle
 
 All in One Code menjalankan CLI asli yang terpasang di komputer dan memakai login CLI itu sendiri. Tombol **Sign in** hanya menjalankan
 perintah login resminya di panel terminal; aplikasi ini tidak membaca atau menyimpan kredensial apa pun.
-Lokasi CLI yang lain bisa diatur lewat `AIO_DEVIN` dan `AIO_CLAUDE`.
+Lokasi CLI yang lain bisa diatur lewat `AIO_DEVIN` dan `AIO_CLAUDE`. Dikte perlu [Google Chrome](https://www.google.com/chrome/).
 
 Proyek ini tidak berafiliasi dengan Cognition maupun Anthropic.
 

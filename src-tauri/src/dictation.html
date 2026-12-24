@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="{{lang}}">
+<meta charset="utf-8">
+<title>All in One Code dictation</title>
+<script>
+// Dibuka oleh aplikasi di Chrome tanpa jendela. Teksnya dikirim balik ke aplikasi, dan mikrofon dilepas begitu selesai.
+const QUIET = 30000; // Berhenti sendiri kalau tidak ada yang bicara selama ini.
+const join = (a, b) => [a.trim(), b.trim()].filter(Boolean).join(' ');
+let sending = Promise.resolve();
+const say = (message) => (sending = sending.then(() => fetch('say', { method: 'POST', body: JSON.stringify(message) })).catch(gone));
+let done = '', last = ['', ''], stopping = false, over = false, heard = Date.now(), quickEnds = 0, problem = null, mic;
+
+function gone() { over = true; mic?.abort(); window.close(); }
+
+function listen() {
+  const began = Date.now();
+  mic = new (window.SpeechRecognition ?? window.webkitSpeechRecognition)();
+  Object.assign(mic, { lang: '{{lang}}', continuous: true, interimResults: true });
+  mic.onaudiostart = () => say({ listening: true });
+  mic.onresult = (e) => {
+    heard = Date.now();
+    const pick = (sure) => [...e.results].filter((x) => x.isFinal === sure).map((x) => x[0].transcript).join('');
+    last = [pick(true), pick(false)];
+    say({ text: join(done, last[0]), interim: last[1].trim() });
+  };
+  mic.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') problem = e.error; };
+  mic.onend = async () => {
+    if (over) return;
+    // Yang belum sempat dipastikan tetap disimpan daripada hilang.
+    done = join(done, join(...last));
+    last = ['', ''];
+    quickEnds = Date.now() - began < 1500 ? quickEnds + 1 : 0;
+    if (quickEnds > 3) problem ??= 'unavailable';
+    if (!problem && !stopping && Date.now() - heard < QUIET) return listen();
+    over = true;
+    if (done) say({ text: done, interim: '' });
+    if (problem && !(stopping && done)) say({ error: problem });
+    await say({ ended: true });
+    window.close();
+  };
+  mic.start();
+}
+
+// Tanpa aplikasinya, misalnya saat berkas ini dibuka langsung, mikrofon tidak boleh menyala.
+const real = !'{{lang}}'.startsWith('{');
+(async () => {
+  while (real && !over) {
+    const answer = await fetch('stop').then((r) => r.text()).catch(() => null);
+    if (answer === null) return gone();
+    if (answer === 'stop') { stopping = true; return mic.stop(); }
+  }
+})();
+if (real) listen();
+</script>
