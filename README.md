@@ -61,6 +61,13 @@ Buka file di panel kanan (tombol **+**, lalu File), lalu tekan ikon pensil. **Ct
 sama, aplikasi tidak menimpanya: kamu memilih memuat isi terbaru atau tetap memakai punyamu. File yang bukan teks UTF-8 atau lebih
 dari 1 MB hanya bisa dilihat.
 
+## Tugas terjadwal
+
+Menu **Scheduled** menyimpan pesan yang dikirim sendiri ke Devin atau Claude: setiap jam, hari, hari kerja, atau minggu, atau hanya
+saat kamu menekan **Run now**. Setiap kali berjalan, tugasnya mendapat sesi baru di folder yang dipilih. Aplikasinya harus terbuka;
+kalau waktunya terlewat, tugasnya bisa dijalankan satu kali saat aplikasi dibuka lagi. Mode Bypass tidak tersedia untuk tugas
+terjadwal, dan kalau agent butuh izin, alarmnya berbunyi dan tugasnya menunggu.
+
 ## Bekerja dengan git
 
 - **Komentar di diff:** arahkan mouse ke baris di panel Changes, tulis komentarnya, lalu kirim semuanya sekaligus ke agent.

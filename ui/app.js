@@ -2,6 +2,7 @@ import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu, askText, confirmAction, searchDialog } from './ui.js';
 import { sidebar, folderName, markOf } from './sidebar.js';
+import { schedule, when } from './schedule.js';
 import { chat } from './chat.js';
 import { composer } from './composer.js';
 import { mention, isOwnTool } from './match.js';
@@ -279,10 +280,17 @@ const same = (s, wanted) => {
   return keepable(s).every((o) => (start.get(o.id) ?? (o.id === 'mode' ? agentOf(s).startMode : o.id === 'thought_level' && agentOf(s) === agents.claude ? 'default' : o.currentValue)) === o.currentValue);
 };
 
+/** Pilihan model dan mode terakhir yang ditawarkan setiap agent, untuk formulir yang tidak punya sesi. */
+function learn(agent, options) {
+  const list = (id) => (options.find((o) => o.id === id) ? choices(options.find((o) => o.id === id)).map((c) => [c.value, c.name]) : []);
+  store.set('offers', { ...store.get('offers', {}), [agent.id]: { model: list('model'), mode: list('mode').filter(([v]) => !/^bypass/.test(v)) } });
+}
+
 async function create(cwd, agent) {
   const made = await invoke('new_session', { cwd, agent: agent.id });
   const s = session(made.sessionId, cwd);
   Object.assign(s, { empty: true, options: made.configOptions ?? [] });
+  learn(agent, s.options);
   unused.add(s.id);
   await applyOptions(s, startOptions(cwd, agent));
   s.ready = true;
@@ -469,6 +477,34 @@ async function setCodeMap(on) {
   codeMap = { ...codeMap, on };
   mapped(await invoke('code_map', { on }));
 }
+
+const planner = schedule({
+  store, guard, folders: () => [...new Set([folder(), ...store.get('recent', [])].filter(Boolean))], pick: () => invoke('pick_folder'),
+  models: (agent) => (store.get('offers', {})[agent.id]?.model ?? []).map(([value, name]) => { const free = agent === agents.devin ? prices.get(value)?.free : undefined; return [value, free === undefined ? name : `${name} · ${free ? 'Free' : agent.paidBadge}`]; }),
+  modes: (agent) => { const known = store.get('offers', {})[agent.id]?.mode ?? []; return known.length ? known : [[agent.startMode, 'Default']]; },
+  failed: (task, error) => bell.needsUser({ id: 'scheduled' }, `“${task.name}” could not start`, error),
+  opened: (id) => Boolean(owner(id)), open: (id) => select(owner(id)),
+  async start(task) {
+    const agent = agents[task.agent], s = await create(task.cwd, agent);
+    try {
+      const wanted = ['model', 'mode'].filter((id) => task[id]).map((id) => ({ id, currentValue: task[id] }));
+      await applyOptions(s, wanted);
+      // Tanpa pengguna di depan layar, lebih baik gagal daripada diam-diam memakai izin atau model yang lain.
+      for (const { id, currentValue } of wanted) if (s.options.find((o) => o.id === id)?.currentValue !== currentValue) throw `${agent.name} no longer offers the ${id === 'mode' ? 'permission mode' : 'model'} “${currentValue}”. Edit the task to choose another.`;
+      if (/^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue)) throw 'Scheduled tasks do not run with permissions bypassed.';
+    } catch (error) { await remove(s).catch(() => {}); throw error; }
+    Object.assign(s, { title: `${task.name} · ${when(Date.now(), 0)}`, named: true });
+    const turn = deliver(s, { text: task.prompt, blocks: [{ type: 'text', text: task.prompt }] });
+    return { session: s.id, done: turn.then(({ reason, failed }) => {
+      // Devin baru menyimpan sesinya setelah ada pesan. Judul yang gagal disimpan tidak menggagalkan tugasnya.
+      if (!s.link) invoke('rename_session', { session: s.id, title: s.title }).catch(() => {});
+      return failed ?? (reason === 'cancelled' ? 'You stopped it.' : STOP[reason] ?? null);
+    }) };
+  },
+});
+/** Sesi yang memuat ID agent ini, walaupun agent-nya sudah berganti. */
+const owner = (id) => sessions.get(id) ?? [...sessions.values()].find((s) => Object.values(s.link?.parts ?? {}).includes(id));
+function openScheduled() { scroll.replaceChildren(planner.node); planner.show(); scroll.scrollTop = 0; }
 
 function openSettings() {
   scroll.replaceChildren(settings({
@@ -859,16 +895,17 @@ async function deliver(s, message) {
     }
   }
   s.running--;
-  if (s.busy) return;
+  if (s.busy) return { reason, failed };
   s.approved = null;
   talk.finish(s);
   if (STOP[reason]) talk.note(s, STOP[reason]);
   if (s === current) { changes.soon(); dock.reload(); }
   // Antrean ditahan kalau giliran ini dihentikan atau gagal, supaya pengguna yang memutuskan.
-  if (s.queue.length && !failed && reason !== 'cancelled') { deliver(s, s.queue.shift()); return; }
+  if (s.queue.length && !failed && reason !== 'cancelled') { deliver(s, s.queue.shift()); return { reason, failed }; }
   s.unread = s !== current;
   tellUser(s, reason, failed);
   refresh();
+  return { reason, failed };
 }
 
 function tellUser(s, reason, failed) {
@@ -1143,7 +1180,7 @@ function receive(s, u, about) {
       // Yang masih berjalan milik agent sebelumnya sudah dihentikan saat pindah.
       for (const task of [...s.tasks.values(), ...s.agents.values()]) if (task.end === null) end(task);
       return talk.switched(s, u);
-    case 'session_info_update': if (!u.title || s.link) return; s.title = u.title; break;
+    case 'session_info_update': if (!u.title || s.link || s.named) return; s.title = u.title; break;
     case 'usage_update': if (u._meta?.['cognition.ai/subagent_context']) return; s.usage = u; break;
     default: return;
   }
@@ -1236,7 +1273,7 @@ for (const kind of ['pointerdown', 'keydown', 'wheel']) addEventListener(kind, b
 // Browser juga mengirim gerakan palsu saat isi di bawah kursor berubah; yang palsu tidak punya jarak.
 addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back(); }, { capture: true, passive: true });
 await listen('ring', () => bell.ring());
-await listen('open-session', ({ payload }) => { const s = sessions.get(payload); if (s) select(s); });
+await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
 
 await listen('agent-call', async ({ payload }) => { const result = await (async () => (payload.kind === 'preview' ? browser : crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('code-map', ({ payload }) => mapped(payload));
@@ -1295,6 +1332,7 @@ $('where').onclick = () => { const s = current; menu($('where'), [
 $('agent').onclick = () => menu($('agent'), Object.values(agents).map((x) => ({ label: x.name, checked: x === (current ? agentOf(current) : chosen()), run: () => { if (current && !current.empty) return switchAgent(current, x); store.set('agent', x.id); startIn(folder(), x); } })));
 $('skills').onclick = () => openPage('skills');
 $('connectors').onclick = () => openPage('connectors');
+$('scheduled').onclick = openScheduled;
 $('more').onclick = () => more($('more'));
 $('app-menu').onclick = () => more($('app-menu'));
 $('back').onclick = () => walk(-1);
@@ -1350,7 +1388,7 @@ toggleSidebar(store.get('no-sidebar', false));
 panel(store.get('panel', 'environment'));
 env.loadConnectors().then(() => env.draw(current));
 invoke('devin_info', { kind: 'models' }).then((text) => { prices = parseModels(text); refresh(); }).catch(() => {});
-guard(loadList).then(refresh).then(loadOutside);
+guard(loadList).then(refresh).then(loadOutside).finally(planner.begin);
 const first = (await invoke('initial_folder')) ?? folder();
 if (first) startIn(first);
 else show(null, 'Choose a project folder to start.');
