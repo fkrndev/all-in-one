@@ -208,6 +208,16 @@ fn describe(error: &Value) -> String {
     }
 }
 
+/// Fitur khusus Devin yang hanya dibuka kalau aplikasinya menyatakan mendukungnya.
+/// Agent lain mengabaikannya.
+fn capabilities() -> Value {
+    ["revert", "revertByUserMessageId", "chains", "workspaceDirCommands", "mcp", "subagentControl"]
+        .into_iter()
+        .map(|name| (format!("cognition.ai/{name}"), Value::Bool(true)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 /// Proses CLI agent beserta sambungannya.
 pub struct Agent {
     pub client: Client,
@@ -242,7 +252,7 @@ impl Agent {
 
         let hello = agent.client.request("initialize", json!({
             "protocolVersion": 1,
-            "clientCapabilities": { "elicitation": { "form": {} } },
+            "clientCapabilities": { "elicitation": { "form": {} }, "_meta": capabilities() },
             "clientInfo": { "name": "all-in-one-code", "title": "All in One Code", "version": env!("CARGO_PKG_VERSION") }
         }));
         let hello = tokio::time::timeout(Duration::from_secs(30), hello)

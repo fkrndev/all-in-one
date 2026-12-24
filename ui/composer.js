@@ -6,15 +6,22 @@ const { invoke } = window.__TAURI__.core;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const MAX_IMAGE = 10_000_000;
 
-export function composer({ input, menu, chips, folder, commands, changed, submit, failed }) {
+export function composer({ input, menu, chips, folder, folders, commands, changed, submit, failed }) {
   let attachments = [], files = [], shown = [], at = 0, active = null, turn = 0;
 
   // ---- Saran ----
 
+  /** File proyek dengan jalur relatif, dan file dari folder tambahan dengan jalur lengkap. */
+  async function listAll() {
+    const list = (cwd) => invoke('list_files', { cwd }).catch(() => []);
+    const extra = await Promise.all(folders().map(async (dir) => (await list(dir)).map((path) => `${dir.replaceAll('\\', '/')}/${path}`)));
+    return [...await list(folder()), ...extra.flat()];
+  }
+
   async function suggest() {
     const mine = ++turn, found = trigger(input.value, input.selectionStart);
     if (!found || (found.kind === 'file' && !folder())) return hide();
-    if (found.kind === 'file' && active?.kind !== 'file') files = await invoke('list_files', { cwd: folder() }).catch(() => []);
+    if (found.kind === 'file' && active?.kind !== 'file') files = await listAll();
     if (mine !== turn) return;
     const list = found.kind === 'file'
       ? rank(files, found.query).map((path) => ({ label: path, insert: mention(path) }))
@@ -124,14 +131,14 @@ export function composer({ input, menu, chips, folder, commands, changed, submit
     /** Isi pesan dalam bentuk blok ACP. */
     async read() {
       const text = input.value.trim(), taken = attachments;
-      const known = text.includes('@') ? await invoke('list_files', { cwd: folder() }).catch(() => []) : [];
+      const known = text.includes('@') ? await listAll() : [];
       const link = (path, name) => ({ type: 'resource_link', name, uri: fileUri(path) });
       return {
         text, images: taken.filter((a) => a.data), files: taken.filter((a) => a.path).map((a) => a.name),
         blocks: [
           ...(text ? [{ type: 'text', text }] : []),
           ...taken.map((a) => (a.data ? { type: 'image', mimeType: a.mimeType, data: a.data } : link(a.path, a.name))),
-          ...mentions(text, known).map((path) => link(`${folder()}/${path}`, path)),
+          ...mentions(text, known).map((path) => link(/^[a-z]:\//i.test(path) ? path : `${folder()}/${path}`, path)),
         ],
       };
     },

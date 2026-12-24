@@ -9,10 +9,12 @@ import { category, summarize, counts, step, activity, elapsed } from './summary.
 
 const DONE = new Set(['completed', 'failed', 'stopped']);
 
-export function chat({ scroll, isCurrent, watched, answered }) {
+const plain = (text) => text.replace(/\s+/g, ' ').trim();
+
+export function chat({ scroll, isCurrent, watched, answered, fork, revert }) {
   function reset(s) {
     s.log ??= el('div', { className: 'log' });
-    Object.assign(s, { block: null, group: null, plan: null, status: null, tools: new Map(), asks: new Map(), marker: null });
+    Object.assign(s, { block: null, group: null, plan: null, status: null, tools: new Map(), asks: new Map(), marker: null, said: new Map() });
     s.log.replaceChildren();
   }
 
@@ -38,6 +40,17 @@ export function chat({ scroll, isCurrent, watched, answered }) {
 
   const picture = (image) => el('img', { src: `data:${image.mimeType};base64,${image.data}`, alt: 'Attached image' });
 
+  /** Memasang tombol fork dan revert pada pesan yang dikenal Devin sebagai langkah. */
+  function mark(s) {
+    const steps = new Map((s.steps ?? []).map((x) => [x.stepId, x])), bubbles = [...s.log.querySelectorAll('.user')], taken = new Set(bubbles.map((b) => b.dataset.step));
+    // Pesan baru belum punya ID, jadi dicocokkan dengan ringkasan langkahnya.
+    for (const x of steps.values()) if (!taken.has(x.stepId)) {
+      const start = plain(x.summary ?? '').replace(/(\.\.\.|…)$/, ''), bubble = bubbles.findLast((b) => !b.dataset.step && start && plain(s.said.get(b) ?? '').startsWith(start));
+      if (bubble) bubble.dataset.step = x.stepId;
+    }
+    for (const b of bubbles) b.parentNode.querySelector('.step-actions').hidden = !steps.has(b.dataset.step);
+  }
+
   function user(s, { text = '', images = [], files = [], id = null }) {
     split(s);
     // Pesan susulan masih bagian dari giliran yang sama.
@@ -50,7 +63,13 @@ export function chat({ scroll, isCurrent, watched, answered }) {
     bubble.append(more, ...files.map((f) => el('span', { className: 'file', textContent: f })), ...images.map(picture));
     // Tombol hanya muncul kalau pesannya memang terpotong.
     new ResizeObserver(() => { if (!bubble.classList.contains('full')) more.hidden = body.scrollHeight <= body.clientHeight + 1; bubble.classList.toggle('cut', !more.hidden); }).observe(body);
-    add(s, bubble);
+    const act = (name, title, run) => el('button', { type: 'button', className: 'tool-button', title, ariaLabel: title, onclick: run }, icon(name));
+    const copy = act('copy', 'Copy', () => navigator.clipboard.writeText(s.said.get(bubble) ?? ''));
+    const steps = el('span', { className: 'step-actions', hidden: true }, act('fork', 'Fork: continue from here in a new session', () => fork(s, bubble.dataset.step)), act('revert', 'Revert: undo this message and everything after it', () => revert(s, bubble.dataset.step, s.said.get(bubble) ?? '')));
+    s.said.set(bubble, text);
+    if (id) bubble.dataset.step = id;
+    add(s, el('div', { className: 'message' }, bubble, el('div', { className: 'actions' }, copy, steps)));
+    mark(s);
     s.block = { kind: 'user', id, text, body, queued: false };
     body.replaceChildren(...markdown(text));
     return bubble;
@@ -76,6 +95,7 @@ export function chat({ scroll, isCurrent, watched, answered }) {
     }
     const block = s.block;
     block.text += text;
+    if (kind === 'user') s.said.set(block.body.parentNode, block.text);
     if (kind === 'agent') s.lastText = block.text;
     doing(s, kind === 'agent' ? 'Responding' : 'Thinking');
     if (block.queued) return;
@@ -154,22 +174,33 @@ export function chat({ scroll, isCurrent, watched, answered }) {
 
   const label = (o) => ({ allow_once: 'Allow once', reject_once: 'Deny' })[o.optionId] ?? o.name;
 
-  function ask(s, id, { toolCall = {}, options }, reply) {
+  function ask(s, id, { toolCall = {}, options }, reply, runEdited) {
     if (toolCall.title) tool(s, toolCall);
-    const known = s.tools.get(toolCall.toolCallId)?.data ?? {};
+    const known = (s.tools.get(toolCall.toolCallId) ?? [...(s.agents?.values() ?? [])].map((a) => a.view?.tools.get(toolCall.toolCallId)).find(Boolean))?.data ?? {};
     const command = toolCall._meta?.['cognition.ai/editableCommand'] ?? known.rawInput?.command;
     const card = el('div', { className: 'ask', role: 'group' });
-    const answer = (option) => {
+    const edits = [];
+    const answer = (option, silent = false) => {
       if (!s.asks.delete(id)) return;
       reply(option?.optionId ?? null);
       edit(s, () => card.remove());
-      if (!option || option.kind.startsWith('reject')) note(s, `${option ? 'Denied' : 'Canceled'}: ${command ?? known.title ?? 'action'}`);
+      if (!silent && (!option || option.kind.startsWith('reject'))) note(s, `${option ? 'Denied' : 'Canceled'}: ${command ?? known.title ?? 'action'}`);
       answered(s);
     };
     const main = options.filter((o) => o.kind.endsWith('_once')), more = options.filter((o) => !o.kind.endsWith('_once'));
     card.append(el('strong', { textContent: command ? `Allow ${agent.name} to run this command?` : `Allow ${agent.name} to use ${known.title ?? 'this tool'}?` }));
-    if (command) card.append(el('pre', { textContent: command }));
-    const choices = el('div', { className: 'buttons' }, ...main.toReversed().map((o) => el('button', { textContent: label(o), className: o.kind === 'allow_once' ? 'primary' : '', onclick: () => answer(o) })));
+    const deny = options.find((o) => o.kind === 'reject_once');
+    if (command) {
+      const shown = el('pre', { textContent: command });
+      card.append(shown);
+      if (runEdited && deny) {
+        const field = el('textarea', { value: command, ariaLabel: 'Command', spellcheck: false, rows: Math.min(8, command.split('\n').length + 1) });
+        const save = el('button', { type: 'button', className: 'primary', textContent: 'Run edited command', onclick: () => { const text = field.value.trim(); if (!text) return; if (text === command.trim()) return answer(main.find((o) => o.kind === 'allow_once')); answer(deny, true); runEdited(text); } });
+        const editor = el('div', { className: 'editor' }, field, el('div', { className: 'buttons' }, el('button', { type: 'button', textContent: 'Cancel', onclick: () => { editor.replaceWith(shown); choices.hidden = false; } }), save));
+        edits.push(el('button', { type: 'button', textContent: 'Edit', title: 'Change the command before it runs', onclick: () => { shown.replaceWith(editor); choices.hidden = true; field.focus(); } }, icon('pencil')));
+      }
+    }
+    const choices = el('div', { className: 'buttons' }, ...edits, ...main.toReversed().map((o) => el('button', { textContent: label(o), className: o.kind === 'allow_once' ? 'primary' : '', onclick: () => answer(o) })));
     if (more.length) {
       const other = el('button', { textContent: 'More options' }, icon('down'));
       other.onclick = () => menu(other, more.map((o) => ({ label: label(o), danger: o.optionId === 'switch_bypass', run: () => answer(o) })));
@@ -214,5 +245,5 @@ export function chat({ scroll, isCurrent, watched, answered }) {
     s.block = null;
   }
 
-  return { reset, note, user, stream, tool, plan, ask, question, begin, finish };
+  return { reset, note, user, mark, stream, tool, plan, ask, question, begin, finish };
 }

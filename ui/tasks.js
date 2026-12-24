@@ -10,7 +10,7 @@ export function track(tasks, u, live, now = Date.now()) {
   if (reused) { tasks.delete(id); tasks.set(`${id} ${before.call}`, before); }
   if (id && !tasks.has(id)) {
     const command = meta[`${M}backgroundCommand`] ?? u.rawInput?.command ?? u.title ?? 'Command';
-    tasks.set(id, { id, call: u.toolCallId, command, start: now, end: live ? null : now, code: null, stopping: false });
+    tasks.set(id, { kind: 'command', id, call: u.toolCallId, command, start: now, end: live ? null : now, code: null, stopping: false });
   }
   const exit = meta.terminal_exit;
   if (!exit && u.status !== 'failed') return;
@@ -31,15 +31,17 @@ const TAIL = 2000;
 
 /** Kabar untuk agent bahwa perintah latarnya selesai. list: { id, command, code, output }. */
 export function report(list) {
-  const one = ({ id, command, code, output }) => {
+  const one = ({ kind, id, command, code, output }) => {
     const tail = output.trim().split('\n').slice(-20).join('\n').slice(-TAIL);
+    if (kind === 'agent') return `Subagent: ${command}\nAgent ID: ${id}\nResult: ${code ? 'failed' : 'finished'}\n${tail ? `Summary:\n${tail}` : 'It returned no summary.'}`;
     return `Command: ${command}\nShell ID: ${id}\nExit code: ${code ?? 'unknown'}\n${tail ? `Last output:\n\`\`\`\n${tail}\n\`\`\`` : 'It printed nothing.'}`;
   };
-  return `${AUTO} ${list.length === 1 ? 'A background command you started has finished.' : `${list.length} background commands you started have finished.`}\n\n${list.map(one).join('\n\n')}\n\nContinue the task if this result matters for it. Otherwise reply in one short sentence.`;
+  return `${AUTO} ${list.length === 1 ? 'Something you started in the background has finished.' : `${list.length} things you started in the background have finished.`}\n\n${list.map(one).join('\n\n')}\n\nContinue the task if this result matters for it. Otherwise reply in one short sentence.`;
 }
 
 /** Baris singkat untuk percakapan, dari isi pesan yang sama. */
 export function describe(text) {
   const names = [...text.matchAll(/^Command: (.*)\nShell ID: .*\nExit code: (.*)$/gm)].map((m) => `${m[1]} (exit ${m[2]})`);
-  return `Background command finished: ${names.join(', ')}`;
+  names.push(...[...text.matchAll(/^Subagent: (.*)\nAgent ID: .*\nResult: (.*)$/gm)].map((m) => `${m[1]} (subagent ${m[2]})`));
+  return `Background ${names.length === 1 ? 'task' : 'tasks'} finished: ${names.join(', ')}`;
 }

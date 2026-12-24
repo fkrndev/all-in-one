@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { rank } from './match.js';
 
 /**
- * items: { label, hint?, badges?, note?, icon?, checked?, danger?, key?, run } atau { label, note?, sub } untuk submenu,
+ * items: { label, detail?, hint?, badges?, note?, icon?, checked?, danger?, key?, run } atau { label, note?, sub } untuk submenu,
  * atau '-' untuk garis. `key` adalah angka pintasan selama menu terbuka.
  */
 export function menu(anchor, items, parent = null) {
@@ -19,7 +19,7 @@ export function menu(anchor, items, parent = null) {
     if (x.sub) { b.ariaHasPopup = 'menu'; b.onkeydown = (e) => { if (e.key === 'ArrowRight') { e.preventDefault(); open(b, x); } }; }
     if (x.key) b.dataset.key = x.key;
     if (x.icon) b.append(icon(x.icon));
-    b.append(el('span', { className: 'label', textContent: x.label }), ...(x.badges ?? []).map((text) => el('small', { className: `badge ${text === 'Free' ? 'free' : ''}` }, ...(text === 'Free' ? [] : [icon('info')]), text)), el('span', { className: 'space' }));
+    b.append(el('span', { className: 'label' }, x.label, ...(x.detail ? [el('small', { textContent: x.detail })] : [])), ...(x.badges ?? []).map((text) => el('small', { className: `badge ${text === 'Free' ? 'free' : ''}` }, ...(text === 'Free' ? [] : [icon('info')]), text)), el('span', { className: 'space' }));
     if (x.note) b.append(el('small', { className: x.note === 'Free' ? 'free' : '', textContent: x.note }));
     b.append(...(x.sub ? [icon('right')] : x.checked ? [icon('check')] : x.key ? [el('small', { className: 'key', textContent: x.key })] : []));
     return b;
@@ -75,7 +75,7 @@ export const askText = (title, value) => dialog((form, done) => {
 
 export const confirmAction = (title, text, label, danger = true) => dialog((form, done) => {
   form.onsubmit = (e) => { e.preventDefault(); done(true); };
-  form.append(el('strong', { textContent: title }), el('p', { textContent: text }), buttons(label, danger, done));
+  form.append(el('strong', { textContent: title }), ...[text].flat().map((x) => (typeof x === 'string' ? el('p', { textContent: x }) : x)), buttons(label, danger, done));
 });
 
 /** Pencarian semua sesi. rows: { label, hint, run } */

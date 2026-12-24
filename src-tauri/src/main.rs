@@ -33,7 +33,7 @@ impl Devin {
                 Event::Permission { id, params } => app.emit("permission", json!({ "id": id, "params": params })),
                 Event::Question { id, params } => app.emit("question", json!({ "id": id, "params": params })),
                 // Hanya yang dipakai tampilan; sisanya cukup sering dan tidak berguna di sini.
-                Event::Notice { name, params } if name.starts_with("mcp/authorization") => app.emit("notice", json!({ "name": name, "params": params })),
+                Event::Notice { name, params } if name.starts_with("mcp/") || name.starts_with("revert/") => app.emit("notice", json!({ "name": name, "params": params })),
                 Event::Notice { .. } => Ok(()),
                 Event::Closed => app.emit("closed", ()),
             };
@@ -170,8 +170,9 @@ async fn new_session(app: AppHandle, devin: State<'_, Devin>, cwd: String) -> An
 }
 
 #[tauri::command]
-async fn load_session(app: AppHandle, devin: State<'_, Devin>, session: String, cwd: String) -> Answer {
-    devin.request(&app, "session/load", json!({ "sessionId": session, "cwd": cwd, "mcpServers": [] })).await
+async fn load_session(app: AppHandle, devin: State<'_, Devin>, session: String, cwd: String, folders: Vec<String>) -> Answer {
+    let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": [], "additionalDirectories": folders });
+    devin.request(&app, "session/load", params).await
 }
 
 #[tauri::command]
@@ -190,10 +191,28 @@ async fn set_option(app: AppHandle, devin: State<'_, Devin>, session: String, op
     devin.request(&app, "session/set_config_option", params).await
 }
 
-/// Selesai saat giliran Devin selesai.
+/// Fitur khusus Devin di luar ACP, hanya yang dipakai tampilan.
 #[tauri::command]
-async fn prompt(app: AppHandle, devin: State<'_, Devin>, session: String, blocks: Vec<Value>) -> Answer {
-    let params = json!({ "sessionId": session, "prompt": blocks });
+async fn devin_extra(app: AppHandle, devin: State<'_, Devin>, session: String, name: String, params: Value) -> Answer {
+    const ALLOWED: [&str; 9] = [
+        "revert/listSteps", "revert/preview", "revert/execute", "revert/forkFromStep",
+        "subagent/cancel", "mcp/listServers", "mcp/listTools", "mcp/connectServer", "mcp/toggleTool",
+    ];
+    if !ALLOWED.contains(&name.as_str()) {
+        return Err(format!("Unknown: {name}"));
+    }
+    let mut params = params;
+    params["sessionId"] = session.into();
+    devin.request(&app, &format!("_cognition.ai/{name}"), params).await
+}
+
+/// Selesai saat giliran Devin selesai. `side` berarti obrolan samping yang tidak masuk percakapan utama.
+#[tauri::command]
+async fn prompt(app: AppHandle, devin: State<'_, Devin>, session: String, blocks: Vec<Value>, side: bool) -> Answer {
+    let mut params = json!({ "sessionId": session, "prompt": blocks });
+    if side {
+        params["_meta"] = json!({ "cognition.ai/chain": "side" });
+    }
     devin.request(&app, "session/prompt", params).await
 }
 
@@ -224,7 +243,7 @@ fn main() {
         .manage(notify::Alarm::default())
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
-            load_session, delete_session, rename_session, set_option, prompt, cancel, answer_permission, answer_question,
+            load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, sign_in_connector, kill_task,
             terminal::open_terminal, terminal::write_terminal, terminal::terminal_drawn, terminal::resize_terminal, terminal::close_terminal

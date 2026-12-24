@@ -12,10 +12,13 @@ import { terminals } from './terminal.js';
 import { sidePanel } from './side.js';
 import { taskView } from './taskview.js';
 import { track, end, report, describe } from './tasks.js';
+import { ownerOf, trackAgent } from './subagents.js';
+import { sideChat } from './sidechat.js';
+import { usageView, isReport } from './usage.js';
 import { agent } from './agents.js';
 import { alarm, asksUser } from './alarm.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
-import { parseAccount, parseModels } from './summary.js';
+import { parseAccount, parseConnectors, parseModels } from './summary.js';
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -39,28 +42,35 @@ let current = null;
 const folder = () => current?.cwd ?? store.get('folder', null);
 
 let focused = true;
-const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && present(), answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
+const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && present(), fork, revert, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
 // All in One Code yang terbuka tapi tidak disentuh selama ini dianggap ditinggal pergi.
 const AWAY = 60_000;
 let touched = Date.now();
 const present = () => focused && Date.now() - touched < AWAY;
 const bell = alarm({ setting: preference, present, failed: (error) => guard(() => { throw error; }) });
+// Perintah yang dijalankan aplikasi ini sendiri, bukan dikirim sebagai pesan.
+const LOCAL = [
+  { name: 'btw', description: 'Ask a side question without interrupting the work' }, { name: 'fork', description: 'Continue from here in a new session' },
+  { name: 'revert', description: 'Undo a message, its file changes and everything after it' }, { name: 'usage', description: 'Show context and token usage' },
+  { name: 'add-dir', description: 'Let the agent work in another folder too' },
+];
 const box = composer({
   input, menu: $('menu'), chips: $('chips'), submit,
-  folder: () => current?.cwd, commands: () => commands.get(current?.id) ?? [],
+  folder: () => current?.cwd, folders: () => current?.folders ?? [], commands: () => [...LOCAL, ...(commands.get(current?.id) ?? []).filter((c) => !LOCAL.some((x) => x.name === c.name))],
   changed: refreshSend, failed: (message) => guard(() => { throw message; }),
 });
 const side = sidebar({ node: $('sessions'), select, create: startIn, rename, remove: confirmRemove });
-const env = environment({ node: $('environment'), guard, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
+const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
   continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); },
   saved: (s) => same(s, startOptions(s.cwd)), save: (s) => store.set('saved', { ...store.get('saved', {}), [s.cwd.toLowerCase()]: keepable(s) }), handOff, kill,
 });
-const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill });
+const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: quiet });
+const sidePage = sideChat({ talk, view: subview, send: (s, text) => invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true }) });
 const changes = changesPanel({ panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, found: (git) => { env.setGit(git); env.draw(current); } });
 const dock = sidePanel({
-  node: $('side'), views: { changes: { node: changesNode, refresh: () => changes.refresh() }, tasks: { node: taskPage.node, refresh: () => taskPage.draw(current) } }, folder: () => current?.cwd, guard,
+  node: $('side'), views: { changes: { node: changesNode, refresh: () => changes.refresh() }, tasks: { node: taskPage.node, refresh: () => taskPage.draw(current) }, side: { node: sidePage.node, refresh: () => { sidePage.draw(current); sidePage.focus(); } }, usage: { node: usagePage.node, refresh: () => usagePage.refresh(current) } }, folder: () => current?.cwd, guard,
   mention: (path) => { if (current) box.insert(`${mention(path)} `); }, openTerminal: () => shells.toggle(true),
   shown: () => panel('side'), hide: () => panel(null),
 });
@@ -74,7 +84,7 @@ const shells = terminals({
 function session(id, cwd) {
   let s = sessions.get(id);
   if (!s) {
-    s = { id, cwd, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, empty: false, unread: false, queue: [], tasks: new Map(), auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null };
+    s = { id, cwd, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, empty: false, unread: false, queue: [], tasks: new Map(), agents: new Map(), folders: [], steps: [], side: null, capture: null, approved: null, auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null };
     talk.reset(s);
     sessions.set(id, s);
   }
@@ -92,7 +102,7 @@ async function loadList() {
   const stale = unused.all();
   for (const info of await invoke('list_sessions')) {
     const used = info._meta?.['cognition.ai/hasUserMessages'] !== false;
-    if (used) Object.assign(session(info.sessionId, info.cwd), { title: info.title ?? '', updatedAt: info.updatedAt });
+    if (used) Object.assign(session(info.sessionId, info.cwd), { title: info.title ?? '', updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
     else if (stale.includes(info.sessionId) && !sessions.has(info.sessionId)) await invoke('delete_session', { session: info.sessionId });
   }
   for (const id of stale) if (!sessions.has(id)) unused.remove(id);
@@ -155,7 +165,8 @@ function prepare(s) {
 async function load(s) {
   talk.reset(s);
   s.tasks.clear();
-  const loaded = await invoke('load_session', { session: s.id, cwd: s.cwd });
+  s.agents.clear();
+  const loaded = await invoke('load_session', { session: s.id, cwd: s.cwd, folders: s.folders });
   Object.assign(s, { ready: true, options: loaded.configOptions ?? s.options });
 }
 
@@ -171,6 +182,7 @@ async function renew(s) {
   unused.add(s.id);
   await applyOptions(s, wanted);
   s.ready = true;
+  for (const path of s.folders) await quiet(s, `/add-dir ${path}`);
 }
 
 const choices = (o) => o.options.flatMap((c) => c.options ?? [c]);
@@ -234,6 +246,8 @@ function openPage(kind) {
     scroll.replaceChildren(el('div', { className: 'welcome', textContent: 'Loading…' }));
     const node = await page(kind, {
       guard, signIn: env.signIn, signedIn: (name) => env.needsSignIn(name, false), changed: () => env.loadConnectors().then(() => env.draw(current)),
+      connectors: listConnectors, tools: current?.ready ? async (c) => (await extra(current, 'mcp/listTools', { serverId: c.name })).tools : null,
+      toggleTool: (c, toolName) => extra(current, 'mcp/toggleTool', { serverId: c.name, toolName, sourcePath: c.source }),
       useSkill: (name) => { if (!current) return; show(current); box.start('/'); input.setRangeText(`/${name} `, 0, input.value.length, 'end'); input.dispatchEvent(new Event('input')); },
     });
     scroll.replaceChildren(node);
@@ -317,6 +331,7 @@ function draw() {
   shells.sync();
   dock.sync();
   taskPage.draw(s);
+  if (dock.showing('side')) sidePage.draw(s);
 }
 
 /** Selama Devin bekerja, tombol menghentikan; kalau ada pesan baru, tombol mengirimnya. */
@@ -394,7 +409,7 @@ function drawOptions(s) {
     }
     const button = el('button', { ...common, className: `${o.category ?? ''} ${o.currentValue === 'bypass' ? 'danger' : ''}`, textContent: now?.name ?? o.name });
     if (o.category === 'mode') button.prepend(icon('mode'));
-    button.onclick = () => menu(button, all.map((c, i) => ({ label: c.name, hint: c.description, key: String(i + 1), checked: c === now, danger: c.value === 'bypass', run: () => change(o, c.value) })));
+    button.onclick = () => menu(button, all.map((c, i) => ({ label: c.name, detail: c.description, key: String(i + 1), checked: c === now, danger: c.value === 'bypass', run: () => change(o, c.value) })));
     return button;
   };
   $('mode').replaceChildren(...list.filter((o) => o.category === 'mode').map(control));
@@ -410,12 +425,29 @@ const STOP = {
   refusal: 'The model declined this request.',
 };
 
+async function runLocal(s, name, text) {
+  if (name === 'btw' && !text) { dock.open('side'); box.clear(); return; }
+  if (name !== 'usage') await prepare(s);
+  if (name === 'add-dir') { box.clear(); return addFolder(s, text); }
+  if (name !== 'usage' && s.empty) throw 'Send a message first.';
+  box.clear();
+  if (name === 'usage') dock.open('usage');
+  if (name === 'btw') { dock.open('side'); sidePage.ask(s, text); }
+  if (name === 'fork') await fork(s, s.steps.at(-1)?.stepId);
+  if (name === 'revert') {
+    if (!s.steps.length) throw 'There is nothing to revert yet.';
+    menu(input, s.steps.toReversed().map((x) => ({ label: x.summary, note: `#${x.stepNumber}`, run: () => revert(s, x.stepId, x.summary) })));
+  }
+}
+
 async function submit(queue = false) {
   const s = current;
   if (!s || box.isEmpty() || s.reading) return;
   s.reading = true;
   try {
     const message = await box.read();
+    const [, local, rest] = message.text.match(/^\/(btw|fork|revert|usage|add-dir)(?:\s+([^]*))?$/) ?? [];
+    if (local) return await runLocal(s, local, rest?.trim());
     if (!scroll.contains(s.log) && s === current) show(s);
     // Isi kotak dibiarkan sampai sesi siap, supaya tidak hilang kalau Devin gagal menyambung.
     s.running++;
@@ -448,8 +480,8 @@ function announce(s, task) {
       talk.note(s, `Paused after ${AUTO_LIMIT} automatic turns. Send a message to continue.`);
       return;
     }
-    const output = (t) => (s.tools.get(t.call)?.data.content ?? []).map((c) => c.content?.text ?? '').join('\n');
-    const text = report(list.map((t) => ({ id: t.id, command: t.command, code: t.code, output: output(t) })));
+    const output = (t) => (t.kind === 'agent' ? t.summary : (s.tools.get(t.call)?.data.content ?? []).map((c) => c.content?.text ?? '').join('\n'));
+    const text = report(list.map((t) => ({ kind: t.kind, id: t.id, command: t.command, code: t.code, output: output(t) })));
     deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] });
   }, 1500);
 }
@@ -468,7 +500,7 @@ async function deliver(s, message) {
   let reason = null, failed = null;
   try {
     // Pesan yang dikirim saat Devin bekerja digabungkan Devin ke giliran yang sedang berjalan.
-    reason = (await invoke('prompt', { session: s.id, blocks: message.blocks })).stopReason;
+    reason = (await invoke('prompt', { session: s.id, blocks: message.blocks, side: false })).stopReason;
   } catch (error) {
     failed = String(error);
     s.auto = false;
@@ -476,6 +508,7 @@ async function deliver(s, message) {
   }
   s.running--;
   if (s.busy) return;
+  s.approved = null;
   talk.finish(s);
   if (STOP[reason]) talk.note(s, STOP[reason]);
   if (s === current) { changes.soon(); dock.reload(); }
@@ -495,6 +528,96 @@ function tellUser(s, reason, failed) {
   else bell.finished(s, `${agent.name} finished`, name);
 }
 
+// ---- Kemampuan khusus Devin ----
+
+function extra(s, name, params = {}) { return invoke('devin_extra', { session: s.id, name, params }); }
+
+/** Wadah percakapan kecil yang digambar dengan modul yang sama: isi subagent dan obrolan samping. */
+function subview(cwd) {
+  const v = { cwd, loading: true, folders: [], agents: new Map(), steps: [] };
+  talk.reset(v);
+  return v;
+}
+
+/** Menjalankan perintah Devin yang dijawab langsung tanpa model, tanpa menampilkannya di percakapan. */
+async function quiet(s, text) {
+  if (s.busy || s.capture) throw `Wait until ${agent.name} is done.`;
+  s.capture = { text: '', meta: {} };
+  try {
+    await invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: false });
+    // Jawabannya bisa sampai sesaat setelah gilirannya dinyatakan selesai.
+    for (let i = 0; i < 20 && !s.capture.text; i++) await new Promise((r) => setTimeout(r, 50));
+    return s.capture;
+  } finally { s.capture = null; }
+}
+
+async function addFolder(s, typed) {
+  const path = typed?.replace(/^"|"$/g, '') || await invoke('pick_folder');
+  if (!path || path === s.cwd || s.folders.includes(path)) return;
+  return guard(async () => {
+    const { text } = await quiet(s, `/add-dir ${path}`);
+    if (!/^Added/.test(text)) throw text || 'The folder could not be added.';
+    s.folders = [...s.folders, path];
+    refresh();
+  });
+}
+
+function removeFolder(s, path) {
+  guard(async () => { await quiet(s, `/undo-add-dir ${path}`); s.folders = s.folders.filter((x) => x !== path); refresh(); });
+}
+
+/** Status langsung dari Devin kalau sudah tersambung; sebelum itu dari perintah CLI-nya. */
+async function listConnectors() {
+  if (!current?.ready) return (await invoke('devin_info', { kind: 'connectors' }).then(parseConnectors)).map((c) => ({ ...c, off: [] }));
+  const { servers } = await extra(current, 'mcp/listServers');
+  return servers.map((c) => ({ name: c.serverId, enabled: !c.disabled, status: c.connectionStatus, source: c.sourcePath, off: c.disabledTools ?? [], detail: c.serverUrl ?? c.url ?? [c.command, ...(c.args ?? [])].filter(Boolean).join(' ') }));
+}
+
+function fork(s, stepId) {
+  return guard(async () => {
+    if (!stepId) throw 'There is nothing to fork yet.';
+    if (s.busy) throw `Wait until ${agent.name} is done.`;
+    const { forkedSessionId } = await extra(s, 'revert/forkFromStep', { stepId });
+    const made = session(forkedSessionId, s.cwd);
+    Object.assign(made, { title: `${s.title} (fork)`, updatedAt: new Date().toISOString(), folders: [...s.folders] });
+    await select(made);
+  });
+}
+
+async function revert(s, stepId, text) {
+  guard(async () => {
+    if (s.busy) throw `Stop ${agent.name} before reverting.`;
+    const plan = await extra(s, 'revert/preview', { stepId });
+    const WHAT = { delete: 'Delete', restore: 'Restore', recreate: 'Bring back' };
+    const lines = (title, items) => (items.length ? [el('div', { className: 'plan-list' }, el('small', { textContent: title }), ...items)] : []);
+    const line = (a, b) => el('div', {}, el('span', { textContent: a }), el('code', { textContent: b, title: b }));
+    const short = (path) => (path.toLowerCase().startsWith(s.cwd.toLowerCase() + '\\') ? path.slice(s.cwd.length + 1) : path);
+    const yes = await confirmAction('Revert to before this message?', [
+      'This message and everything after it leave the conversation, and the files go back to how they were.',
+      ...lines('Files', plan.fileActions.map((f) => line(WHAT[f.kind?.type] ?? 'Change', short(f.path)))),
+      ...lines('Changed since then; your newer edits may be lost', plan.conflicts.map((c) => line('Conflict', short(c.path ?? '')))),
+      ...lines('Cannot be undone', plan.irreversibleWarnings.map((w) => line(w.toolName === 'exec' ? 'Ran' : w.toolName, w.description))),
+    ], 'Revert');
+    if (!yes) return;
+    const { outcomes } = await extra(s, 'revert/execute', { stepId });
+    const failed = outcomes.filter((o) => o.status !== 'success');
+    s.ready = false;
+    await prepare(s);
+    if (box.isEmpty() && s === current && text) box.insert(text);
+    changes.soon();
+    dock.reload();
+    refresh();
+    if (failed.length) throw `Some files could not be reverted: ${failed.map((o) => `${short(o.path)}${o.reason ? ` (${o.reason})` : ''}`).join(', ')}`;
+  });
+}
+
+/** Devin tidak menerima perintah yang diubah dari aplikasi lain, jadi yang asli ditolak dan versi pengguna diminta sebagai gantinya. */
+function runEdited(s, command) {
+  s.approved = command;
+  const text = `I changed that command before approving it. Run exactly this instead:\n\`\`\`\n${command}\n\`\`\``;
+  deliver(s, { text, blocks: [{ type: 'text', text }] });
+}
+
 async function handOff(s) {
   if (!await confirmAction('Hand off to Devin Cloud?', 'Devin uploads this conversation and your current git branch, then continues the task in a cloud session you can open from any browser. Cloud sessions use your Devin quota.', 'Hand off', false)) return;
   deliver(s, { text: '/handoff', blocks: [{ type: 'text', text: '/handoff' }] });
@@ -503,10 +626,11 @@ async function handOff(s) {
 async function kill(s, task) {
   task.stopping = true;
   refresh();
+  const stopIt = () => (task.kind === 'agent' ? extra(s, 'subagent/cancel', { agentId: task.id }) : invoke('kill_task', { session: s.id, task: task.id }));
   // Devin menjawab "ok" bahkan untuk perintah yang tidak dikenalnya, jadi yang dipercaya hanya kabar bahwa prosesnya keluar.
   await guard(async () => {
     try {
-      await invoke('kill_task', { session: s.id, task: task.id });
+      await stopIt();
       for (let i = 0; i < 50 && task.end === null; i++) await new Promise((r) => setTimeout(r, 100));
       if (task.end === null) throw `${agent.name} could not stop “${task.command}”. It is still running.`;
     } finally { task.stopping = false; refresh(); }
@@ -522,11 +646,44 @@ function stop(s) {
 
 // ---- Kejadian dari Devin ----
 
-await listen('update', ({ payload: { sessionId, update: u } }) => {
+/** Menggambar satu pembaruan ke wadah kecil. */
+function draw1(view, u) {
+  if (u.sessionUpdate === 'agent_message_chunk') talk.stream(view, 'agent', u.content);
+  else if (u.sessionUpdate === 'agent_thought_chunk') talk.stream(view, 'thought', u.content);
+  else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') talk.tool(view, u);
+  else if (u.sessionUpdate === 'plan') talk.plan(view, u.entries);
+}
+
+await listen('update', ({ payload: { sessionId, update: u, _meta: about } }) => {
   if (u.sessionUpdate === 'available_commands_update') { commands.set(sessionId, u.availableCommands); return; }
   const s = sessions.get(sessionId);
   // Sesi yang baru dibuat atau baru dihapus; yang penting sudah ada di jawaban `new_session`.
   if (!s) return;
+  if (about?.['cognition.ai/chain'] === 'side') {
+    if (s.side && u.sessionUpdate !== 'usage_update') { draw1(s.side, u); sidePage.receive(); }
+    return;
+  }
+  // Perintah diam hanya dijalankan saat agent tidak bekerja, jadi semua teks yang datang adalah jawabannya.
+  if (s.capture && u.sessionUpdate === 'agent_message_chunk') {
+    // `/context` juga melaporkan setiap subagent; yang ditampilkan hanya agent utama.
+    if (!ownerOf(u)) { s.capture.text += u.content?.text ?? ''; Object.assign(s.capture.meta, u._meta); }
+    return;
+  }
+  // Laporan dari halaman Usage bukan bagian percakapan, jadi tidak ikut tampil saat riwayat dimuat.
+  if (s.loading && isReport(u)) return;
+  const helper = trackAgent(s.agents, u, !s.loading);
+  if (helper) {
+    helper.view ??= subview(s.cwd);
+    // Selesai saat agent utama sudah diam berarti tidak ada yang menunggu hasilnya.
+    if (helper.end !== null && !s.loading && helper.background && !helper.stopping && !s.busy) announce(s, helper);
+    return refresh();
+  }
+  const owner = ownerOf(u);
+  if (owner && u.sessionUpdate !== 'usage_update') {
+    const a = s.agents.get(owner);
+    if (a) { draw1(a.view, u); if (u.sessionUpdate === 'tool_call_update' && u.status === 'completed') { refresh(); if (s === current && !s.loading) { changes.soon(); dock.reload(); } } }
+    return;
+  }
   switch (u.sessionUpdate) {
     // Devin hanya mengirim pesan pengguna saat sesi lama dimuat, bukan untuk pesan baru.
     case 'user_message_chunk': return talk.stream(s, 'user', u.content, u._meta?.['cognition.ai/clientMessageId']);
@@ -556,8 +713,14 @@ await listen('permission', ({ payload: { id, params } }) => {
   const s = sessions.get(params.sessionId);
   const reply = (option) => invoke('answer_permission', { id, option }).catch((e) => s && talk.note(s, String(e), 'error'));
   if (!s) return reply(null);
-  talk.ask(s, id, params, reply);
   const command = params.toolCall?._meta?.['cognition.ai/editableCommand'];
+  const once = params.options.find((o) => o.kind === 'allow_once');
+  if (once && command && command === s.approved) {
+    s.approved = null;
+    talk.note(s, 'Your edited command was allowed because it matches exactly.');
+    return reply(once.optionId);
+  }
+  talk.ask(s, id, params, reply, (text) => runEdited(s, text));
   bell.needsUser(s, `${agent.name} needs your permission`, command ? `Run: ${command}` : s.title);
   refresh();
 });
@@ -572,14 +735,17 @@ await listen('question', ({ payload: { id, params } }) => {
   refresh();
 });
 
+let reading = null;
 await listen('notice', ({ payload: { name, params } }) => {
+  if (name === 'revert/stepsUpdated') { const s = sessions.get(params.sessionId); if (s) { s.steps = params.steps; talk.mark(s); } return; }
+  if (name === 'mcp/serversChanged') { clearTimeout(reading); reading = setTimeout(() => env.loadConnectors().then(() => env.draw(current)), 600); return; }
   if (params?.serverName && name !== 'mcp/authorizationPending') env.needsSignIn(params.serverName, name === 'mcp/authorizationRequired');
 });
 
 await listen('closed', () => {
   for (const s of sessions.values()) {
     s.ready = false;
-    for (const task of s.tasks.values()) end(task);
+    for (const task of [...s.tasks.values(), ...s.agents.values()]) end(task);
     for (const answer of [...s.asks.values()]) answer(null);
   }
   refresh();
@@ -632,7 +798,7 @@ const folders = (anchor) => menu(anchor, [
   ...store.get('recent', []).map((x) => ({ label: folderName(x), hint: x, icon: 'folder', checked: x === folder(), run: () => startIn(x) })),
   ...(store.get('recent', []).length ? ['-'] : []), { label: 'Open folder…', icon: 'plus', run: pickFolder }]);
 
-const transcript = (s) => [...s.log.children].map((n) => (n.matches('.user') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');
+const transcript = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: openSettings }, '-',

@@ -17,6 +17,10 @@ Yang sudah ada untuk Devin: sesi dari semua folder, izin dan pertanyaan dari age
 tugas latar yang dilanjutkan otomatis, pilihan model dengan harga, terminal, diff git, pratinjau file, skill, konektor MCP,
 serta alarm dan notifikasi Windows saat agent butuh kamu.
 
+Kemampuan khusus Devin juga didukung: subagent beserta langkahnya, mengubah perintah sebelum diizinkan, fork dan revert dari
+pesan mana pun, pertanyaan sampingan lewat `/btw`, folder kerja tambahan, serta pemakaian token dan biaya. Yang belum: membuka
+sesi Devin Cloud.
+
 ## Menjalankan
 
 Perlu [Rust](https://rustup.rs), [Tauri CLI 2](https://tauri.app), dan [Devin CLI](https://docs.devin.ai/cli) yang sudah login.

@@ -3,13 +3,13 @@ import { el } from './render.js';
 import { icon } from './icons.js';
 import { folderName } from './sidebar.js';
 import { agent } from './agents.js';
-import { category, elapsed, parseConnectors } from './summary.js';
+import { category, elapsed } from './summary.js';
 
 const { invoke } = window.__TAURI__.core;
 const FEW = 5;
 const CODE = /\.(m?[jt]sx?|py|rs|c|h|cc|cpp|hpp|cs|go|java|kt|rb|php|lua|luau|sh|ps1|bat|cmd|html?|css|scss|vue|svelte|sql|swift|json|toml|ya?ml)$/i;
 
-export function environment({ node, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, continues, setContinues }) {
+export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, continues, setContinues }) {
   let shown = '', connectors = null, git = null, last = null;
   const instructions = new Map(), signIn = new Set(), expanded = { files: false, done: false };
 
@@ -21,7 +21,7 @@ export function environment({ node, guard, openChanges, openConnectors, openFile
     return r;
   };
   const task = (s, t, hint) => {
-    const r = row('terminal', '', { hint });
+    const r = row(t.kind === 'agent' ? 'agent' : 'terminal', '', { hint });
     r.querySelector('.label').replaceWith(el('button', { className: 'label', textContent: t.command, title: `Show output of ${t.command}`, onclick: () => openTask(s, t) }));
     return r;
   };
@@ -33,13 +33,14 @@ export function environment({ node, guard, openChanges, openConnectors, openFile
   const more = (which) => el('button', { className: 'more', textContent: expanded[which] ? 'Show less' : 'Show more', onclick: () => { expanded[which] = !expanded[which]; draw(last); } });
 
   async function loadConnectors() {
-    connectors = await invoke('devin_info', { kind: 'connectors' }).then(parseConnectors).catch(() => null);
+    connectors = await listConnectors().catch(() => null);
   }
 
   /** File yang dibuat atau diubah Devin di sesi ini, yang terbaru di atas. */
   function outputs(s) {
     const files = new Set();
-    for (const { data } of s.tools.values()) {
+    const views = [...s.agents.values()].map((a) => a.view);
+    for (const { data } of [s, ...views].flatMap((v) => [...v.tools.values()])) {
       if (data.status !== 'completed' || !['created', 'edited'].includes(category(data))) continue;
       const path = data.content?.find((c) => c.type === 'diff')?.path ?? data.locations?.[0]?.path;
       if (path) { files.delete(path); files.add(path); }
@@ -55,9 +56,9 @@ export function environment({ node, guard, openChanges, openConnectors, openFile
       invoke('has_instructions', { cwd: s.cwd }).then((yes) => { instructions.set(s.cwd, yes); draw(last); });
     }
     const files = outputs(s), has = instructions.get(s.cwd), changed = git?.files.length, isSaved = saved(s);
-    const tasks = [...s.tasks.values()], running = tasks.filter((t) => t.end === null), done = tasks.filter((t) => t.end !== null).reverse();
+    const tasks = [...s.agents.values(), ...s.tasks.values()], running = tasks.filter((t) => t.end === null), done = tasks.filter((t) => t.end !== null).reverse();
     const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
-    const key = JSON.stringify([s.id, s.cwd, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, isSaved, tasks, expanded, continues()]);
+    const key = JSON.stringify([s.id, s.cwd, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues()]);
     if (key === shown) return;
     shown = key;
     const parent = s.cwd.replace(/[\\/][^\\/]*$/, '');
@@ -67,6 +68,8 @@ export function environment({ node, guard, openChanges, openConnectors, openFile
     const parts = [
       el('h2', { textContent: 'Environment' }), local,
       row('folder', folderName(s.cwd), { hint: `· ${parent}`, title: s.cwd, run: () => guard(() => invoke('reveal', { path: s.cwd })) }),
+      ...s.folders.map((path) => row('folder', folderName(path), { title: path, action: 'Remove', disabled: s.busy, run: () => removeFolder(s, path) })),
+      row('plus', 'Add folder', { title: `Let ${agent.name} work in another folder too`, ...(s.busy || !s.ready ? {} : { run: () => addFolder(s) }) }),
       ...(git ? [row('branch', git.branch || 'Detached', { hint: changed ? `${changed} changed` : 'No changes', run: openChanges })] : []),
       row('note', 'Instructions', { action: has ? 'Open' : 'Add', title: 'AGENTS.md in this folder', run: () => guard(async () => { await invoke('open_instructions', { cwd: s.cwd }); instructions.delete(s.cwd); draw(last); }) }),
       row('memory', 'Memory', { title: 'Notes Devin reads in every project (global AGENTS.md)', run: () => guard(() => invoke('open_memory')) }),

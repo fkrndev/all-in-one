@@ -1,5 +1,5 @@
-// Tab "Background tasks": daftar tugas, dan rincian satu tugas.
-import { el } from './render.js';
+// Tab "Background tasks": daftar perintah latar dan subagent, dan rincian salah satunya.
+import { el, markdown } from './render.js';
 import { icon } from './icons.js';
 import { elapsed } from './summary.js';
 
@@ -12,29 +12,41 @@ export function taskView({ kill }) {
   const output = (s, t) => (s.tools.get(t.call)?.data.content ?? []).filter((c) => c.content?.type === 'text').map((c) => c.content.text).join('\n').replace(/^\n+|\n+$/g, '');
   const stop = (s, t) => el('button', { className: 'stop', title: 'Stop', ariaLabel: `Stop ${t.command}`, disabled: t.stopping, onclick: (e) => { e.stopPropagation(); kill(s, t); } }, el('i'));
 
+  const head = (s, t, ...facts) => [
+    el('div', { className: 'task-title' }, el('button', { className: 'tool-button', title: 'All tasks', ariaLabel: 'All tasks', onclick: () => { selected = null; draw(last); } }, icon('back')), el('span', { textContent: t.command.trim().split('\n')[0], title: t.command })),
+    el('div', { className: 'task-state' }, el('span', { textContent: [state(t), ...facts.filter(Boolean)].join(' · ') }), el('span', { className: 'space' }), length(t), ...(t.end === null ? [stop(s, t)] : [])),
+  ];
+
+  /** Langkah subagent digambar oleh modul percakapan ke `view.log`, jadi di sini cukup dipasang. */
+  function drawAgent(s, t) {
+    const top = node.scrollTop;
+    node.replaceChildren(...head(s, t, t.profile, t.model), el('pre', { className: 'command', textContent: t.task }), t.view.log,
+      ...(t.summary ? [el('h2', { textContent: 'Result' }), el('div', { className: 'agent' }, ...markdown(t.summary))] : []));
+    node.scrollTop = top;
+  }
+
   function draw(s) {
     last = s;
     if (!s || !node.isConnected) return;
-    const tasks = [...s.tasks.values()], t = tasks.find((x) => x === selected);
-    const text = t ? output(s, t) : '';
-    const key = JSON.stringify([s.id, t?.call, text, tasks]);
+    const tasks = [...s.agents.values(), ...s.tasks.values()], t = tasks.find((x) => x === selected);
+    const text = t?.kind === 'command' ? output(s, t) : '';
+    const key = JSON.stringify([s.id, t?.id, text, tasks.map((x) => ({ ...x, view: 0 }))]);
     if (key === shown) return;
     shown = key;
     if (!t) {
       const row = (x) => el('div', { className: `task ${state(x).toLowerCase()}` },
-        el('button', { className: 'open', title: x.command, onclick: () => { selected = x; draw(last); } }, icon('terminal'), el('span', { textContent: x.command }), el('small', {}, x.end === null ? '' : state(x) + ' · ', length(x))), ...(x.end === null ? [stop(s, x)] : []));
+        el('button', { className: 'open', title: x.command, onclick: () => { selected = x; draw(last); } }, icon(x.kind === 'agent' ? 'agent' : 'terminal'), el('span', { textContent: x.command }), el('small', {}, x.end === null ? '' : state(x) + ' · ', length(x))), ...(x.end === null ? [stop(s, x)] : []));
       const running = tasks.filter((x) => x.end === null), done = tasks.filter((x) => x.end !== null).reverse();
-      node.replaceChildren(...(tasks.length ? [] : [el('p', { className: 'note', textContent: 'Commands that keep running in the background show up here.' })]),
+      node.replaceChildren(...(tasks.length ? [] : [el('p', { className: 'note', textContent: 'Subagents and commands that keep running in the background show up here.' })]),
         ...(running.length ? [el('h2', { textContent: 'Running' }), ...running.map(row)] : []), ...(done.length ? [el('h2', { textContent: 'Finished' }), ...done.map(row)] : []));
       return;
     }
+    if (t.kind === 'agent') return drawAgent(s, t);
     const old = node.querySelector('.output'), follow = !old || old.dataset.call !== t.call || old.scrollHeight - old.scrollTop - old.clientHeight < 40, top = old?.scrollTop;
     const screen = el('pre', { className: 'output' }, text, ...(t.end === null ? [] : [`${text ? '\n\n' : ''}[${t.code === null ? 'ended' : `exited with code ${t.code}`}]`]));
     screen.dataset.call = t.call;
     const command = node.querySelector('.command')?.scrollTop ?? 0;
-    node.replaceChildren(
-      el('div', { className: 'task-title' }, el('button', { className: 'tool-button', title: 'All tasks', ariaLabel: 'All tasks', onclick: () => { selected = null; draw(last); } }, icon('back')), el('span', { textContent: t.command.trim().split('\n')[0], title: t.command })),
-      el('div', { className: 'task-state' }, el('span', { textContent: state(t) }), el('span', { className: 'space' }), length(t), ...(t.end === null ? [stop(s, t)] : [])),
+    node.replaceChildren(...head(s, t),
       el('pre', { className: 'command', textContent: `$ ${t.command}` }), screen);
     node.querySelector('.command').scrollTop = command;
     screen.scrollTop = follow ? screen.scrollHeight : top;

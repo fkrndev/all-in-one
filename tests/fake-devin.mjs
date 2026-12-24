@@ -1,6 +1,6 @@
 // Devin tiruan untuk mencoba All in One Code tanpa memakai kuota. Jalankan lewat `AIO_DEVIN=...\tests\fake-devin.cmd`.
 // Sesi disimpan di file FAKE_DEVIN_STATE supaya bertahan saat prosesnya dimatikan.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -10,6 +10,7 @@ if (args === 'auth status') { console.log('User:\n  Name:              Tes Akun\
 if (args === 'mcp login example_server') { console.log('Logged in.'); process.exit(); }
 if (args === 'mcp list') { console.log('Configured MCP servers\n\n  • example_server\n    Command: cmd.exe\n\n  ✗ chrome-devtools  (disabled)\n    Command: npx x'); process.exit(); }
 if (args === 'skills list') { console.log('Skills  1 available\n\n  /pdf                        user, model  Work with PDF files'); process.exit(); }
+if (/^mcp (enable|disable) /.test(args)) process.exit();
 if (args === 'models list') { console.log('Available models (3 families)\n\nAdaptive (adaptive)\n  adaptive  Adaptive  [$0.5 / 1M Input · $0.1 / 1M Cached input · $2 / 1M Output]\n\nSWE-2.1 (swe-2.1)\n  swe-2-1-medium            SWE-2.1 Medium            [262K context, Free]\n  swe-2-1-medium-lightning  SWE-2.1 Ultrafast Medium  [262K context, $5 / 1M Input · $0.5 / 1M Cached input · $25 / 1M Output]\n\nClaude Opus 5.6 (claude-opus-5.6)\n  claude-opus-5-6  Claude Opus 5.6  [1M context, $4 / 1M Input · $0.2 / 1M Cached input · $20 / 1M Output]'); process.exit(); }
 if (!args.startsWith('acp')) { console.log('Nothing here.'); process.exit(); }
 
@@ -18,7 +19,7 @@ const db = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 const save = () => writeFileSync(file, JSON.stringify(db));
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const pending = new Map(), turns = new Map(), empty = new Map(), shells = new Map();
+const pending = new Map(), turns = new Map(), empty = new Map(), shells = new Map(), agents = new Map();
 
 const pick = (list) => list.map(([value, name]) => ({ value, name }));
 const options = (o) => [
@@ -31,6 +32,25 @@ const options = (o) => [
 function update(id, u, keep = true) {
   if (keep) { db[id]?.log.push(u); save(); }
   send({ method: 'session/update', params: { sessionId: id, update: u } });
+}
+
+// Langkah untuk revert dan fork, satu untuk setiap pesan pengguna.
+const steps = (s) => { const seen = new Map(); for (const u of s.log) { const key = u._meta?.['cognition.ai/clientMessageId']; if (u.sessionUpdate === 'user_message_chunk' && u.content.type === 'text' && !seen.has(key)) seen.set(key, u.content.text); }
+  return [...seen].map(([stepId, text], i) => ({ stepId, stepNumber: i + 1, kind: 'prompt', userMessageId: stepId, revertTargetNodeId: i, forkTargetNodeId: i + 1, summary: text.length > 57 ? `${text.slice(0, 57)}...` : text })); };
+const tellSteps = (id) => send({ method: '_cognition.ai/revert/stepsUpdated', params: { sessionId: id, steps: steps(db[id]) } });
+const cutAt = (s, stepId) => s.log.findIndex((u) => u._meta?.['cognition.ai/clientMessageId'] === stepId);
+/** Perubahan file setelah satu langkah, yang terbaru lebih dulu. */
+const undo = (s, stepId) => s.log.slice(cutAt(s, stepId)).flatMap((u) => (u.sessionUpdate === 'tool_call' ? u.content ?? [] : [])).filter((c) => c.type === 'diff').reverse();
+const servers = [{ serverId: 'example_server', disabled: false, disabledTools: ['delete_all'], connectionStatus: 'not_started', sourcePath: 'C:\\mcp.json', scope: 'global', transport: 'stdio', command: 'cmd.exe', args: ['/c', 'x'] }, { serverId: 'chrome-devtools', disabled: true, disabledTools: [], connectionStatus: 'not_started', sourcePath: 'C:\\mcp.json', scope: 'global', transport: 'stdio', command: 'npx' }];
+const EDITED = /Run exactly this instead:\n```\n([^]*?)\n```/;
+
+/** Meminta izin lalu "menjalankan" satu perintah. */
+async function run(id, command) {
+  const toolCallId = randomUUID();
+  update(id, { sessionUpdate: 'tool_call', toolCallId, title: 'Ran it', kind: 'execute', rawInput: { command } });
+  const outcome = await new Promise((r) => { const key = randomUUID(); pending.set(key, r); send({ id: key, method: 'session/request_permission', params: { sessionId: id, toolCall: { toolCallId, _meta: { 'cognition.ai/editableCommand': command } }, options: [{ optionId: 'allow_once', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' }] } }); });
+  const allowed = outcome.optionId === 'allow_once';
+  update(id, { sessionUpdate: 'tool_call_update', toolCallId, status: allowed ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: allowed ? `ran ${command}` : 'Denied' } }] });
 }
 
 async function turn(id, text) {
@@ -77,6 +97,20 @@ async function turn(id, text) {
     shells.set(shell, exit);
     if (ms) setTimeout(() => exit(2), ms);
   }
+  if (text.includes('SUBAGENT')) {
+    // Bentuk pesannya mengikuti rekaman Devin 3000.17.16.
+    const agentId = randomUUID().slice(0, 8), mine = { 'cognition.ai/subagent_context': { parentAgentId: agentId } }, slow = text.includes('ENDLESS');
+    const mark = (status, _meta) => update(id, { sessionUpdate: 'tool_call_update', toolCallId: agentId, status, _meta });
+    await tool(randomUUID(), { title: 'Ran explore subagent Count files', rawInput: { title: 'Count files' } });
+    mark('in_progress', { 'cognition.ai/subagent_started': { agentId, title: 'Count files', task: 'List the files and report how many there are.', profile: 'Explore', depth: 1, isBackground: true, model: 'Subagent Free Default' } });
+    update(id, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Helper is thinking.' }, _meta: mine });
+    update(id, { sessionUpdate: 'tool_call', toolCallId: `${agentId}-find`, title: 'Find files matching `*`', kind: 'search', _meta: mine });
+    update(id, { sessionUpdate: 'tool_call_update', toolCallId: `${agentId}-find`, status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'helper-only-output' } }], _meta: mine });
+    const finish = (success, summary) => { agents.delete(agentId); mark('completed', { 'cognition.ai/subagent_completed': { agentId, success, summary, depth: 1 } }); };
+    if (slow) agents.set(agentId, () => finish(false, 'Canceled.')); else { await sleep(700); finish(true, '**2 files** found.'); }
+  }
+  const edited = (state.extra.find((x) => EDITED.test(x)) ?? text).match(EDITED);
+  if (edited) await run(id, edited[1]);
   for (let i = 0; text.includes('SLOW') && i < 100 && !state.stopped; i++) { say('agent_message_chunk', `${i} `); await sleep(100); }
   if (text.includes('CHOOSE')) {
     const key = randomUUID(), answer = await new Promise((r) => { pending.set(key, r); send({ id: key, method: 'elicitation/create', params: { mode: 'form', sessionId: id, message: 'Two quick questions', requestedSchema: { type: 'object', required: ['db', 'extras'], properties: {
@@ -101,12 +135,14 @@ const handlers = {
   },
   'session/list': ({ cursor }) => {
     const all = Object.entries(db), at = Number(cursor ?? 0);
-    return { sessions: all.slice(at, at + 2).map(([sessionId, s]) => ({ sessionId, cwd: s.cwd, title: s.title, updatedAt: s.at, _meta: { 'cognition.ai/hasUserMessages': true } })), ...(at + 2 < all.length ? { nextCursor: String(at + 2) } : {}) };
+    return { sessions: all.slice(at, at + 2).map(([sessionId, s]) => ({ sessionId, cwd: s.cwd, additionalDirectories: s.dirs ?? [], title: s.title, updatedAt: s.at, _meta: { 'cognition.ai/hasUserMessages': true } })), ...(at + 2 < all.length ? { nextCursor: String(at + 2) } : {}) };
   },
-  'session/load': ({ sessionId }) => {
+  'session/load': ({ sessionId, additionalDirectories }) => {
     const s = db[sessionId];
     if (!s) throw new Error('Session not found');
+    s.dirs = additionalDirectories ?? [];
     for (const u of s.log) update(sessionId, u, false);
+    tellSteps(sessionId);
     return { configOptions: options(s.o) };
   },
   'session/delete': ({ sessionId }) => { delete db[sessionId]; empty.delete(sessionId); save(); return {}; },
@@ -119,14 +155,45 @@ const handlers = {
     return { configOptions: options(o) };
   },
   '_cognition.ai/terminal/killBackgroundShell': ({ shellId }) => { if (shellId !== 'sh3') shells.get(shellId)?.(1); return {}; },
+  '_cognition.ai/subagent/cancel': ({ agentId }) => { agents.get(agentId)?.(); return {}; },
+  '_cognition.ai/mcp/listServers': () => ({ servers }),
+  '_cognition.ai/mcp/listTools': ({ serverId }) => ({ serverId, tools: [{ name: 'read_all', title: 'Read all', description: 'Reads everything' }, { name: 'delete_all', title: 'Delete all', description: 'Deletes everything' }] }),
+  '_cognition.ai/mcp/toggleTool': ({ serverId, toolName, sourcePath }) => { if (!sourcePath) throw new Error('missing field `sourcePath`'); const c = servers.find((x) => x.serverId === serverId); c.disabledTools = c.disabledTools.includes(toolName) ? c.disabledTools.filter((x) => x !== toolName) : [...c.disabledTools, toolName]; return {}; },
+  '_cognition.ai/revert/listSteps': ({ sessionId }) => ({ steps: steps(db[sessionId]) }),
+  '_cognition.ai/revert/preview': ({ sessionId, stepId }) => ({ fileActions: undo(db[sessionId], stepId).map((c) => ({ path: c.path, kind: c.oldText === undefined ? { type: 'delete' } : { type: 'restore', originalContent: c.oldText }, diffStats: { insertions: 0, deletions: 1 } })), irreversibleWarnings: [{ toolName: 'exec', description: 'ping -n 5 127.0.0.1' }], conflicts: [] }),
+  '_cognition.ai/revert/execute': ({ sessionId, stepId }) => {
+    const s = db[sessionId], outcomes = undo(s, stepId).map((c) => { if (c.oldText === undefined) rmSync(c.path, { force: true }); else writeFileSync(c.path, c.oldText); return { status: 'success', path: c.path }; });
+    s.log = s.log.slice(0, cutAt(s, stepId)); save(); tellSteps(sessionId);
+    return { forkedSessionId: sessionId, outcomes };
+  },
+  '_cognition.ai/revert/forkFromStep': ({ sessionId, stepId }) => {
+    const s = db[sessionId], all = steps(s), next = all[all.findIndex((x) => x.stepId === stepId) + 1], id = `fork-${randomUUID().slice(0, 8)}`;
+    db[id] = { ...structuredClone(s), log: structuredClone(next ? s.log.slice(0, cutAt(s, next.stepId)) : s.log) }; save();
+    return { forkedSessionId: id };
+  },
   'session/cancel': ({ sessionId }) => { const t = turns.get(sessionId); if (t) t.stopped = true; },
-  'session/prompt': async ({ sessionId, prompt }) => {
+  'session/prompt': async ({ sessionId, prompt, _meta }) => {
+    const first = prompt[0]?.text ?? '', instant = (text, more = {}) => update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, _meta: { 'cognition.ai/instant': true, ...more } }, false);
+    if (_meta?.['cognition.ai/chain'] === 'side') {
+      await sleep(200);
+      for (const [sessionUpdate, text] of [['agent_thought_chunk', 'Side thought'], ['agent_message_chunk', `Side answer: ${first}`]]) send({ method: 'session/update', params: { sessionId, update: { sessionUpdate, content: { type: 'text', text } }, _meta: { 'cognition.ai/chain': 'side' } } });
+      return { stopReason: 'end_turn' };
+    }
+    const here = db[sessionId] ?? empty.get(sessionId);
+    if (first.startsWith('/add-dir ')) { here.dirs = [...(here.dirs ?? []), first.slice(9)]; save(); instant(`Added workspace directory: ${first.slice(9)}`); return { stopReason: 'end_turn' }; }
+    if (first.startsWith('/undo-add-dir ')) { here.dirs = (here.dirs ?? []).filter((x) => x !== first.slice(14)); save(); instant('Removed workspace directory'); return { stopReason: 'end_turn' }; }
+    if (first === '/context' || first === '/session-stats') await sleep(300);
+    // Seperti Devin asli: jawaban /context tidak bertanda `instant`, dan subagent dilaporkan lebih dulu.
+    const context = (_meta) => update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '**Context Usage**' }, _meta });
+    if (first === '/context') { context({ 'cognition.ai/contextUsage': { modelLabel: 'Helper', totalTokens: 1, maxTokens: 2, sections: [] }, 'cognition.ai/subagent_context': { parentAgentId: 'x' } }); context({ 'cognition.ai/contextUsage': { modelLabel: 'SWE-2.1', totalTokens: 15600, maxTokens: 262100, sections: [{ kind: 'systemPrompt', tokens: 7400 }, { kind: 'tools', tokens: 7800 }, { kind: 'messages', tokens: 400 }] } }); return { stopReason: 'end_turn' }; }
+    if (first === '/session-stats') { instant('**Token Usage**', { 'cognition.ai/sessionStats': { requests: [[22000, 800, 0], [953, 60, 0.0123]].map(([a, b, tokenCostUsd]) => ({ tokenCostUsd, responseDimensions: [['input_tokens', a], ['output_tokens', b]].map(([uid, value]) => ({ uid, kind: { type: 'cumulativeMetric', value } })) })) } }); return { stopReason: 'end_turn' }; }
     if (empty.has(sessionId)) { db[sessionId] = empty.get(sessionId); empty.delete(sessionId); }
     const s = db[sessionId], text = prompt.map((b) => (b.type === 'text' ? b.text : b.type === 'image' ? '[image]' : `[${decodeURIComponent(b.uri)}]`)).join(' ');
     const meta = { 'cognition.ai/clientMessageId': randomUUID() };
     s.title ||= text.slice(0, 40); s.at = new Date().toISOString();
     for (const content of prompt) s.log.push({ sessionUpdate: 'user_message_chunk', content, _meta: meta });
     save();
+    tellSteps(sessionId);
     const running = turns.get(sessionId);
     if (running) { running.extra.push(text); return { stopReason: await running.done }; }
     const state = { extra: [], stopped: false };

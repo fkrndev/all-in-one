@@ -28,7 +28,10 @@ test('killed and replayed commands are finished', () => {
 test('the automatic report carries the result and reads back as one line', () => {
   const text = report([{ id: '72c36c', command: 'npm run build', code: 2, output: Array.from({ length: 50 }, (_, i) => `line ${i}`).join('\n') }, { id: 'b', command: 'x', code: null, output: '' }]);
   assert.ok(text.startsWith(AUTO) && text.includes('line 49') && !text.includes('line 29\n') && text.includes('It printed nothing.'));
-  assert.equal(describe(text), 'Background command finished: npm run build (exit 2), x (exit unknown)');
+  assert.equal(describe(text), 'Background tasks finished: npm run build (exit 2), x (exit unknown)');
+  const helper = report([{ kind: 'agent', id: 'a1', command: 'Count files', code: 0, output: '2 files' }]);
+  assert.ok(helper.includes('2 files'));
+  assert.equal(describe(helper), 'Background task finished: Count files (subagent finished)');
   assert.ok(isAuto(text) && isAuto('[Automatic message from Duet] A background command') && !isAuto('[Automatic'));
   assert.ok(report([{ id: 'a', command: 'y', code: 0, output: 'z'.repeat(9999) }]).length < 2500);
 });

@@ -6,7 +6,7 @@ import { folderName } from './sidebar.js';
 
 const { invoke } = window.__TAURI__.core;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i, MARKDOWN = /\.(md|mdx|markdown)$/i;
-const FIXED = { changes: { title: 'Changes', icon: 'branch' }, tasks: { title: 'Background tasks', icon: 'stack' } };
+const FIXED = { changes: { title: 'Changes', icon: 'branch' }, tasks: { title: 'Background tasks', icon: 'stack' }, side: { title: 'Side chat', icon: 'chat' }, usage: { title: 'Usage', icon: 'chart' } };
 
 export function sidePanel({ node, views, folder, guard, mention, openTerminal, shown, hide }) {
   const tabs = el('div', { className: 'tabs', role: 'tablist' }), body = el('div', { className: 'side-body' });
@@ -103,7 +103,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, s
   plus.onclick = async () => {
     const files = await invoke('list_files', { cwd: folder() }).catch(() => []);
     menu(plus, [
-      { label: 'Changes', icon: 'branch', run: () => open('changes') }, { label: 'Background tasks', icon: 'stack', run: () => open('tasks') }, { label: 'Terminal', icon: 'terminal', run: openTerminal },
+      { label: 'Changes', icon: 'branch', run: () => open('changes') }, { label: 'Background tasks', icon: 'stack', run: () => open('tasks') }, { label: 'Side chat', icon: 'chat', run: () => open('side') }, { label: 'Usage', icon: 'chart', run: () => open('usage') }, { label: 'Terminal', icon: 'terminal', run: openTerminal },
       { label: 'File', icon: 'file', sub: () => files.slice(0, 3000).map((path) => ({ label: folderName(path), hint: path, note: path.split('/').slice(0, -1).join('/'), run: () => openFile(path) })) }]);
   };
   wide.onclick = () => {
