@@ -106,7 +106,7 @@ fn report(app: &AppHandle) -> Value {
         Status::Downloading => ("downloading", None),
         Status::Failed(error) => ("failed", Some(error.clone())),
     };
-    json!({ "on": map.on.load(Ordering::Relaxed), "status": status, "error": error })
+    json!({ "on": map.on.load(Ordering::Relaxed), "status": status, "error": error, "harmless": HARMLESS })
 }
 
 /// Menyalakan atau mematikan, dan mengunduh programnya di latar kalau belum ada. Berlaku untuk sesi yang dibuka sesudahnya.

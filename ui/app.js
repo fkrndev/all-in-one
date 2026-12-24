@@ -4,7 +4,7 @@ import { menu, askText, confirmAction, searchDialog } from './ui.js';
 import { sidebar, folderName } from './sidebar.js';
 import { chat } from './chat.js';
 import { composer } from './composer.js';
-import { mention } from './match.js';
+import { mention, isMapLookup } from './match.js';
 import { changesPanel } from './changes.js';
 import { environment } from './environment.js';
 import { page } from './pages.js';
@@ -970,6 +970,9 @@ await listen('permission', ({ payload: { id, params } }) => {
     talk.note(s, 'Your edited command was allowed because it matches exactly.');
     return reply(once.optionId);
   }
+  // Judulnya biasanya sudah datang bersama langkahnya, bukan bersama permintaan izinnya.
+  const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
+  if (once && !command && codeMap.on && isMapLookup(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, codeMap.harmless)) return reply(once.optionId);
   talk.ask(s, id, params, reply, (text) => runEdited(s, text));
   bell.needsUser(s, `${agentOf(s).name} needs your permission`, command ? `Run: ${command}` : s.title);
   refresh();

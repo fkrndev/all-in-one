@@ -1,5 +1,11 @@
 // Fungsi murni untuk saran perintah dan sebutan file.
 
+/** Alat peta kode yang hanya membaca, menurut judul langkah Devin. Judul lain, atau perintah, tetap ditanyakan. */
+export function isMapLookup(title, kind, harmless = []) {
+  const tool = /^Calling (\w+) from code-map$/.exec(title ?? '')?.[1];
+  return Boolean(tool) && harmless.includes(tool) && !['execute', 'edit', 'delete', 'move'].includes(kind);
+}
+
 /** Saran apa yang cocok dengan posisi kursor, atau null. */
 export function trigger(text, caret) {
   const before = text.slice(0, caret);

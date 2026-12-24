@@ -89,6 +89,12 @@ async function turn(id, whole) {
     update(id, { sessionUpdate: 'tool_call_update', toolCallId: call, status: allowed ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: allowed ? 'Reply from 127.0.0.1' : 'Denied' } }] });
     if (allowed) plan(3);
   }
+  for (const [word, name] of [['LOOKUP', 'search_graph'], ['FORGET', 'delete_project']]) if (text.includes(word)) {
+    const toolCallId = randomUUID();
+    update(id, { sessionUpdate: 'tool_call', toolCallId, title: `Calling ${name} from code-map`, kind: 'other', rawInput: {} });
+    const outcome = await new Promise((r) => { const key = randomUUID(); pending.set(key, r); send({ id: key, method: 'session/request_permission', params: { sessionId: id, toolCall: { toolCallId }, options: [{ optionId: 'allow_once', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' }] } }); });
+    update(id, { sessionUpdate: 'tool_call_update', toolCallId, title: `Called ${name} from code-map`, status: outcome.optionId === 'allow_once' ? 'completed' : 'failed' });
+  }
   if (text.includes('AUTH')) send({ method: '_cognition.ai/mcp/authorizationRequired', params: { serverName: 'example_server', authorizationUrl: 'https://example.com' } });
   if (text.includes('MANY')) for (let i = 1; i <= 7; i++) await tool(randomUUID(), { title: 'Write file', kind: 'edit', content: diff(`${s.cwd}\\src\\file${i}.${i % 2 ? 'py' : 'md'}`, undefined, 'x\n') });
   // Bentuk pesannya mengikuti rekaman Devin 3000.17.16. sh1 selesai sendiri, sh2 jalan sampai dihentikan, sh3 tidak bisa dihentikan.
