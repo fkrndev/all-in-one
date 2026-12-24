@@ -8,7 +8,8 @@ use tauri::{AppHandle, Manager};
 const SCOPES: [&str; 3] = ["user", "project", "local"];
 const DECISIONS: [&str; 3] = ["allow", "ask", "deny"];
 
-fn home(app: &AppHandle, agent: &str) -> Result<PathBuf, String> {
+/// The folder where an agent keeps its settings and sessions.
+pub fn home(app: &AppHandle, agent: &str) -> Result<PathBuf, String> {
     let fixed = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let path = app.path();
     if agent == "claude" {

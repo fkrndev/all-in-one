@@ -51,7 +51,10 @@ pub async fn start_preview(app: AppHandle, preview: State<'_, Preview>) -> Resul
             .kill_on_drop(true);
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        *browser = Some(command.spawn().map_err(|e| format!("Could not start Microsoft Edge: {e}"))?);
+        let child = command.spawn().map_err(|e| format!("Could not start Microsoft Edge: {e}"))?;
+        // One left behind would keep the profile, and the next preview could not start.
+        crate::tied::tie(&child);
+        *browser = Some(child);
     }
     for _ in 0..100 {
         // Two lines: the port, then the path of the connection.

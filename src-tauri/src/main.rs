@@ -22,10 +22,12 @@ mod plugins;
 mod preview;
 mod relay;
 mod rules;
+mod search;
 mod servers;
 mod snapshot;
 mod team;
 mod terminal;
+mod tied;
 mod windows;
 mod workspace;
 
@@ -561,8 +563,9 @@ fn main() {
             }
         })
         .manage(outside::Outside::default())
+        .manage(search::Search::default())
         .invoke_handler(tauri::generate_handler![
-            initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
+            search::search_sessions, initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_comments, git::pr_auto_merge, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             snapshot::turn_start, snapshot::turn_end, snapshot::turn_swap, snapshot::turn_forget, combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
             preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, computer::computer_for_agents, computer::computer_about, computer::computer_use, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, update_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,

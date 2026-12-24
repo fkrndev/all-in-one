@@ -38,6 +38,6 @@ export async function launch(exe, folder, dir, env = {}) {
   };
   const say = async (text) => { await js(`document.getElementById('input').focus()`); await cdp('Input.insertText', { text }); await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }); };
   const shot = async (name) => { const r = await cdp('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${dir}\\${name}.png`, Buffer.from(r.result.data, 'base64')); };
-  const close = async () => { const t0 = Date.now(); const ask = () => spawn('taskkill', ['/PID', String(app.pid)]), again = setInterval(ask, 1500); ask(); /* Only one window that closed every times, while panel that detached of window own. */ const t = setTimeout(() => { console.log('FORCED'); app.kill(); }, 8000); const code = await exited; clearTimeout(t); clearInterval(again); ws.close(); return code + ' after ' + (Date.now() - t0) + ' ms'; };
+  const close = async () => { const t0 = Date.now(); const ask = () => spawn('taskkill', ['/PID', String(app.pid)]), again = setInterval(ask, 1500); ask(); /* Each call closes one window, and a detached panel has a window of its own. */ const t = setTimeout(() => { console.log('FORCED'); app.kill(); }, 8000); const code = await exited; clearTimeout(t); clearInterval(again); ws.close(); return code + ' after ' + (Date.now() - t0) + ' ms'; };
   return { js, until, say, shot, close, errors, pid: app.pid, cdp };
 }

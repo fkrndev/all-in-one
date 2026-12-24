@@ -1,6 +1,6 @@
 import { el } from './render.js';
 import { icon } from './icons.js';
-import { menu, askText, confirmAction, searchDialog, clipboard, stage } from './ui.js';
+import { menu, askText, confirmAction, clipboard, stage } from './ui.js';
 import { sidebar, folderName, markOf } from './sidebar.js';
 import { split } from './split.js';
 import { KINDS, markIn, merge, past } from './past.js';
@@ -19,6 +19,7 @@ import { card as reviewCard, fixText, parse as parseReview, request as reviewReq
 import { environment } from './environment.js';
 import { fileMenu, linkedFile } from './files.js';
 import { messages, quoted } from './messages.js';
+import { searchDialog, turnOf } from './search.js';
 import { queueView, showQueue } from './queue.js';
 import { shortcuts } from './shortcuts.js';
 import { page } from './pages.js';
@@ -1969,9 +1970,26 @@ function setZoom(value) {
   window.__TAURI__.webview.getCurrentWebview().setZoom(zoom);
 }
 
-const search = () => searchDialog([...sessions.values()].filter((s) => !s.empty && !s.helperOf)
-  .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
-  .map((s) => ({ label: s.title || 'New session', hint: folderName(s.home), run: () => select(s) })));
+const search = () => {
+  const list = [...sessions.values()].filter((s) => !s.empty && !s.helperOf).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+  // A session shared by two agents has a record with each of them.
+  const owners = new Map(list.flatMap((s) => [s.id, ...Object.values(s.link?.parts ?? {})].map((id) => [id, s])));
+  return searchDialog({
+    rows: list.map((s) => ({ id: s, label: s.title || 'New session', hint: folderName(s.home), run: () => select(s) })),
+    async find(query) {
+      const found = new Map();
+      for (const hit of await invoke('search_sessions', { query })) { const s = owners.get(hit.session), known = found.get(s); if (s) found.set(s, known ? { ...(hit.session === s.id ? hit : known), count: known.count + hit.count } : hit); }
+      return found;
+    },
+    open: (s, hit, words) => guard(async () => {
+      await select(s);
+      await s.loading;
+      s.past?.seal();
+      const n = await turnOf(s.past?.count ?? 0, (n) => s.past.read(n, n + 1), hit);
+      if (n === null || !await notes.show(s, n, hit, words)) throw 'That message is no longer shown in this conversation.';
+    }),
+  });
+};
 
 const folders = (anchor) => menu(anchor, [
   ...store.get('recent', []).map((x) => ({ label: folderName(x), note: placeOf(x)?.name, hint: x, icon: placeOf(x) ? 'monitor' : 'folder', checked: x === folder(), run: () => startIn(x) })),

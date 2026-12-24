@@ -51,6 +51,8 @@ the agent that asked. It uses its own quota, so the app asks you once per sessio
 
 ## Going back, branching off, and side questions
 
+- **Search** (Ctrl+K) finds sessions by title and folder, and by what was said in them. Choosing a message opens the conversation right there.
+  It works on this computer without using your quota. In projects in WSL or over SSH, it only finds titles and folders.
 - **Duplicate** in a session's "⋯" menu continues in a copy, and the original stays as it is. **Fork** below any message branches off from that point.
   Both work on the same files, so undo file changes you do not want before you go back. Sessions shared by two agents cannot be forked yet.
 - **Revert** removes a message and everything after it, and puts the files back.

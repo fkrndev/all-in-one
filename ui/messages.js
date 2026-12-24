@@ -1,6 +1,7 @@
 // Single messages: their right-click menu, and chapters, which are messages the user pinned to jump back to.
 import { el } from './render.js';
 import { clipboard, askText } from './ui.js';
+import { light } from './search.js';
 
 /** A short title from the first line of a message, without its Markdown marks. */
 export function titleOf(text) {
@@ -107,10 +108,21 @@ export function messages({ store, keyOf, sessionAt, textOf, stepOf, nameOf, atta
     requestAnimationFrame(() => node.classList.add('spotted'));
     setTimeout(() => node.classList.remove('spotted'), 1800);
   }
+  /** Goes to the message in turn `n` that holds the text that was searched for. */
+  async function show(s, n, { user, exact }, words) {
+    await reach(s, n);
+    const flat = (x) => x.replace(/\s+/g, ' ').trim(), all = [...s.log.children].filter((x) => x.matches(user ? '.message' : '.agent') && spotOf(s.log, x, s.hidden ?? 0)?.n === n);
+    const node = all.findLast((x) => flat(textOf(s, x)).includes(flat(exact))) ?? all.at(-1);
+    if (!node) return false;
+    // A long message of the user is folded.
+    if (node.querySelector('.user.cut:not(.full)')) node.querySelector('.user > .link').click();
+    light(node, words);
+    return true;
+  }
   /** Everything pinned in this conversation, to jump to. */
   const list = (s) => chapters.of(keyOf(s)).map((c) => ({ label: c.title, icon: c.k < 0 ? 'chat' : 'note', run: () => guard(() => jump(s, c)) }));
   return {
-    items, mark, list, pinned, toggle: (s, node) => (pinned(s, node) ? unpin(s, node) : pin(s, node)),
+    items, mark, list, show, pinned, toggle: (s, node) => (pinned(s, node) ? unpin(s, node) : pin(s, node)),
     keep: (s, count) => chapters.keep(keyOf(s), count), move: chapters.move, drop: chapters.drop,
   };
 }

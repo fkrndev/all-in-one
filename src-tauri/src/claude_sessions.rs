@@ -174,6 +174,12 @@ impl Sessions {
         Ok(used.flat_map(|about| ["id", "native"].map(|key| about[key].as_str().map(str::to_owned))).flatten().collect())
     }
 
+    /// The app's own records: every used session with its updates.
+    pub fn written(&self, app: &AppHandle) -> Result<Vec<(String, Vec<Value>)>, String> {
+        let store = self.store(app)?;
+        Ok(store.list().iter().filter_map(|about| about["id"].as_str()).filter_map(|id| Some((id.to_owned(), store.read(id).ok()?))).collect())
+    }
+
     /// Whether this outside session is still untouched here, so that its content may be fetched again.
     pub fn refreshable(&self, app: &AppHandle, id: &str) -> Result<bool, String> {
         Ok(self.store(app)?.about(id).map_or(true, |about| about["started"] != true && about["from"] == id && about["at"].is_null()))

@@ -437,7 +437,7 @@ const INTERNAL: [&str; 9] = [
 ];
 
 /// What the user really wrote, or `None`.
-fn said(text: &str) -> Option<String> {
+pub fn said(text: &str) -> Option<String> {
     let between = |tag: &str| text.split_once(&format!("<{tag}>"))?.1.split_once(&format!("</{tag}>")).map(|(inside, _)| inside.trim());
     if let Some(name) = between("command-name") {
         return Some(format!("{name} {}", between("command-args").unwrap_or_default()).trim().to_owned());

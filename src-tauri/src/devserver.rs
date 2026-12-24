@@ -197,6 +197,7 @@ pub async fn start_dev_server(app: AppHandle, servers: State<'_, Servers>, cwd: 
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let mut child = command.spawn().map_err(|e| format!("Could not start {program}: {e}"))?;
+    crate::tied::tie(&child);
     let id = servers.next.fetch_add(1, Ordering::Relaxed) + 1;
     let info = json!({ "id": id, "name": name, "folder": cwd, "command": format!("{program} {}", args.join(" ")).trim(), "url": null, "code": null });
     servers.all.lock().unwrap().insert(id, Server { pid: child.id().unwrap_or(0), group: None, info: info.clone(), log: Vec::new() });

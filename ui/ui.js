@@ -64,7 +64,7 @@ export function menuAt(doc, x, y, items) {
   menu(anchor, items).addEventListener('toggle', (t) => { if (t.newState === 'closed') anchor.remove(); });
 }
 
-function dialog(build) {
+export function dialog(build) {
   return new Promise((resolve) => {
     const form = el('form', { method: 'dialog' }), box = el('dialog', { className: 'dialog' }, form);
     build(form, (value) => { resolve(value); box.close(); });
@@ -98,18 +98,3 @@ export const form = (title, nodes, label) => dialog((box, done) => {
   setTimeout(() => box.querySelector('textarea, input:not([type=checkbox])')?.focus());
 });
 
-/** Searching all sessions. rows: { label, hint, run } */
-export const searchDialog = (rows) => dialog((form, done) => {
-  const field = el('input', { type: 'search', placeholder: 'Search sessions', ariaLabel: 'Search sessions', autofocus: true });
-  const list = el('div', { className: 'menu-list' });
-  const draw = () => {
-    const found = rank(rows, field.value.trim(), (r) => r.label, 50);
-    list.replaceChildren(...found.map((r) => el('button', { type: 'button', onclick: () => { done(null); r.run(); } }, el('span', { textContent: r.label }), el('small', { textContent: r.hint }))));
-    if (!found.length) list.append(el('p', { className: 'note', textContent: 'No sessions found.' }));
-  };
-  field.oninput = draw;
-  form.onsubmit = (e) => { e.preventDefault(); list.querySelector('button')?.click(); };
-  form.className = 'search';
-  form.append(field, list);
-  draw();
-});
