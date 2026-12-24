@@ -95,6 +95,8 @@ a window, with its own profile. Sites other than `localhost` need your approval,
 - While an agent works, **Enter** adds your message to the running work, and **Ctrl+Enter** queues it. **Send now** pushes a queued message in.
 - **Open side by side** in a session's "⋯" menu, or Ctrl+click in the sidebar, shows two sessions next to each other.
 - Ask an agent to wait for something with a background command that ends when the situation changes. When it ends, the agent continues by itself.
+- When an answer is cut off at the model's output limit, the agent is told to go on from there. After three times in a row it stops and tells you, because it may be
+  going around in circles.
 - **Scheduled** sends a saved message to an agent once, hourly, daily, on weekdays, weekly, or when you press **Run now**. You can also ask for it in
   a conversation; the agent proposes, and you check and save. The app has to be open. A missed run can happen once when it opens again.
 
