@@ -42,7 +42,10 @@ const commands = new Map();
 let prices = new Map();
 const priceOf = (s, model) => (agentOf(s) === agents.devin ? prices.get(model) : undefined);
 let current = null;
-const folder = () => current?.cwd ?? store.get('folder', null);
+const folder = () => current?.home ?? store.get('folder', null);
+/** Salinan proyek yang dibuat untuk satu sesi: { home, root, branch } menurut folder kerjanya. */
+const worktrees = store.get('worktrees', {});
+const apart = (cwd) => worktrees[cwd.toLowerCase()];
 /** Bahasa dikte. Mode Indonesia juga mengenali kata Inggris di tengah kalimat. */
 function language() { return store.get('dictation-language', 'id-ID'); }
 /** Agent untuk sesi baru: yang terakhir dipilih. */
@@ -96,7 +99,7 @@ const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, c
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
   continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
-  saved: (s) => same(s, startOptions(s.cwd, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.cwd, agentOf(s))]: keepable(s) }), handOff, kill,
+  saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill,
 });
 const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1, plan });
 const sidePage = sideChat({ talk, view: subview, send: (s, text) => invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true }) });
@@ -119,7 +122,7 @@ const shells = terminals({
 function session(id, cwd) {
   let s = sessions.get(id);
   if (!s) {
-    s = { id, cwd, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, empty: false, unread: false, queue: [], tasks: new Map(), agents: new Map(), folders: [], steps: [], side: null, capture: null, approved: null, auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null };
+    s = { id, cwd, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, get home() { return apart(this.cwd)?.home ?? this.cwd; }, get branch() { return apart(this.cwd)?.branch ?? null; }, apart: false, empty: false, unread: false, queue: [], tasks: new Map(), agents: new Map(), folders: [], steps: [], side: null, capture: null, approved: null, auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null };
     talk.reset(s);
     sessions.set(id, s);
   }
@@ -228,7 +231,7 @@ function adopt(s, { link, session: id, configOptions }) {
 /** Pilihan awal untuk agent yang baru bergabung. Izin tidak pernah ikut dari agent sebelumnya. */
 async function settle(s, created) {
   if (created) {
-    await applyOptions(s, startOptions(s.cwd, agentOf(s)));
+    await applyOptions(s, startOptions(s.home, agentOf(s)));
     if (agentOf(s).extras && s.folders.length) await setFolders(s, s.folders, [], true);
   }
   const mode = s.options.find((o) => o.id === 'mode');
@@ -311,7 +314,7 @@ async function select(s, remember = true) {
   if (s !== current) await leave();
   if (remember && trail.list[trail.at] !== s.id) { trail.list.splice(trail.at + 1, Infinity, s.id); trail.at = trail.list.length - 1; }
   s.unread = false;
-  side.reveal(s.cwd);
+  side.reveal(s.home);
   show(s);
   if (!s.ready) await guard(() => prepare(s), () => select(s));
   if (s.ready && agentOf(s) === agents.claude && !limits.length) invoke('claude_control', { session: s.id, request: { subtype: 'get_usage' } }).then((r) => setLimits(null, limitsOf(r))).catch(() => {});
@@ -376,11 +379,19 @@ async function rename(s) {
 
 async function confirmRemove(s) {
   if (s.busy) return guard(() => { throw `Stop ${agentOf(s).name} before deleting this session.`; });
-  if (!await confirmAction('Delete this session?', `“${s.title}” will be deleted${s.link ? ' from Devin and Claude' : agentOf(s).extras ? ' from Devin' : ''}. This can't be undone.`, 'Delete')) return;
+  const tree = apart(s.cwd), shared = tree && [...sessions.values()].some((x) => x !== s && x.cwd === s.cwd);
+  const work = tree && !shared ? await invoke('worktree_state', { root: tree.root, branch: tree.branch }).catch(() => null) : null, spare = work && !work.dirty && !work.commits;
+  const fate = !tree || shared ? [] : [spare ? `Its worktree on ${tree.branch} has no work left in it and is deleted too.` : `Its worktree stays, because it has work that is nowhere else: ${tree.root}`];
+  if (!await confirmAction('Delete this session?', [`“${s.title}” will be deleted${s.link ? ' from Devin and Claude' : agentOf(s).extras ? ' from Devin' : ''}. This can't be undone.`, ...fate], 'Delete')) return;
   guard(async () => {
+    const home = s.home;
     await remove(s);
-    if (s === current) { current = null; await startIn(s.cwd); }
+    if (s === current) { current = null; await startIn(home); }
     refresh();
+    if (!spare) return;
+    await invoke('worktree_remove', { home, root: tree.root, branch: tree.branch });
+    delete worktrees[s.cwd.toLowerCase()];
+    store.set('worktrees', worktrees);
   });
 }
 
@@ -484,6 +495,9 @@ function draw() {
   input.placeholder = s?.busy ? 'Ctrl+Enter to queue' : 'Describe a task or ask a question';
   $('folder-name').textContent = folder() ? folderName(folder()) : 'Choose folder';
   $('folder').title = folder() ?? '';
+  $('where-name').textContent = s?.branch || s?.apart ? 'Worktree' : 'Local';
+  $('where').disabled = !s?.empty;
+  $('where').title = s?.branch ? `In its own worktree, on ${s.branch}` : s?.empty ? 'Choose where this session works' : 'Works in the project folder';
   $('usage').hidden = !s?.usage?.size;
   if (s?.usage?.size) {
     const percent = Math.round((s.usage.used / s.usage.size) * 100);
@@ -526,7 +540,7 @@ const modelName = (c, hasEffort) => (hasEffort && !c.value.startsWith('fusion') 
 
 /** Menu model: empat model utama, lalu Effort dan semua model lain sebagai submenu. */
 function modelMenu(button, s, model, effort, change) {
-  const all = choices(model), start = startOptions(s.cwd, agentOf(s)).find((o) => o.id === 'model')?.currentValue;
+  const all = choices(model), start = startOptions(s.home, agentOf(s)).find((o) => o.id === 'model')?.currentValue;
   const find = (test) => all.filter(test);
   const top = [...new Set([
     ...find((c) => c.value === start), ...find((c) => priceOf(s, c.value)?.free), ...agentOf(s).featured.flatMap((re) => find((c) => re.test(c.value)).slice(0, 1)), ...all,
@@ -616,13 +630,30 @@ async function runLocal(s, name, text) {
   }
 }
 
+/** Memindahkan sesi kosong ke salinan proyek di cabang baru, dengan pilihan yang sama. */
+async function branchOff(s) {
+  const home = s.cwd, wanted = keepable(s), agent = agentOf(s), { folders } = s;
+  const made = await invoke('worktree_add', { cwd: home, name: input.value.trim().slice(0, 80) });
+  worktrees[made.path.toLowerCase()] = { home, root: made.root, branch: made.branch };
+  store.set('worktrees', worktrees);
+  const next = await create(made.path, agent);
+  await applyOptions(next, wanted);
+  if (folders.length) await setFolders(next, folders, []);
+  current = null;
+  await remove(s).catch(() => {});
+  show(next);
+  return next;
+}
+
 async function submit(queue = false) {
-  const s = current;
+  let s = current;
   // Kalimatnya belum selesai: tombol kirim menutup diktenya dulu, supaya hasilnya bisa diperiksa.
   if (mic.active()) return mic.stop();
   if (!s || box.isEmpty() || s.reading) return;
   s.reading = true;
   try {
+    // Sebelum isinya dibaca, supaya file yang disebut menunjuk ke salinannya.
+    if (s.empty && s.apart && !/^\/(usage|add-dir)\b/.test(input.value)) { const old = s; input.readOnly = true; try { s = await branchOff(old); s.reading = true; } finally { old.reading = false; input.readOnly = false; } }
     const message = await box.read();
     const [, local, rest] = message.text.match(/^\/(btw|fork|revert|usage|add-dir)(?:\s+([^]*))?$/) ?? [];
     if (local) return await runLocal(s, local, rest?.trim());
@@ -1098,7 +1129,7 @@ function setZoom(value) {
 
 const search = () => searchDialog([...sessions.values()].filter((s) => !s.empty)
   .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
-  .map((s) => ({ label: s.title || 'New session', hint: folderName(s.cwd), run: () => select(s) })));
+  .map((s) => ({ label: s.title || 'New session', hint: folderName(s.home), run: () => select(s) })));
 
 const folders = (anchor) => menu(anchor, [
   ...store.get('recent', []).map((x) => ({ label: folderName(x), hint: x, icon: 'folder', checked: x === folder(), run: () => startIn(x) })),
@@ -1115,6 +1146,9 @@ $('new').onclick = () => startIn(folder());
 $('search').onclick = search;
 $('projects').onclick = () => folders($('projects'));
 $('folder').onclick = () => folders($('folder'));
+$('where').onclick = () => { const s = current; menu($('where'), [
+  { label: 'Local', detail: 'Work in the project folder itself', checked: !s.apart, run: () => { s.apart = false; refresh(); } },
+  { label: 'Worktree', detail: 'Work in a separate copy, on a new branch. Files git ignores, such as .env and node_modules, are not copied', checked: s.apart, run: () => { s.apart = true; refresh(); } }]); };
 $('agent').onclick = () => menu($('agent'), Object.values(agents).map((x) => ({ label: x.name, checked: x === (current ? agentOf(current) : chosen()), run: () => { if (current && !current.empty) return switchAgent(current, x); store.set('agent', x.id); startIn(folder(), x); } })));
 $('skills').onclick = () => openPage('skills');
 $('connectors').onclick = () => openPage('connectors');

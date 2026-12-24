@@ -38,14 +38,15 @@ export function sidebar({ node, filter, select, create, rename, remove }) {
     const groups = new Map();
     for (const s of sessions) {
       if (s.empty || (only !== 'all' && !agentsOf(s).some((a) => a.id === only))) continue;
-      const key = s.cwd.toLowerCase();
-      if (!groups.has(key)) groups.set(key, { key, cwd: s.cwd, list: [] });
+      // Sesi di worktree tetap berkumpul dengan proyek asalnya.
+      const key = s.home.toLowerCase();
+      if (!groups.has(key)) groups.set(key, { key, cwd: s.home, list: [] });
       groups.get(key).list.push(s);
     }
     const sorted = [...groups.values()].sort((a, b) => folderName(a.cwd).localeCompare(folderName(b.cwd), undefined, { sensitivity: 'base' }));
     for (const g of sorted) g.list.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
     // Digambar ulang hanya saat isinya berubah, supaya menu yang terbuka tidak kehilangan jangkarnya.
-    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length])]), current?.id, only]);
+    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch])]), current?.id, only]);
     if (key === shown) return;
     shown = key;
     const redraw = () => draw(sessions, current);
@@ -61,7 +62,7 @@ export function sidebar({ node, filter, select, create, rename, remove }) {
       const list = el('ul', {}, ...rows.map((s) => {
         const more = el('button', { className: 'act', title: 'More', ariaLabel: 'More' }, icon('more'));
         more.onclick = () => menu(more, [{ label: 'Rename', run: () => rename(s) }, { label: 'Delete', danger: true, run: () => remove(s) }]);
-        return el('li', { className: s === current ? 'current' : '' }, el('button', { className: 'open', textContent: s.title || 'New session', title: s.title, onclick: () => select(s) }), el('small', { className: `who ${agentOf(s).id}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), agentOf(s).name), ...dot(state(s)), more);
+        return el('li', { className: s === current ? 'current' : '' }, el('button', { className: 'open', textContent: s.title || 'New session', title: s.title, onclick: () => select(s) }), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), el('small', { className: `who ${agentOf(s).id}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), agentOf(s).name), ...dot(state(s)), more);
       }));
       if (rows.length < g.list.length && open) list.append(el('li', {}, el('button', { className: 'open dim', textContent: `Show ${g.list.length - rows.length} more`, onclick: () => { full.add(g.key); redraw(); } })));
       return el('section', {}, head, list);

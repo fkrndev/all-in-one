@@ -61,11 +61,11 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     const files = outputs(s), has = instructions.get(notes), changed = git?.files.length, isSaved = saved(s);
     const tasks = [...s.agents.values(), ...s.tasks.values()], running = tasks.filter((t) => t.end === null), done = tasks.filter((t) => t.end !== null).reverse();
     const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
-    const key = JSON.stringify([s.id, s.cwd, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues(), codeMap(), plan(s).limits]);
+    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues(), codeMap(), plan(s).limits]);
     if (key === shown) return;
     shown = key;
     const parent = s.cwd.replace(/[\\/][^\\/]*$/, '');
-    const local = row('laptop', 'Local', { action: isSaved ? 'Saved' : 'Save', disabled: isSaved || !s.ready, run: () => { save(s); draw(last); } });
+    const local = row('laptop', s.branch ? 'Worktree' : 'Local', { action: isSaved ? 'Saved' : 'Save', disabled: isSaved || !s.ready, run: () => { save(s); draw(last); } });
     local.title = 'Use this mode, model and effort for new sessions in this folder';
     local.classList.add('saveable');
     const parts = [

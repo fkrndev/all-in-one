@@ -98,6 +98,64 @@ pub async fn git_push(cwd: PathBuf) -> Result<(), String> {
     tool("git", &cwd, args, None, 300).await.map(drop)
 }
 
+/// Salinan proyek di cabang baru, di sebelah folder aslinya, supaya beberapa sesi tidak berebut file.
+/// Hasilnya folder kerja yang setara dengan `cwd`, akar salinannya, dan nama cabangnya.
+#[tauri::command]
+pub async fn worktree_add(cwd: PathBuf, name: String) -> Result<Value, String> {
+    let root = PathBuf::from(git(&cwd, &["rev-parse", "--show-toplevel"]).await.map_err(|_| "A worktree needs a git repository.")?);
+    git(&cwd, &["rev-parse", "--verify", "HEAD"]).await.map_err(|_| "Commit something first; a worktree starts from your latest commit.")?;
+    let inner = git(&cwd, &["rev-parse", "--show-prefix"]).await?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let slug = format!("{}-{}", slug(&name), &id[..4]);
+    let folder = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let place = root.parent().ok_or("The project folder has no parent folder.")?.join(format!("{folder}.worktrees")).join(&slug);
+    let branch = format!("aio/{slug}");
+    tool("git", &cwd, &["worktree", "add", "-b", &branch, &place.to_string_lossy(), "HEAD"], None, 300).await?;
+    let work = if inner.is_empty() { place.clone() } else { place.join(inner.trim_end_matches('/')) };
+    let native = |p: &Path| p.to_string_lossy().replace('/', std::path::MAIN_SEPARATOR_STR);
+    Ok(json!({ "path": native(&work), "root": native(&place), "branch": branch }))
+}
+
+/// Huruf dan angka saja, cukup pendek supaya jalurnya tidak melewati batas Windows.
+fn slug(name: &str) -> String {
+    let words: Vec<String> = name.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect();
+    let mut out = String::new();
+    for word in words {
+        if out.len() + word.len() > 28 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.push_str(&word);
+    }
+    if out.is_empty() { "session".into() } else { out }
+}
+
+/// Pekerjaan yang hanya ada di worktree ini: perubahan yang belum di-commit, dan commit yang tidak ada di cabang lain.
+#[tauri::command]
+pub async fn worktree_state(root: PathBuf, branch: String) -> Result<Value, String> {
+    let dirty = git(&root, &["status", "--porcelain", "--untracked-files=all"]).await?.lines().count();
+    let own = git(&root, &["rev-list", "--count", "HEAD", "--not", &format!("--exclude={branch}"), "--branches", "--remotes"]).await?;
+    Ok(json!({ "dirty": dirty, "commits": own.parse::<u64>().unwrap_or(0) }))
+}
+
+/// Hanya menghapus salinan yang tidak menyimpan pekerjaan; git sendiri menolak yang masih berisi perubahan.
+#[tauri::command]
+pub async fn worktree_remove(home: PathBuf, root: PathBuf, branch: String) -> Result<(), String> {
+    let state = worktree_state(root.clone(), branch.clone()).await?;
+    if state["dirty"] != 0 || state["commits"] != 0 {
+        return Err(format!("The worktree still has work in it, so it was kept: {}", root.display()));
+    }
+    git(&home, &["worktree", "remove", &root.to_string_lossy()]).await?;
+    // Isinya sudah ada di cabang lain, jadi namanya saja yang dihapus.
+    let _ = git(&home, &["branch", "-D", &branch]).await;
+    if let Some(parent) = root.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
+    Ok(())
+}
+
 /// Pull request cabang ini beserta hasil pemeriksaannya, atau `null` kalau belum ada.
 #[tauri::command]
 pub async fn pr_view(cwd: PathBuf) -> Result<Value, String> {
@@ -147,6 +205,32 @@ mod tests {
         assert_eq!(parse_branch("# branch.oid (initial)\n# branch.head (detached)")["branch"], Value::Null);
         let pr = summary(json!({ "number": 1, "statusCheckRollup": [{ "name": "tes", "conclusion": "FAILURE", "detailsUrl": "u" }, { "name": "build", "conclusion": "", "status": "IN_PROGRESS" }, { "context": "luar", "state": "SUCCESS" }] }));
         assert_eq!(pr["checks"].as_array().unwrap().iter().map(|c| c["result"].as_str().unwrap()).collect::<Vec<_>>(), ["failed", "running", "passed"]);
+    }
+
+    #[tokio::test]
+    async fn worktrees_are_removed_only_when_nothing_would_be_lost() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("pro yek");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@t"], &["config", "commit.gpgsign", "false"]] {
+            git(&root, args).await.unwrap();
+        }
+        assert!(worktree_add(root.clone(), "x".into()).await.unwrap_err().contains("Commit something first"));
+        fs::write(root.join("sub/a.txt"), "satu\n").unwrap();
+        git_commit(root.clone(), "awal".into(), vec!["sub/a.txt".into()], None).await.unwrap();
+
+        let made = worktree_add(root.join("sub"), "Perbaiki Login! dan hal lain yang sangat panjang sekali".into()).await.unwrap();
+        let (path, place, branch) = (PathBuf::from(made["path"].as_str().unwrap()), PathBuf::from(made["root"].as_str().unwrap()), made["branch"].as_str().unwrap().to_owned());
+        assert!(path.ends_with("sub") && path.join("a.txt").is_file() && branch.starts_with("aio/perbaiki-login-dan-hal-lain-"), "{made}");
+        fs::write(path.join("a.txt"), "dua\n").unwrap();
+        assert!(worktree_remove(root.clone(), place.clone(), branch.clone()).await.unwrap_err().contains("was kept"));
+        git_commit(place.clone(), "kerja".into(), vec!["sub/a.txt".into()], None).await.unwrap();
+        assert_eq!(worktree_state(place.clone(), branch.clone()).await.unwrap(), json!({ "dirty": 0, "commits": 1 }));
+        assert!(worktree_remove(root.clone(), place.clone(), branch.clone()).await.is_err() && path.is_dir());
+        git(&root, &["merge", "-q", &branch]).await.unwrap();
+        worktree_remove(root.clone(), place.clone(), branch.clone()).await.unwrap();
+        assert!(!place.exists() && git(&root, &["branch", "--list", &branch]).await.unwrap().is_empty());
+        assert_eq!(slug("日本 !!"), "session");
     }
 
     #[tokio::test]

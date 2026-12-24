@@ -412,7 +412,7 @@ fn main() {
         .manage(code_map::CodeMap::default())
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
-            git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_create,
+            git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
             code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
