@@ -1,0 +1,21 @@
+// Pintasan, daftarnya, dan menu klik kanan untuk file.
+import { readFileSync, rmSync } from 'node:fs';
+import { start } from './lib.mjs';
+
+for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE, process.env.FAKE_EDITOR_LOG]) rmSync(file, { force: true });
+const h = await start('tes tombol'), { until, js, id, key, type, idle } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes) => { if (!yes) throw new Error(`GAGAL: ${name}`); console.log('OK  ', name); };
+const title = `${id('title')}.textContent`, tab = `document.querySelector('#side:not([hidden]) .tab.on')?.innerText.trim()`, menu = `(document.querySelector('.menu')?.innerText ?? '')`;
+const VK = { Tab: 9, ']': 221, '[': 219, ';': 186, '\\': 220, '/': 191 }, press = async (k, code, modifiers) => { const p = { key: k, code, modifiers, windowsVirtualKeyCode: VK[k] ?? VK[{ BracketRight: ']', BracketLeft: '[' }[code]] ?? k.toUpperCase().charCodeAt(0) }; await h.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...p }); await h.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); };
+const right = (find) => js(`(()=>{const x=${find};const r=x.getBoundingClientRect();x.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:r.x+5,clientY:r.y+5}))})()`);
+await h.run(async () => {
+  await js(`['panel', 'saved', 'agent', 'only', 'view'].forEach((k) => localStorage.removeItem(k)); location.reload()`); await sleep(1000); await until('siap', `!${id('input')}.disabled && !!document.querySelector('#options .model')`);
+  for (const text of ['satu `src/app.js:2` dan `npm run dev`', 'dua']) { await key('n', 'KeyN', 2); await until('sesi baru', `${title} === 'New session' && !${id('input')}.disabled && document.querySelector('#mode button')?.disabled === false`); await type(text); await key('Enter'); await until('jalan', `${idle} && ${h.text}.includes('Echo:')`); await sleep(200); }
+  await press('Tab', 'Tab', 2); await until('Ctrl+Tab ke sesi lain', `/^satu/.test(${title})`); await press('Tab', 'Tab', 10); await until('Ctrl+Shift+Tab kembali', `${title} === 'dua'`); await press('}', 'BracketRight', 10); await until('Ctrl+Shift+]', `/^satu/.test(${title})`);
+  await press('D', 'KeyD', 10); await until('Changes', `${tab} === 'Changes'`); await press('B', 'KeyB', 10); await until('Preview', `${tab} === 'Preview'`); await press(';', 'Semicolon', 2); await until('Side chat', `${tab} === 'Side chat'`); await press('\\', 'Backslash', 2); await until('Ctrl+\\ menutup tabnya', `${tab} !== 'Side chat'`);
+  await js(`${id('input')}.focus()`); await press('M', 'KeyM', 10); await until('menu izin', `/Plan[^]*Bypass/.test(${menu})`); await key('Escape'); await press('E', 'KeyE', 10); await until('menu effort', `/Low[^]*Max/.test(${menu})`); await key('Escape'); await press('o', 'KeyO', 2); await until('mode tampilan', `document.body.dataset.view === 'verbose'`); await js(`localStorage.removeItem('view'); document.body.dataset.view = 'normal'`);
+  await press('/', 'Slash', 2); await until('daftar pintasan', `/Keyboard shortcuts[^]*Next session\\s*Ctrl\\s*Tab\\s*or\\s*Ctrl\\s*Shift\\s*\\]/.test(document.querySelector('.page')?.innerText)`); await h.shot('pintasan'); await js(`(${h.mine}).querySelector('.current .open').click()`);
+
+  await right(`[...document.querySelectorAll('.agent code')].find((c) => c.textContent === 'src/app.js:2')`); await until('menu file', `/Open\\s*Open in VS Code\\s*line 2\\s*Attach as context\\s*Show in Explorer\\s*Copy/.test(${menu})`); await h.shot('klik-kanan'); await h.item('Open in VS Code'); await sleep(700); ok('editor dibuka di barisnya', /--goto "?.*src\\app\.js:2"?/.test(readFileSync(process.env.FAKE_EDITOR_LOG, 'utf8')));
+  await right(`[...document.querySelectorAll('.agent code')].find((c) => c.textContent === 'src/app.js:2')`); await until('menu lagi', `!!${menu}`); await h.item('Attach as context'); await until('masuk ke pesan', `${id('input')}.value.includes('@src/app.js ')`); await js(`(()=>{const i=${id('input')};i.value='';i.dispatchEvent(new Event('input'))})()`);
+  await right(`[...document.querySelectorAll('.agent code')].find((c) => c.textContent === 'npm run dev')`); await sleep(400); ok('yang bukan file tidak punya menu', !await js(menu));
+});

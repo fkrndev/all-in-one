@@ -15,9 +15,10 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
   let shown = '', connectors = null, git = null, last = null;
   const instructions = new Map(), signIn = new Set(), expanded = { files: false, done: false };
 
-  const row = (name, label, { hint, action, run, title, disabled } = {}) => {
+  const row = (name, label, { hint, action, run, title, disabled, file } = {}) => {
     const r = el(run && !action ? 'button' : 'div', { className: 'row', title: title ?? '' }, icon(name), el('span', { className: 'label', textContent: label }));
     if (run && !action) r.onclick = run;
+    if (file) r.dataset.file = file;
     if (hint) r.append(el('small', { textContent: hint }));
     if (action) r.append(el('button', { className: 'action', textContent: action, disabled: Boolean(disabled), onclick: run }));
     return r;
@@ -85,7 +86,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     ];
     if (files.length) {
       parts.push(el('hr'), el('h2', { textContent: 'Outputs' }),
-        ...(expanded.files ? files : files.slice(0, FEW)).map((path) => row(CODE.test(path) ? 'code' : /\.(md|txt)$/i.test(path) ? 'note' : 'file', folderName(path), { title: path, run: () => openFile(path) })),
+        ...(expanded.files ? files : files.slice(0, FEW)).map((path) => row(CODE.test(path) ? 'code' : /\.(md|txt)$/i.test(path) ? 'note' : 'file', folderName(path), { title: path, file: path, run: () => openFile(path) })),
         ...(files.length > FEW ? [more('files')] : []));
     }
     if (changed) {

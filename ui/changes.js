@@ -236,6 +236,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     node.open = start;
     node.ontoggle = () => { if (node.open) { shut.delete(key); opened.add(key); if (!body.firstChild) fill(); } else { opened.delete(key); shut.add(key); } };
     node.dataset.path = file.path;
+    if (file.kind !== 'deleted') node.firstChild.dataset.file = full;
     return { node, ready };
   }
 

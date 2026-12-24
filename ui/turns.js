@@ -59,9 +59,11 @@ export function turnView({ openFile, openChanges, swap, fork, speak }) {
     const { files } = turn, most = Math.max(1, ...files.map((f) => Math.max(f.added ?? 0, f.removed ?? 0))), rows = el('div', { className: 'turn-rows' });
     const row = (f) => {
       const [plus, minus] = bars(f, most), gone = f.kind === 'deleted';
-      return el('button', { type: 'button', className: 'turn-row', title: `${f.path}${f.added === null ? '' : `  +${f.added} −${f.removed}`}`, disabled: gone, onclick: () => openFile(s, f.path) }, icon(CODE.test(f.path) ? 'code' : 'note'), el('span', { className: 'turn-name', textContent: folderName(f.path) }),
+      const node = el('button', { type: 'button', className: 'turn-row', title: `${f.path}${f.added === null ? '' : `  +${f.added} −${f.removed}`}`, disabled: gone, onclick: () => openFile(s, f.path) }, icon(CODE.test(f.path) ? 'code' : 'note'), el('span', { className: 'turn-name', textContent: folderName(f.path) }),
         ...(gone || f.kind === 'new' ? [el('b', { className: gone ? 'minus' : 'plus', textContent: gone ? 'D' : 'A', title: gone ? 'Deleted' : 'New' })] : []), el('span', { className: 'space' }),
         ...(f.added === null ? [el('small', { textContent: 'binary' })] : [el('span', { className: 'bars' }, el('i', { className: 'plus', style: `width: ${plus}px` }), el('i', { className: 'minus', style: `width: ${minus}px` }))]));
+      if (!gone) node.dataset.file = f.path;
+      return node;
     };
     const show = (all) => rows.replaceChildren(...(all ? files : files.slice(0, FEW)).map(row), ...(all || files.length <= FEW ? [] : [el('button', { type: 'button', className: 'turn-row dim', textContent: `Show ${files.length - FEW} more`, onclick: () => show(true) })]));
     show(false);

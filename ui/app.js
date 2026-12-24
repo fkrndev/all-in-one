@@ -16,6 +16,8 @@ import { changesPanel } from './changes.js';
 import { pullWatch } from './pulls.js';
 import { card as reviewCard, fixText, parse as parseReview, request as reviewRequest } from './review.js';
 import { environment } from './environment.js';
+import { fileMenu } from './files.js';
+import { shortcuts } from './shortcuts.js';
 import { page } from './pages.js';
 import { rulesPage } from './rules.js';
 import { terminals } from './terminal.js';
@@ -1858,7 +1860,7 @@ const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: openSettings }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
-  { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, '-',
+  { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
   { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
 
 $('new').onclick = () => startIn(folder());
@@ -1898,18 +1900,49 @@ $('attach').onclick = () => menu($('attach'), [
 $('composer').onsubmit = (e) => { e.preventDefault(); if (stops()) stop(current); else submit(); };
 for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => appWindow[b.dataset.window]();
 
-document.addEventListener('keydown', (e) => {
-  if (e.ctrlKey && e.key === '`') { e.preventDefault(); return shells.toggle(); }
-  // Di dalam terminal, tombol lain milik programnya, termasuk Esc dan Ctrl+D.
-  if (e.target.closest?.('.screens')) return;
-  if (e.key === 'Escape' && current?.busy) stop(current);
-  if (!e.ctrlKey || e.altKey) return;
-  const run = {
-    n: () => startIn(folder()), k: search, m: () => mic.toggle(), ',': openSettings, b: () => toggleSidebar(), d: () => togglePanel('side'),
-    '=': () => setZoom(zoom + 0.1), '+': () => setZoom(zoom + 0.1), '-': () => setZoom(zoom - 0.1), 0: () => setZoom(0.8),
-  }[e.key.toLowerCase()];
-  if (run) { e.preventDefault(); run(); }
-});
+/** Sesi berikutnya atau sebelumnya menurut urutan yang terlihat di sidebar. */
+function step(by) {
+  const rows = [...$('sessions').querySelectorAll('li')].filter((li) => li.querySelector('.open:not(.dim)')), now = rows.findIndex((li) => li.classList.contains('current'));
+  if (rows.length) rows[now < 0 ? (by > 0 ? 0 : rows.length - 1) : (now + by + rows.length) % rows.length].querySelector('.open').click();
+}
+function closePane() {
+  if (!$('terminal').hidden && $('terminal').contains(document.activeElement)) return shells.toggle(false);
+  if (second) return closeBeside();
+  if (!$('side').hidden) return dock.closeTab();
+  if (!$('terminal').hidden) shells.toggle(false);
+}
+function showTab(id) { if (!current) return; if (dock.showing(id)) panel(null); else dock.open(id); }
+function cycleView() { const all = Object.keys(VIEWS), next = all[(all.indexOf(store.get('view', 'normal')) + 1) % all.length]; setView(next); if (current) talk.note(current, `View: ${VIEWS[next][0]}`); }
+function effortMenu() {
+  const s = current, effort = s?.options.find((o) => o.category === 'thought_level'), anchor = $('options').querySelector('.model');
+  if (effort && anchor) menu(anchor, choices(effort).map((c, i) => ({ label: c.name, key: String(i + 1), checked: c.value === effort.currentValue, run: () => guard(async () => { try { await setOption(s, effort.id, c.value); } finally { shownOptions = null; refresh(); } }) })));
+}
+const shortcutPage = shortcuts([
+  { group: 'Sessions', keys: ['Ctrl+N'], label: 'New session', run: () => startIn(folder()) },
+  { group: 'Sessions', keys: ['Ctrl+K'], label: 'Search sessions', run: search },
+  { group: 'Sessions', keys: ['Ctrl+Tab', 'Ctrl+Shift+]'], label: 'Next session', anywhere: true, repeats: true, run: () => step(1) },
+  { group: 'Sessions', keys: ['Ctrl+Shift+Tab', 'Ctrl+Shift+['], label: 'Previous session', anywhere: true, repeats: true, run: () => step(-1) },
+  { group: 'Sessions', keys: ['Ctrl+B'], label: 'Show or hide the sidebar', run: () => toggleSidebar() },
+  { group: 'Messages', keys: ['Enter'], label: 'Send, also while the agent is working' }, { group: 'Messages', keys: ['Ctrl+Enter'], label: 'Queue until the agent is done' }, { group: 'Messages', keys: ['Shift+Enter'], label: 'New line' },
+  { group: 'Messages', keys: ['Escape'], label: 'Stop the agent' },
+  { group: 'Messages', keys: ['Ctrl+M'], label: 'Dictate', run: () => mic.toggle() },
+  { group: 'Messages', keys: ['Ctrl+;'], label: 'Side chat', run: () => showTab('side') },
+  { group: 'Messages', keys: ['Ctrl+Shift+M'], label: 'Permission mode', run: () => $('mode').querySelector('button')?.click() },
+  { group: 'Messages', keys: ['Ctrl+Shift+I'], label: 'Model', run: () => $('options').querySelector('.model')?.click() },
+  { group: 'Messages', keys: ['Ctrl+Shift+E'], label: 'Effort', run: effortMenu },
+  { group: 'Panels', keys: ['Ctrl+D'], label: 'Side panel', run: () => togglePanel('side') },
+  { group: 'Panels', keys: ['Ctrl+Shift+D'], label: 'Changes', run: () => showTab('changes') },
+  { group: 'Panels', keys: ['Ctrl+Shift+B'], label: 'Preview', run: () => showTab('preview') },
+  { group: 'Panels', keys: ['Ctrl+Shift+S'], label: 'Point at an element in the preview', run: () => { if (current) { dock.open('preview'); browser.pick(current.cwd); } } },
+  { group: 'Panels', keys: ['Ctrl+`'], label: 'Terminal', anywhere: true, run: () => shells.toggle() },
+  { group: 'Panels', keys: ['Ctrl+\\'], label: 'Close the panel you are in', anywhere: true, run: closePane },
+  { group: 'View', keys: ['Ctrl+O'], label: 'Change how much of the agent’s work is shown', run: cycleView },
+  { group: 'View', keys: ['Ctrl+=', 'Ctrl++', 'Ctrl+Shift+='], label: 'Zoom in', repeats: true, run: () => setZoom(zoom + 0.1) }, { group: 'View', keys: ['Ctrl+-'], label: 'Zoom out', repeats: true, run: () => setZoom(zoom - 0.1) }, { group: 'View', keys: ['Ctrl+0'], label: 'Normal size', run: () => setZoom(0.8) },
+  { group: 'View', keys: ['Ctrl+,'], label: 'Settings', run: openSettings }, { group: 'View', keys: ['Ctrl+/'], label: 'This list', run: () => openShortcuts() },
+]);
+function openShortcuts() { scroll.replaceChildren(shortcutPage()); scroll.scrollTop = 0; }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && current?.busy && !e.target.closest?.('.screens')) stop(current); });
+fileMenu({ folder: () => current?.cwd, guard, mention: (path) => { if (current) box.insert(`${mention(path)} `); }, open: (path) => { panel('side'); dock.openFile(path); } });
 document.addEventListener('click', (e) => {
   const link = e.target.closest('a'), copy = e.target.closest('.copy');
   if (link) { e.preventDefault(); guard(() => invoke('open_url', { url: link.getAttribute('href') })); }

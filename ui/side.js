@@ -46,9 +46,9 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
 
   function draw() {
     const mine = here(), current = now();
-    tabs.replaceChildren(...mine.map((t) => el('div', { className: `tab ${t === current ? 'on' : ''}` },
+    tabs.replaceChildren(...mine.map((t) => { const tab = el('div', { className: `tab ${t === current ? 'on' : ''}` },
       el('button', { role: 'tab', ariaSelected: String(t === current), title: t.path ?? t.title, onclick: () => { active.set(t.key, t); draw(); t.refresh?.(); } }, icon(t.icon), t.title, ...(t.dirty?.() ? [el('span', { className: 'unsaved', title: 'Not saved', ariaLabel: 'Not saved' })] : [])),
-      el('button', { className: 'x', title: 'Close tab', ariaLabel: `Close ${t.title}`, onclick: () => close(t) }, icon('close')))));
+      el('button', { className: 'x', title: 'Close tab', ariaLabel: `Close ${t.title}`, onclick: () => close(t) }, icon('close'))); if (t.path) tab.dataset.file = t.path; return tab; }));
     if (current && body.firstChild !== current.node) body.replaceChildren(current.node);
     if (!current) body.replaceChildren();
   }
@@ -158,6 +158,8 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
   let last = null;
   return {
     open, openFile,
+    /** Menutup tab yang sedang terlihat. */
+    closeTab() { if (now()) close(now()); },
     /** Panel dibuka lewat tombolnya: pakai tab terakhir, atau perubahan git. */
     start: () => (now() ? draw() : open('changes')),
     /** Folder bisa saja berganti. */

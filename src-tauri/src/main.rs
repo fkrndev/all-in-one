@@ -10,6 +10,7 @@ mod crossing;
 mod devserver;
 mod dictation;
 mod download;
+mod editors;
 mod git;
 mod handoff;
 mod notify;
@@ -461,7 +462,7 @@ fn main() {
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_comments, git::pr_auto_merge, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             snapshot::turn_start, snapshot::turn_end, snapshot::turn_swap, snapshot::turn_forget, combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, update_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
+            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, editors::editors, editors::open_in_editor, editors::find_file, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, update_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::compare, workspace::compare_choices, workspace::read_image, workspace::read_text, workspace::save_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, plugins::list_plugins, plugins::preview_plugin, plugins::change_plugin, connectors::add_connector, connectors::remove_connector, connectors::sign_in_connector, kill_task,

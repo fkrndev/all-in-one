@@ -358,6 +358,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
     /** Tab untuk panel kanan. */
     tab(cwd) { const p = pageOf(cwd); return { node: p.node, refresh: () => { look(p); if (p.session) cast(p, true).catch(() => {}); } }; },
     heardServer,
+    pick(cwd) { const p = pageOf(cwd); if (p.url) picking(p, true); },
     answer({ folder: cwd, tool, args }) {
       return use(cwd, tool, args ?? {}).catch((e) => ({ content: [{ type: 'text', text: String(e?.message ?? e) }], isError: true }));
     },
