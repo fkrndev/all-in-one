@@ -43,6 +43,16 @@ subagent di folder yang sama: langkahnya terlihat di **Background tasks**, izinn
 kembali ke agent yang meminta. Pemakaiannya memotong kuota agent yang membantu, jadi aplikasi minta persetujuan sekali per sesi.
 Agent pembantu tidak bisa memanggil yang lain lagi.
 
+## Sesi dari Claude Desktop
+
+Sesi lokal Claude Code dari Claude Desktop dan terminal ikut muncul di sidebar. Membukanya hanya membaca; saat kamu mengirim pesan,
+percakapannya berlanjut di sini sebagai **salinan**, jadi yang asli tidak pernah berubah. Bisa juga langsung dipindah ke Devin.
+Perlu [Node.js](https://nodejs.org). Aplikasi mengunduh [Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)
+milik Anthropic satu kali (2 MB, versinya dipatok dan dicocokkan dengan checksum); SDK itu punya ketentuan sendiri dan tidak
+disertakan di repo ini. Bisa dimatikan di Settings.
+
+Sesi bisa **disematkan** dan **diarsipkan** lewat menu "⋯". Urutan folder dan arsipnya ada di tombol di sebelah filter agent.
+
 ## Bekerja dengan git
 
 - **Komentar di diff:** arahkan mouse ke baris di panel Changes, tulis komentarnya, lalu kirim semuanya sekaligus ke agent.

@@ -6,7 +6,7 @@ import { LANGUAGES } from './dictation.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, teamwork, setTeamwork }) {
+export function settings({ get, set, preview, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, teamwork, setTeamwork, outside, setOutside, watchOutside }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -40,6 +40,14 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
     about.textContent = !on ? what : { downloading: `${what} Downloading it once (47 MB, 352 MB on disk)…`, failed: `It could not be installed: ${error} Turn it off and on to try again.` }[status] ?? `${what} Applies to sessions you open from now on.`;
   });
 
+  const outsideSwitch = toggle('Show sessions from Claude Desktop', () => outside().on, setOutside);
+  const outsideItem = item('Show sessions from Claude Desktop', '', outsideSwitch), outsideAbout = outsideItem.querySelector('p');
+  watchOutside(() => {
+    const { on, status, error, count } = outside(), what = 'Local Claude Code sessions from Claude Desktop and the terminal appear in the sidebar. Continuing one here makes a copy; the original is never changed.';
+    outsideSwitch.ariaChecked = String(on);
+    outsideAbout.textContent = !on ? `${what} Needs Node.js, and downloads Anthropic's Agent SDK once (2 MB).` : { loading: `${what} Reading…`, failed: `${error} Turn it off and on to try again.` }[status] ?? `${what} Found ${count}.`;
+  });
+
   function sync() { urgent.disabled = done.disabled = volume.disabled = !get('sound'); }
   sync();
 
@@ -52,6 +60,7 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
     option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session.', 'toast'),
     el('h3', { textContent: 'General' }),
     item('Continue when background commands finish', 'Tells Devin the result so it can continue on its own. Each time uses one turn. Claude always does this.', toggle('Continue when background commands finish', continues, setContinues)),
+    outsideItem,
     mapItem,
     item('Let Devin and Claude help each other', 'Ask one to question the other or give it a task as a subagent. The helper uses its own quota, and you confirm it once per session. Applies to sessions you open from now on.', toggle('Let Devin and Claude help each other', teamwork, setTeamwork)),
     item('Let agents use the preview', 'Agents can open pages in the Preview panel, see them, click and type. Sites other than localhost ask you first. Applies to sessions you open from now on.', toggle('Let agents use the preview', agentPreview, setAgentPreview)),

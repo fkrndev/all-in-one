@@ -3,17 +3,20 @@
 //! Pemasang resminya tidak dipakai, karena ia mengubah pengaturan semua agent di komputer. Di sini programnya hanya
 //! diunduh sekali, dicocokkan dengan checksum di bawah, lalu disebut saat sesi dibuka.
 
+use crate::download::{self, Archive};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 const VERSION: &str = "0.13.0";
-const ARCHIVE: &str = "codebase-memory-mcp-windows-amd64.zip";
-const CHECKSUM: &str = "8b73424bf60e94f74ab8a87476d69f999c6285400ef9e3e42cf391e7ad5f5f1e";
+const ARCHIVE: Archive = Archive {
+    url: "https://github.com/DeusData/codebase-memory-mcp/releases/download/v0.13.0/codebase-memory-mcp-windows-amd64.zip",
+    name: "codebase-memory-mcp-windows-amd64.zip",
+    checksum: "8b73424bf60e94f74ab8a87476d69f999c6285400ef9e3e42cf391e7ad5f5f1e",
+    members: &[PROGRAM, "LICENSE", "THIRD_PARTY_NOTICES.md"],
+};
 const PROGRAM: &str = "codebase-memory-mcp.exe";
 pub const SERVER: &str = "code-map";
 /// Hanya membaca, atau hanya menulis ke indeksnya sendiri, jadi tidak perlu ditanyakan setiap kali.
@@ -110,35 +113,7 @@ async fn install(app: &AppHandle) -> Result<(), String> {
         return Err("The code map is only available on 64-bit Windows for now.".into());
     }
     let place = folder(app)?;
-    let draft = place.with_extension("part");
-    // Sisa unduhan yang terputus.
-    let _ = std::fs::remove_dir_all(&draft);
-    std::fs::create_dir_all(&draft).map_err(|e| e.to_string())?;
-    let result = fetch(app, &draft, &place).await;
-    let _ = std::fs::remove_dir_all(&draft);
-    result
-}
-
-async fn fetch(app: &AppHandle, draft: &Path, place: &Path) -> Result<(), String> {
-    // `curl` dan `tar` bawaan Windows, dengan jalur lengkap supaya tidak tertukar dengan program lain di PATH.
-    let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows folder not found")?).join("System32");
-    let archive = draft.join(ARCHIVE);
-    let url = format!("https://github.com/DeusData/codebase-memory-mcp/releases/download/v{VERSION}/{ARCHIVE}");
-    let (archive_text, draft_text) = (archive.display().to_string(), draft.display().to_string());
-    crate::run(system.join("curl.exe"), &["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "-o", &archive_text, &url], 1800)
-        .await
-        .map_err(|e| format!("The download failed: {e}"))?;
-    let path = archive.clone();
-    let sum = tauri::async_runtime::spawn_blocking(move || checksum(&path)).await.map_err(|e| e.to_string())??;
-    if sum != CHECKSUM {
-        return Err("The downloaded file is not the expected one, so it was deleted.".into());
-    }
-    crate::run(system.join("tar.exe"), &["-xf", &archive_text, "-C", &draft_text, PROGRAM, "LICENSE", "THIRD_PARTY_NOTICES.md"], 300)
-        .await
-        .map_err(|e| format!("The download could not be unpacked: {e}"))?;
-    std::fs::remove_file(&archive).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_dir_all(place);
-    std::fs::rename(draft, place).map_err(|e| format!("The code map could not be put in place: {e}"))?;
+    download::install(&ARCHIVE, &place).await?;
     // Batas supaya indeks tidak menghabiskan disk. Kalau gagal, bawaannya tetap bisa dipakai.
     for (name, value) in [("index_min_free_disk_mb", "4096"), ("index_cache_max_mb", "8192")] {
         if let Err(e) = configure(&place.join(PROGRAM), &environment(app)?, name, value).await {
@@ -157,30 +132,13 @@ async fn configure(program: &Path, environment: &[(&str, String)], name: &str, v
     if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()) }
 }
 
-fn checksum(path: &Path) -> Result<String, String> {
-    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut hash = Sha256::new();
-    let mut chunk = vec![0; 1 << 20];
-    loop {
-        match file.read(&mut chunk).map_err(|e| e.to_string())? {
-            0 => break,
-            count => hash.update(&chunk[..count]),
-        }
-    }
-    Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_changed_download_is_noticed() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("x");
-        std::fs::write(&path, "abc").unwrap();
-        assert_eq!(checksum(&path).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        assert_ne!(checksum(&path).unwrap(), CHECKSUM);
-        assert!(CHECKSUM.len() == 64 && !HARMLESS.contains(&"delete_project"));
+    fn the_download_matches_its_version_and_deleting_is_never_harmless() {
+        assert!(ARCHIVE.url.contains(&format!("/v{VERSION}/")) && ARCHIVE.url.ends_with(ARCHIVE.name));
+        assert!(!HARMLESS.contains(&"delete_project"));
     }
 }

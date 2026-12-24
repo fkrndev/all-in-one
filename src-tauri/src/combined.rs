@@ -183,6 +183,7 @@ pub async fn switch_agent(
     store.describe(&id, state)?;
     // Hanya satu agent yang boleh bekerja, dan Claude bisa memulai giliran sendiri selama prosesnya hidup.
     if let Some(id) = own(&session) {
+        claude.keep(&app, id)?;
         claude.close(id).await;
     }
     Ok(json!({ "link": shown(store.about(&id)?), "session": target.session, "configOptions": target.options, "created": target.created, "divider": divider }))

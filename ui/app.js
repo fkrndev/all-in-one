@@ -1,7 +1,7 @@
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu, askText, confirmAction, searchDialog } from './ui.js';
-import { sidebar, folderName } from './sidebar.js';
+import { sidebar, folderName, markOf } from './sidebar.js';
 import { chat } from './chat.js';
 import { composer } from './composer.js';
 import { mention, isOwnTool } from './match.js';
@@ -17,7 +17,7 @@ import { track, end, report, describe } from './tasks.js';
 import { ownerOf, trackAgent } from './subagents.js';
 import { sideChat } from './sidechat.js';
 import { usageView, isReport } from './usage.js';
-import { agents, agentOf, otherThan, outOfQuota } from './agents.js';
+import { agents, agentOf, agentsOf, otherThan, outOfQuota } from './agents.js';
 import { contextOf, sessionOf, limitsOf, freshen, resetText, limitText, connectorsOf, accountOf } from './claude.js';
 import { alarm, asksUser } from './alarm.js';
 import { dictation } from './dictation.js';
@@ -97,7 +97,7 @@ const mic = dictation({
     return Boolean(yes);
   },
 });
-const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, create: startIn, rename, remove: confirmRemove });
+const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, create: startIn, actions: (s) => actions(s), marked: (name) => new Set(store.get(name, [])) });
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
   continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
@@ -216,9 +216,42 @@ async function loadList() {
   for (const result of await Promise.allSettled([claude, devin])) if (result.status === 'rejected') throw result.reason;
 }
 
+// Sesi Claude Desktop dan terminal. Isinya baru dibaca saat dibuka, dan menjadi milik aplikasi ini saat dilanjutkan.
+let outside = { on: store.get('outside', true), status: 'loading', count: 0 }, paintOutside = () => {}, outsideAt = 0;
+function setOutsideState(next) { outside = { ...outside, ...next }; paintOutside(); }
+async function loadOutside() {
+  if (!outside.on) return;
+  outsideAt = Date.now();
+  setOutsideState({ status: 'loading' });
+  try {
+    const list = await invoke('list_outside');
+    if (!outside.on) return;
+    const found = new Set();
+    for (const { sessionId, cwd, title, updatedAt } of list) {
+      if (sessions.has(sessionId) && !sessions.get(sessionId).outside) continue;
+      const s = session(sessionId, cwd);
+      found.add(s);
+      // Percakapannya sudah bertambah di tempat asalnya.
+      if (s.ready && s !== current && updatedAt > s.updatedAt) s.ready = false;
+      Object.assign(s, { title, updatedAt, outside: true });
+    }
+    for (const s of sessions.values()) if (s.outside && s !== current && !found.has(s)) sessions.delete(s.id);
+    setOutsideState({ status: 'ready', count: found.size });
+  } catch (error) { setOutsideState({ status: 'failed', error: String(error) }); }
+  refresh();
+}
+function setOutside(on) {
+  store.set('outside', on);
+  setOutsideState({ on });
+  if (on) return loadOutside();
+  for (const s of sessions.values()) if (s.outside && s !== current) sessions.delete(s.id);
+  refresh();
+}
+
 async function remove(s) {
   if (s.helper) { const x = s.helper; s.helper = null; await remove(x).catch(() => {}); }
   if (s.link) await invoke('delete_link', { link: s.link.id }); else await invoke('delete_session', { session: s.id });
+  for (const name of ['pinned', 'archived']) if (marked(name, s)) setMark(name, s, false);
   sessions.delete(s.id);
   commands.delete(s.id);
   unused.remove(s.id);
@@ -275,6 +308,9 @@ function prepare(s) {
 
 /** Memasang sesi agent yang sekarang aktif di dalam sesi gabungan. */
 function adopt(s, { link, session: id, configOptions }) {
+  const marks = ['pinned', 'archived'].filter((name) => link.id !== markOf(s) && marked(name, s));
+  for (const name of marks) setMark(name, s, false);
+  s.outside = false;
   if (id !== s.id) {
     sessions.delete(s.id);
     trail.list = trail.list.map((x) => (x === s.id ? id : x));
@@ -283,6 +319,7 @@ function adopt(s, { link, session: id, configOptions }) {
   }
   clearTimeout(s.timer);
   Object.assign(s, { link, options: configOptions ?? [], steps: [], usage: null, window: null, limit: null, approved: null, finished: [], side: null, ready: true });
+  for (const name of marks) setMark(name, s, true);
 }
 
 /** Pilihan awal untuk agent yang baru bergabung. Izin tidak pernah ikut dari agent sebelumnya. */
@@ -312,8 +349,10 @@ async function load(s) {
     talk.mark(s);
     return;
   }
+  if (s.outside) await invoke('open_outside', { session: s.id, cwd: s.cwd, title: s.title });
   const loaded = await invoke('load_session', { session: s.id, cwd: s.cwd, folders: s.folders, helper: Boolean(s.helperOf) });
   Object.assign(s, { ready: true, options: loaded.configOptions ?? s.options });
+  if (s.outside) talk.note(s, 'This session comes from Claude Desktop or a terminal. When you send a message, it continues here as a copy; the original stays as it is.');
 }
 
 /** Devin tidak menyimpan sesi kosong, jadi setelah Devin mati sesinya dibuat lagi dengan pilihan yang sama. */
@@ -424,9 +463,35 @@ function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
+}
+
+/** Sematan dan arsip hanya catatan aplikasi ini; sesinya sendiri tidak disentuh. */
+const marked = (name, s) => store.get(name, []).includes(markOf(s));
+function setMark(name, s, on) {
+  const rest = store.get(name, []).filter((id) => id !== markOf(s));
+  store.set(name, on ? [...rest, markOf(s)] : rest);
+}
+function archive(s, on) {
+  guard(async () => {
+    if (on && s.busy) throw `Stop ${agentOf(s).name} before archiving this session.`;
+    setMark('archived', s, on);
+    if (on) setMark('pinned', s, false);
+    refresh();
+    if (on && s === current) await startIn(s.home);
+  });
+}
+function actions(s) {
+  if (marked('archived', s)) return [{ label: 'Unarchive', run: () => archive(s, false) }, ...(s.outside ? [] : [{ label: 'Delete', danger: true, run: () => confirmRemove(s) }])];
+  const pin = marked('pinned', s);
+  return [
+    { label: pin ? 'Unpin' : 'Pin', run: () => { setMark('pinned', s, !pin); refresh(); } },
+    // Yang asli milik Claude Desktop atau terminal, jadi tidak diganti nama atau dihapus dari sini.
+    ...(s.outside ? [] : [{ label: 'Rename', run: () => rename(s) }]),
+    ...(s.empty ? [] : [{ label: 'Archive', run: () => archive(s, true) }]),
+    ...(s.outside ? [] : [{ label: 'Delete', danger: true, run: () => confirmRemove(s) }])];
 }
 
 async function rename(s) {
@@ -443,6 +508,8 @@ async function confirmRemove(s) {
   guard(async () => {
     const home = s.home;
     await remove(s);
+    // Kalau ini lanjutan dari sesi Claude Desktop, yang asli muncul lagi.
+    if (agentsOf(s).includes(agents.claude)) loadOutside();
     if (s === current) { current = null; await startIn(home); }
     refresh();
     if (!spare) return;
@@ -758,6 +825,8 @@ async function deliver(s, message) {
   else { s.auto = true; s.autoTurns = 0; }
   if (s.empty) { s.empty = false; unused.remove(s.id); s.title ||= (message.text || 'Attachment').slice(0, 80); trail.list.splice(++trail.at, Infinity, s.id); }
   s.updatedAt = new Date().toISOString();
+  s.outside = false;
+  if (marked('archived', s)) setMark('archived', s, false);
   if (message.auto) talk.note(s, describe(message.text)); else talk.user(s, message);
   talk.begin(s);
   if (s === current) scroll.scrollTop = scroll.scrollHeight;
@@ -1151,7 +1220,7 @@ await listen('closed', ({ payload }) => {
 const back = () => { focused = true; touched = Date.now(); bell.back(); };
 await listen('tauri://blur', () => { focused = false; });
 // Windows kadang mengirim sinyal fokus padahal jendelanya tidak dibuka, misalnya saat notifikasi menutup.
-await listen('tauri://focus', async () => { if (await appWindow.isFocused() && !await appWindow.isMinimized()) back(); });
+await listen('tauri://focus', async () => { if (await appWindow.isFocused() && !await appWindow.isMinimized()) { back(); if (outside.status === 'ready' && Date.now() - outsideAt > 60_000) loadOutside(); } });
 for (const kind of ['pointerdown', 'keydown', 'wheel']) addEventListener(kind, back, { capture: true, passive: true });
 // Browser juga mengirim gerakan palsu saat isi di bawah kursor berubah; yang palsu tidak punya jarak.
 addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back(); }, { capture: true, passive: true });
@@ -1223,7 +1292,7 @@ $('toggle-sidebar').onclick = $('show-sidebar').onclick = () => toggleSidebar();
 $('toggle-environment').onclick = () => togglePanel('environment');
 $('toggle-terminal').onclick = () => shells.toggle();
 $('toggle-side').onclick = () => togglePanel('side');
-$('title-menu').onclick = () => { const s = current; menu($('title-menu'), [{ label: 'Rename', run: () => rename(s) }, { label: 'Delete', danger: true, run: () => confirmRemove(s) }]); };
+$('title-menu').onclick = () => { const s = current; menu($('title-menu'), actions(s)); };
 $('share').onclick = () => {
   const s = current;
   menu($('share'), [
@@ -1270,7 +1339,7 @@ toggleSidebar(store.get('no-sidebar', false));
 panel(store.get('panel', 'environment'));
 env.loadConnectors().then(() => env.draw(current));
 invoke('devin_info', { kind: 'models' }).then((text) => { prices = parseModels(text); refresh(); }).catch(() => {});
-guard(loadList).then(refresh);
+guard(loadList).then(refresh).then(loadOutside);
 const first = (await invoke('initial_folder')) ?? folder();
 if (first) startIn(first);
 else show(null, 'Choose a project folder to start.');

@@ -231,7 +231,11 @@ impl Translator {
             let Some((name, input)) = self.tools.remove(id) else { continue };
             let failed = block["is_error"] == true;
             if name == "TaskCreate" {
-                let task = text_of(&extra["task"]["id"]);
+                // Tanpa keterangan terpisah, nomornya hanya ada di kalimatnya: "Task #3 created …".
+                let task = match text_of(&extra["task"]["id"]) {
+                    id if id.is_empty() => output(&block["content"]).split_once('#').map(|(_, rest)| rest.chars().take_while(char::is_ascii_digit).collect()).unwrap_or_default(),
+                    id => id,
+                };
                 if let Some(todo) = self.todos.iter_mut().find(|(key, _)| key == id && !task.is_empty()) {
                     todo.0 = task;
                 }
@@ -412,6 +416,70 @@ impl Translator {
             _ => json!({ "behavior": "deny", "message": "The user stopped this.", "interrupt": true }),
         })
     }
+}
+
+/// Pesan bantuan dari Claude Code sendiri, yang tidak pernah ditulis pengguna.
+const INTERNAL: [&str; 9] = [
+    "system-reminder", "task-notification", "agent-message", "artifact-view-context", "local-command-caveat", "local-command-stdout", "local-command-stderr", "bash-stdout", "bash-stderr",
+];
+
+/// Yang benar-benar ditulis pengguna, atau `None` kalau tidak ada.
+fn said(text: &str) -> Option<String> {
+    let between = |tag: &str| text.split_once(&format!("<{tag}>"))?.1.split_once(&format!("</{tag}>")).map(|(inside, _)| inside.trim());
+    if let Some(name) = between("command-name") {
+        return Some(format!("{name} {}", between("command-args").unwrap_or_default()).trim().to_owned());
+    }
+    let mut text = text.to_owned();
+    for tag in INTERNAL {
+        let end = format!("</{tag}>");
+        while let Some(from) = text.find(&format!("<{tag}")) {
+            let Some(length) = text[from..].find(&end) else { break };
+            text.replace_range(from..from + length + end.len(), "");
+        }
+    }
+    let text = text.trim();
+    (!text.is_empty() && !text.starts_with("[Request interrupted")).then(|| text.to_owned())
+}
+
+/// Percakapan yang sudah tersimpan, dari Agent SDK, menjadi catatan yang sama dengan percakapan di aplikasi ini.
+pub fn replay(messages: &[Value]) -> Vec<Value> {
+    let mut all = Translator::default();
+    let (mut out, mut open) = (Vec::new(), false);
+    for message in messages.iter().filter(|m| m["parent_tool_use_id"].is_null() && m["is_meta"] != true) {
+        if message["isCompactSummary"] == true {
+            out.push(chunk("agent_message_chunk", &"*Claude summarized the messages before this point, so they are not shown here.*".into()));
+            continue;
+        }
+        let content = &message["message"]["content"];
+        let blocks = match content {
+            Value::String(text) => vec![json!({ "type": "text", "text": text })],
+            other => other.as_array().cloned().unwrap_or_default(),
+        };
+        let results = blocks.iter().any(|b| b["type"] == "tool_result");
+        if message["type"] == "user" && !results {
+            let shown: Vec<_> = blocks
+                .iter()
+                .filter_map(|b| match b["type"].as_str()? {
+                    "text" => said(b["text"].as_str()?).map(|text| json!({ "type": "text", "text": text })),
+                    "image" => Some(json!({ "type": "image", "mimeType": b["source"]["media_type"], "data": b["source"]["data"] })),
+                    _ => None,
+                })
+                .collect();
+            if shown.is_empty() {
+                continue;
+            }
+            if std::mem::replace(&mut open, true) {
+                out.push(json!({ "sessionUpdate": "turn_end", "leaf": all.leaf }));
+            }
+            out.extend(shown.into_iter().map(|block| json!({ "sessionUpdate": "user_message_chunk", "content": block, "_meta": { "cognition.ai/clientMessageId": message["uuid"] } })));
+            continue;
+        }
+        out.extend(all.feed(message.clone()).into_iter().filter_map(|o| if let Out::Record(update) = o { Some(update) } else { None }));
+    }
+    if open {
+        out.push(json!({ "sessionUpdate": "turn_end", "leaf": all.leaf }));
+    }
+    out
 }
 
 fn is_agent(name: &str) -> bool {

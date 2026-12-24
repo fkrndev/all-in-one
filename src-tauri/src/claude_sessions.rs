@@ -5,7 +5,7 @@ use acp::Event;
 use claude::store::Store;
 use claude::{Claude, Options};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
@@ -21,10 +21,16 @@ pub fn own(session: &str) -> Option<&str> {
     session.strip_prefix(PREFIX)
 }
 
+pub fn named(id: &str) -> String {
+    format!("{PREFIX}{id}")
+}
+
 #[derive(Default)]
 pub struct Sessions {
     running: Mutex<HashMap<String, Arc<Claude>>>,
     store: OnceLock<Store>,
+    /// Sesi yang dibuat sejak aplikasi dibuka. Belum dipakai bukan berarti sisa, jadi tidak ikut dibersihkan.
+    made: std::sync::Mutex<HashSet<String>>,
     /// Apakah pengguna login dengan langganannya. Diingat supaya CLI tidak ditanya setiap kali sesi dibuka.
     own_login: Mutex<Option<bool>>,
 }
@@ -126,6 +132,9 @@ impl Sessions {
         // Sesi yang tidak pernah dipakai, misalnya karena aplikasi ditutup, dan sesi pembantu dari agent lain yang sudah selesai.
         for about in empty {
             let id = about["id"].as_str().unwrap_or_default();
+            if self.made.lock().unwrap().contains(id) {
+                continue;
+            }
             if self.running.try_lock().is_ok_and(|running| !running.contains_key(id)) {
                 let _ = store.delete(id);
             }
@@ -139,8 +148,36 @@ impl Sessions {
         Ok(shown.collect())
     }
 
+    /// ID percakapan Claude yang sudah menjadi milik aplikasi ini.
+    pub fn known(&self, app: &AppHandle) -> Result<HashSet<String>, String> {
+        let used = self.store(app)?.list().into_iter().filter(|about| about["started"] == true);
+        Ok(used.flat_map(|about| ["id", "native"].map(|key| about[key].as_str().map(str::to_owned))).flatten().collect())
+    }
+
+    /// Apakah sesi luar ini belum disentuh di sini, sehingga isinya boleh diambil ulang.
+    pub fn refreshable(&self, app: &AppHandle, id: &str) -> Result<bool, String> {
+        Ok(self.store(app)?.about(id).map_or(true, |about| about["started"] != true && about["from"] == id && about["at"].is_null()))
+    }
+
+    /// Mencatat sesi luar. Pesan pertama di sini melanjutkannya sebagai cabang, jadi yang asli tidak berubah.
+    pub async fn copy_in(&self, app: &AppHandle, id: &str, cwd: &str, title: &str, history: &[Value]) -> Result<(), String> {
+        self.close(id).await;
+        let store = self.store(app)?;
+        self.made.lock().unwrap().insert(id.to_owned());
+        store.delete(id)?;
+        store.append_all(id, history)?;
+        let native = uuid::Uuid::new_v4().to_string();
+        store.describe(id, json!({ "cwd": cwd, "title": title, "folders": [], "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false, "native": native, "from": id }))
+    }
+
+    /// Dipakai sesi gabungan: catatannya jangan dibuang walaupun belum pernah menerima pesan di sini.
+    pub fn keep(&self, app: &AppHandle, id: &str) -> Result<(), String> {
+        self.change(app, id, |about| about["started"] = true.into()).map(drop)
+    }
+
     pub async fn create(&self, app: &AppHandle, cwd: &str, title: &str, folders: Vec<String>, helper: bool) -> Answer {
         let id = uuid::Uuid::new_v4().to_string();
+        self.made.lock().unwrap().insert(id.clone());
         let about = json!({ "cwd": cwd, "title": title, "folders": folders, "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false, "helper": helper });
         self.store(app)?.describe(&id, about.clone())?;
         match self.ensure(app, &id).await {
