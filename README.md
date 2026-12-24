@@ -1,3 +1,5 @@
+<img src="src-tauri/icons/icon.png" width="96" alt="">
+
 # all-in-one
 
 Menggabungkan semua AI agent CLI di satu platform. Tujuannya: kita bisa pindah ke AI lain semau kita, **di sesi yang sama**.

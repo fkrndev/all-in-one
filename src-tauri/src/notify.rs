@@ -84,8 +84,10 @@ fn register(app: &AppHandle) -> Result<String, Box<dyn std::error::Error>> {
     let id = app.config().identifier.clone();
     let folder = app.path().app_local_data_dir()?;
     std::fs::create_dir_all(&folder)?;
-    let icon = folder.join("notification.png");
+    // Windows mengingat gambar menurut nama berkasnya, jadi ikon baru perlu nama baru.
+    let icon = folder.join("notification-2.png");
     if !icon.is_file() {
+        let _ = std::fs::remove_file(folder.join("notification.png"));
         std::fs::write(&icon, include_bytes!("../icons/128x128.png"))?;
     }
     let key = windows_registry::CURRENT_USER.create(format!(r"Software\Classes\AppUserModelId\{id}"))?;
