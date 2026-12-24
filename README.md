@@ -92,7 +92,8 @@ a window, with its own profile. Sites other than `localhost` need your approval,
 ## Many sessions at once
 
 - Several Devin and Claude sessions can work at the same time. A light travels around the row of each session that is working.
-- While an agent works, **Enter** adds your message to the running work, and **Ctrl+Enter** queues it. **Send now** pushes a queued message in.
+- While an agent works, **Enter** adds your message to the running work, and **Ctrl+Enter** queues it. **Send now** pushes a queued message in,
+  and **Stop and send** stops the current work and starts on that message instead. Drag queued messages to change their order.
 - **Open side by side** in a session's "⋯" menu, or Ctrl+click in the sidebar, shows two sessions next to each other.
 - Ask an agent to wait for something with a background command that ends when the situation changes. When it ends, the agent continues by itself.
 - When an answer is cut off at the model's output limit, the agent is told to go on from there. After three times in a row it stops and tells you, because it may be
@@ -124,6 +125,11 @@ Agents can operate applications on your computer, for example to fill in a sprea
 
 Drag the side panel's bar to move the panel to the left, right or bottom. Drag its edge to resize it, and drag tabs to reorder them. Drag a tab
 out of the window, or choose **Open this tab in its own window**, to put it on another screen. Close that window and the tab returns, with unsaved edits.
+
+Click a link to a file, or a file name in code, to open it in the side panel, at its line when there is one.
+
+Right-click a message to copy it as text or Markdown, attach it to your next message, fork from it, or **pin it as a chapter**. The pin button next to the
+session's title lists its chapters and jumps to them, also in long conversations.
 
 Right-click a file name anywhere to open it in VS Code or another installed editor, attach it to your message, show it in Explorer, or copy
 its path. `Ctrl+/` lists all keyboard shortcuts.

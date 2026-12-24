@@ -17,5 +17,5 @@ await h.run(async () => {
 
   await right(`[...document.querySelectorAll('.agent code')].find((c) => c.textContent === 'src/app.js:2')`); await until('file menu', `/Open\\s*Open in VS Code\\s*line 2\\s*Attach as context\\s*Show in Explorer\\s*Copy/.test(${menu})`); await h.shot('click-right'); await h.item('Open in VS Code'); await sleep(700); ok('the editor opens at the line', /--goto "?.*src\\app\.js:2"?/.test(readFileSync(process.env.FAKE_EDITOR_LOG, 'utf8')));
   await right(`[...document.querySelectorAll('.agent code')].find((c) => c.textContent === 'src/app.js:2')`); await until('the menu again', `!!${menu}`); await h.item('Attach as context'); await until('put into the message', `${id('input')}.value.includes('@src/app.js ')`); await js(`(()=>{const i=${id('input')};i.value='';i.dispatchEvent(new Event('input'))})()`);
-  await right(`[...document.querySelectorAll('.agent code')].find((c) => c.textContent === 'npm run dev')`); await sleep(400); ok('what is not a file has no menu', !await js(menu));
+  await right(`[...document.querySelectorAll('.agent code')].find((c) => c.textContent === 'npm run dev')`); await until('what is not a file gets the menu of its message', `/^Copy message\\s*Copy message as Markdown/.test(${menu})`); await key('Escape');
 });

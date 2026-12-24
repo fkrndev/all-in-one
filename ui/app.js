@@ -17,7 +17,9 @@ import { changesPanel } from './changes.js';
 import { pullWatch } from './pulls.js';
 import { card as reviewCard, fixText, parse as parseReview, request as reviewRequest } from './review.js';
 import { environment } from './environment.js';
-import { fileMenu } from './files.js';
+import { fileMenu, linkedFile } from './files.js';
+import { messages, quoted } from './messages.js';
+import { queueView, showQueue } from './queue.js';
 import { shortcuts } from './shortcuts.js';
 import { page } from './pages.js';
 import { rulesPage } from './rules.js';
@@ -118,6 +120,13 @@ const env = environment({ node: $('environment'), guard, listConnectors, addFold
   saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill,
 });
 const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1, plan });
+// Made early, because the title bar already asks it for chapters.
+const notes = messages({
+  store, keyOf: markOf, guard, fork, textOf: (s, node) => textIn(s, node), nameOf: (s) => agentOf(s).name, changed: () => draw(), attach: (x) => box.addQuote(x),
+  sessionAt: (node) => [...sessions.values()].find((s) => !s.helperOf && s.log?.contains(node)),
+  stepOf: (s, node) => (s.link ? null : stepOf(messageOf(node))),
+  async reach(s, n) { while (s.hidden && s.hidden >= n) { const was = s.hidden; await older(s); if (s.hidden === was) await new Promise((r) => setTimeout(r, 50)); } },
+});
 const sidePage = sideChat({ talk, view: subview, send: askAside });
 /** Devin streams its answer; Claude answers all at once and does not remember earlier questions. */
 async function askAside(s, text) {
@@ -374,6 +383,7 @@ async function remove(s) {
   const gone = s.link ? await invoke('delete_link', { link: s.link.id }) : await invoke('delete_session', { session: s.id });
   for (const name of ['pinned', 'archived']) if (marked(name, s)) setMark(name, s, false);
   await s.closing;
+  notes.drop(markOf(s));
   for (const room of turnsOf.drop(markOf(s))) await invoke('turn_forget', { cwd: s.cwd, session: room }).catch(() => {});
   sessions.delete(s.id);
   commands.delete(s.id);
@@ -447,6 +457,7 @@ function prepare(s) {
 /** Puts the agent session that is now active into the combined session. */
 function adopt(s, { link, session: id, configOptions }) {
   turnsOf.move(markOf(s), link.id);
+  notes.move(markOf(s), link.id);
   const marks = ['pinned', 'archived'].filter((name) => link.id !== markOf(s) && marked(name, s));
   for (const name of marks) setMark(name, s, false);
   s.outside = false;
@@ -529,6 +540,8 @@ async function openPast(s) {
   s.log.prepend(...nodes);
   if (s.review?.node && !s.log.contains(s.review.node)) s.log.append(s.review.node);
   talk.mark(s);
+  notes.keep(s, messagesIn(s));
+  notes.mark(s);
   s.block = s.group = null;
 }
 
@@ -545,6 +558,7 @@ async function older(s) {
     s.hidden = from;
     if (box) { box.scrollTop += box.scrollHeight - tall; requestAnimationFrame(() => { box.style.overflowAnchor = ''; }); }
     talk.mark(s);
+    notes.mark(s);
   } finally { s.digging = false; }
   const box = scrollerOf(s);
   if (box && s.hidden && box.scrollTop < 300) return older(s);
@@ -879,6 +893,7 @@ async function removeOriginal(s) {
     await invoke('delete_outside', { session: s.id, cwd: s.cwd });
     for (const name of ['pinned', 'archived']) setMark(name, s, false);
     turnsOf.drop(markOf(s));
+    notes.drop(markOf(s));
     sessions.delete(s.id);
     if (s === current) { current = null; await startIn(home); }
     refresh();
@@ -1017,14 +1032,11 @@ function refresh() {
   requestAnimationFrame(() => { planned = false; draw(); });
 }
 
-/** Messages waiting in line: sent into the running work right away, or removed. */
-const queueRows = (s) => (s?.queue ?? []).map((message) => el('div', {},
-    el('small', { textContent: 'Queued' }), el('span', { textContent: unrelay(message.text)?.text ?? (message.text || 'Attachment') }),
-    el('button', { type: 'button', textContent: 'Send now', onclick: () => { s.queue = s.queue.filter((x) => x !== message); deliver(s, message); } }),
-    el('button', { type: 'button', textContent: '×', title: 'Remove', onclick: () => { s.queue = s.queue.filter((x) => x !== message); refresh(); } })));
+const queueRows = queueView({ textOf: (message) => unrelay(message.text)?.text ?? (message.text || 'Attachment'), nameOf: (s) => agentOf(s).name, send: (s, message) => deliver(s, message), replace: (s, message) => guard(() => replaceWork(s, message)), refresh });
 function draw() {
   const s = current;
   $('title').textContent = s ? s.title || 'New session' : 'All in One Code';
+  $('chapters').hidden = !s || !notes.list(s).length;
   $('title-menu').hidden = $('share').disabled = !s || s.empty;
   $('share').disabled = !s || s.empty;
   $('back').disabled = reachable(-1) < 0;
@@ -1044,7 +1056,7 @@ function draw() {
     $('usage').ariaLabel = `${percent}% of context used. Open usage`;
   }
   $('queue').hidden = !s?.queue.length;
-  $('queue').replaceChildren(...queueRows(s));
+  showQueue($('queue'), queueRows(s));
   refreshSend();
   showDown();
   drawOptions(s);
@@ -1297,7 +1309,8 @@ function stir(s, u) {
 
 const turnsOf = turnStore(store), spoken = reader(language);
 const turnLook = turnView({
-  speak: spoken, fork,
+  speak: spoken, fork, pins: { toggle: (s, answer) => notes.toggle(s, answer) },
+  aside(s, answer) { if (s !== current) select(s); dock.open('side'); sidePage.about({ s, name: `Message from ${agentOf(s).name}`, quote: quoted(agentOf(s).name, textIn(s, answer)) }); },
   openFile: (s, path) => { panel('side'); dock.openFile(/^([a-z]:|[\\/])/i.test(path) ? path : `${s.cwd}\\${path.replaceAll('/', '\\')}`); },
   openChanges: () => dock.open('changes'),
   swap: (s, turn, drawn) => guard(async () => {
@@ -1316,6 +1329,9 @@ const turnLook = turnView({
     dock.reload();
   }),
 });
+const textIn = (s, node) => (node.matches('.message') ? s.said.get(node.querySelector('.user')) : node.raw?.text) ?? node.innerText;
+/** The message a node belongs to: itself, or the last one above it. */
+const messageOf = (node) => { while (node && !node.matches('.message')) node = node.previousElementSibling; return node; };
 /** Can arrive just before its turn counts as finished. */
 function showHint(s) {
   const text = s.hint;
@@ -1363,6 +1379,24 @@ function dressIn(s, box, offset) {
     const record = records.get(offset + i + 1), answer = nodes.findLast((x) => x.matches('.agent')), last = nodes.findLast((x) => !x.matches('.note, .offer, .switched')) ?? nodes[0];
     last.after(...(record?.files.length ? [turnLook.card(s, record)] : []), ...(answer ? [turnLook.foot(s, answer, record?.at, () => stepOf(nodes[0]))] : []));
   });
+}
+
+/** Stops the work and starts on `message`, wherever it was in the queue. The rest of the queue keeps waiting. */
+async function replaceWork(s, message) {
+  for (const x of s.queue) delete x.next;
+  message.next = true;
+  refresh();
+  await stop(s);
+  // Usually the end of the stopped turn sends it. A turn the agent began by itself has no such end.
+  if (!s.busy) sendNext(s);
+}
+function sendNext(s) {
+  const message = s.queue.find((x) => x.next);
+  if (!message) return false;
+  delete message.next;
+  s.queue = s.queue.filter((x) => x !== message);
+  deliver(s, message);
+  return true;
 }
 
 async function deliver(s, message) {
@@ -1418,6 +1452,8 @@ async function deliver(s, message) {
   if (s === current) { changes.soon(); dock.reload(); }
   if (onward) { const text = resume(s.cuts, reason); return deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); }
   if (cut && s.cuts > CUTS && !s.queue.length) talk.offer(s, `${agentOf(s).name} hit the limit ${s.cuts} times in a row. It may be going around in circles; a smaller or clearer request often helps.`, 'Continue anyway', () => { s.cuts = 0; const text = resume(2, reason); deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); });
+  if (!failed && sendNext(s)) return { reason, failed };
+  for (const x of s.queue) delete x.next;
   // The queue is held when this turn was stopped or failed, so the user decides.
   if (s.queue.length && !failed && reason !== 'cancelled') { deliver(s, s.queue.shift()); return { reason, failed }; }
   s.usedAt = Date.now();
@@ -1724,7 +1760,7 @@ function stop(s) {
   crew.stop(s);
   for (const answer of [...s.asks.values()]) answer(null);
   if (s.alone && agentOf(s) === agents.devin) { s.exited = 0; aloneEnd(s, true); }
-  invoke('cancel', { session: s.id }).catch((e) => talk.note(s, String(e), 'error'));
+  return invoke('cancel', { session: s.id }).catch((e) => talk.note(s, String(e), 'error'));
 }
 
 // ---- Events from the agents ----
@@ -1968,6 +2004,7 @@ $('toggle-sidebar').onclick = $('show-sidebar').onclick = () => toggleSidebar();
 $('toggle-environment').onclick = () => togglePanel('environment');
 $('toggle-terminal').onclick = () => shells.toggle();
 $('toggle-side').onclick = () => togglePanel('side');
+$('chapters').onclick = () => { const s = current; menu($('chapters'), notes.list(s)); };
 $('title-menu').onclick = () => { const s = current; menu($('title-menu'), actions(s)); };
 $('share').onclick = () => {
   const s = current;
@@ -2029,18 +2066,19 @@ const keysOf = shortcuts([
   { group: 'View', keys: ['Ctrl+,'], label: 'Settings', run: openSettings }, { group: 'View', keys: ['Ctrl+/'], label: 'This list', run: () => openShortcuts() },
 ]);
 function openShortcuts() { scroll.replaceChildren(keysOf.page()); scroll.scrollTop = 0; }
-const fileMenus = fileMenu({ folder: () => current?.cwd, guard, mention: (path) => { if (current) box.insert(`${mention(path)} `); }, open: (path) => { panel('side'); dock.openFile(path); } });
+const fileMenus = fileMenu({ folder: () => current?.cwd, guard, mention: (path) => { if (current) box.insert(`${mention(path)} `); }, open: (path, line) => { panel('side'); dock.openFile(path, line); }, others: (target) => notes.items(target) });
 /** What applies in every window: shortcuts, the file menu, links, and signs that the user is there. */
 function equip(doc) {
   keysOf.attach(doc);
-  fileMenus(doc);
+  fileMenus.attach(doc);
   doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && current?.busy && !e.target.closest?.('.screens')) stop(current); });
   if (doc !== document) for (const kind of ['pointerdown', 'keydown', 'wheel']) doc.addEventListener(kind, back, { capture: true, passive: true });
   doc.addEventListener('click', followLink);
 }
 function followLink(e) {
   const link = e.target.closest('a'), copy = e.target.closest('.copy');
-  if (link) { e.preventDefault(); guard(() => invoke('open_url', { url: link.getAttribute('href') })); }
+  const file = link && linkedFile(link.getAttribute('href'));
+  if (file) { e.preventDefault(); fileMenus.follow(file); } else if (link) { e.preventDefault(); guard(() => invoke('open_url', { url: link.getAttribute('href') })); }
   if (copy) clipboard().writeText(copy.nextSibling.textContent).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500); });
 }
 equip(document);

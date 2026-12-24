@@ -1,7 +1,7 @@
 // Draws the conversation of one session. All functions take the session `s`, with `s.log` as its container.
 import { el, markdown, markdownInto, diffView } from './render.js';
 import { icon } from './icons.js';
-import { langOf } from './highlight.js';
+import { langOf, tokens, paint, MAX } from './highlight.js';
 import { menu, clipboard } from './ui.js';
 import { agents, agentOf } from './agents.js';
 import { describe, isAuto, isBackground } from './tasks.js';
@@ -195,12 +195,17 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
       t.summary.replaceChildren(el('span', { className: 'what' }, text, ...(detail ? [' ', el(command ? 'code' : 'b', { textContent: detail })] : [])),
         ...(n.added ? [el('span', { className: 'plus', textContent: `+${n.added}` })] : []), ...(n.removed ? [el('span', { className: 'minus', textContent: `-${n.removed}` })] : []),
         ...(t.data.status === 'failed' ? [el('span', { className: 'minus', textContent: 'Failed' })] : []), icon('right'));
-      if (update.content) t.body.replaceChildren(...update.content.flatMap(content));
+      if (update.content) t.output = update.content.flatMap(content);
+      const line = command && t.data.rawInput?.command;
+      if (update.content || line !== t.line) { t.line = line; t.body.replaceChildren(...(line ? [shell(line)] : []), ...(t.output ?? [])); }
       head(t.group);
     });
     // Background commands send output every second, although the agent is already doing something else.
     if (!DONE.has(t.data.status) && !t.background) doing(s, activity(t.data));
   }
+
+  /** The whole command, because its title only has room for one line. */
+  const shell = (line) => el('div', { className: 'code shell-line' }, el('button', { className: 'copy', textContent: 'Copy' }), el('pre', {}, el('code', {}, ...(line.length < MAX ? paint(tokens(line, 'sh')) : [line]))));
 
   function content(c) {
     if (c.type === 'diff') return [diffView(c.oldText, c.newText, null, langOf(c.path))];
@@ -233,6 +238,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     const answer = (option, silent = false, changed = null) => {
       if (!s.asks.delete(id)) return;
       reply(option?.optionId ?? null, changed);
+      if (changed) tool(from, { toolCallId: toolCall.toolCallId, rawInput: { command: changed } });
       edit(s, () => card.remove());
       if (!silent && (!option || option.kind.startsWith('reject'))) note(s, `${option ? 'Denied' : 'Canceled'}: ${command ?? known.title ?? 'action'}`);
       answered(s);

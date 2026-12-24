@@ -76,7 +76,7 @@ export function composer({ input, menu, chips, folder, folders, commands, change
   // ---- Attachments ----
 
   function drawChips() {
-    chips.replaceChildren(...attachments.map((a) => el('span', { className: 'chip', title: a.path ?? a.name },
+    chips.replaceChildren(...attachments.map((a) => el('span', { className: 'chip', title: a.quote ?? a.path ?? a.name },
       ...(a.data ? [el('img', { src: `data:${a.mimeType};base64,${a.data}`, alt: '' })] : []), a.name,
       el('button', { type: 'button', textContent: '×', title: 'Remove attachment', onclick: () => { attachments = attachments.filter((x) => x !== a); drawChips(); changed(); } }))));
     chips.hidden = !attachments.length;
@@ -114,6 +114,8 @@ export function composer({ input, menu, chips, folder, folders, commands, change
 
   return {
     addPaths, update,
+    /** A message quoted below the text: { name, quote }. */
+    addQuote(message) { attachments.push(message); drawChips(); changed(); input.focus(); },
     addImage(image) { attachments.push(image); drawChips(); changed(); },
     insert(text) {
       const before = input.value.slice(0, input.selectionStart);
@@ -132,15 +134,17 @@ export function composer({ input, menu, chips, folder, folders, commands, change
     isEmpty: () => !input.value.trim() && !attachments.length,
     /** The message as ACP blocks. */
     async read() {
-      const text = input.value.trim(), taken = attachments;
-      const known = text.includes('@') ? await listAll() : [];
+      const typed = input.value.trim(), taken = attachments.filter((a) => !a.quote);
+      // Quotes come last, so that commands and the session's title still start with the user's own words.
+      const text = [typed, ...attachments.filter((a) => a.quote).map((a) => a.quote)].filter(Boolean).join('\n\n');
+      const known = typed.includes('@') ? await listAll() : [];
       const link = (path, name) => ({ type: 'resource_link', name, uri: fileUri(inward(folder(), path)) });
       return {
         text, images: taken.filter((a) => a.data), files: taken.filter((a) => a.path).map((a) => a.name),
         blocks: [
           ...(text ? [{ type: 'text', text }] : []),
           ...taken.map((a) => (a.data ? { type: 'image', mimeType: a.mimeType, data: a.data } : link(a.path, a.name))),
-          ...mentions(text, known).map((path) => link(/^[a-z]:\//i.test(path) ? path : `${folder()}/${path}`, path)),
+          ...mentions(typed, known).map((path) => link(/^[a-z]:\//i.test(path) ? path : `${folder()}/${path}`, path)),
         ],
       };
     },

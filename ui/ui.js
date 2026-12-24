@@ -56,6 +56,14 @@ export function menu(anchor, items, parent = null) {
   return box;
 }
 
+/** A menu at a point of the page, such as where the user right-clicked. */
+export function menuAt(doc, x, y, items) {
+  const anchor = el('span', { className: 'point' });
+  Object.assign(anchor.style, { left: `${x}px`, top: `${y}px` });
+  doc.body.append(anchor);
+  menu(anchor, items).addEventListener('toggle', (t) => { if (t.newState === 'closed') anchor.remove(); });
+}
+
 function dialog(build) {
   return new Promise((resolve) => {
     const form = el('form', { method: 'dialog' }), box = el('dialog', { className: 'dialog' }, form);

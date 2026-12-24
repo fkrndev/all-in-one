@@ -44,6 +44,7 @@ export function summarize(tools) {
       return files.size === 1 ? `${c} ${name([...files][0])}` : files.size ? `${c} ${files.size} files` : `${c} a file`;
     }
     if (c === 'used' && list.length === 1 && list[0].title) return list[0].title;
+    if (c === 'ran' && tools.length === 1 && list[0].rawInput?.description) return list[0].rawInput.description;
     return list.length === 1 ? `${c} ${k.one}` : `${c} ${list.length} ${k.many}`;
   }).join(', '));
 }
@@ -51,6 +52,7 @@ export function summarize(tools) {
 /** One step with its details: { text, detail }. */
 export function step(t) {
   const c = category(t), path = pathOf(t);
+  if (c === 'ran' && t.rawInput?.command && t.rawInput.description) return { text: t.rawInput.description, detail: '' };
   if (c === 'ran' && t.rawInput?.command) return { text: 'Ran', detail: t.rawInput.command };
   if (KINDS[c].file && path) return { text: capital(c), detail: name(path) };
   return { text: t.title ?? capital(`${c} ${KINDS[c].one ?? 'a file'}`), detail: '' };

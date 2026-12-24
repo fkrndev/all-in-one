@@ -19,7 +19,7 @@ pub enum Out {
 
 /// Permissions or questions not answered yet.
 enum Ask {
-    Tool { input: Value, suggestions: Value },
+    Tool { call: String, input: Value, suggestions: Value },
     Question { input: Value },
     Form,
 }
@@ -33,6 +33,8 @@ pub struct Translator {
     message: String,
     /// `tool_use` blocks not finished yet: name and input.
     tools: HashMap<String, (String, Value)>,
+    /// Those whose command the user changed.
+    edited: HashSet<String>,
     /// Background tasks: task ID to the ID of its `tool_use`, and whether it is a subagent.
     tasks: HashMap<String, (String, bool)>,
     todos: Vec<(String, Value)>,
@@ -231,6 +233,9 @@ impl Translator {
             let Some(id) = block["tool_use_id"].as_str() else { continue };
             let Some((name, input)) = self.tools.remove(id) else { continue };
             let failed = block["is_error"] == true;
+            if self.edited.remove(id) {
+                self.both(out, owned(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "rawInput": input }), parent));
+            }
             if name == "TaskCreate" {
                 // Without separate details, the number is only in the sentence: "Task #3 created …".
                 let task = match text_of(&extra["task"]["id"]) {
@@ -378,7 +383,7 @@ impl Translator {
                 } else if let Some(command) = input["command"].as_str() {
                     call["_meta"] = json!({ "cognition.ai/editableCommand": command });
                 }
-                self.asks.insert(id.to_owned(), Ask::Tool { input: input.clone(), suggestions });
+                self.asks.insert(id.to_owned(), Ask::Tool { call: request["tool_use_id"].as_str().unwrap_or_default().to_owned(), input: input.clone(), suggestions });
                 out.push(Out::Event(Event::Permission { id: id.into(), params: json!({ "sessionId": self.session, "toolCall": call, "options": options }) }));
             }
             _ => {}
@@ -392,9 +397,16 @@ impl Translator {
 
     /// The reply to a permission request. No `option` means canceled; `command` replaces the command that will run.
     pub fn permission_reply(&mut self, id: &str, option: Option<&str>, command: Option<String>) -> Option<Value> {
-        let Some(Ask::Tool { mut input, suggestions }) = self.asks.remove(id) else { return None };
+        let Some(Ask::Tool { call, mut input, suggestions }) = self.asks.remove(id) else { return None };
         if let Some(command) = command {
             input["command"] = command.into();
+            // The step must show what really ran, and Claude's description belongs to the old command.
+            let mut shown = input.clone();
+            shown.as_object_mut().map(|fields| fields.remove("description"));
+            if let Some((_, known)) = self.tools.get_mut(&call) {
+                known.clone_from(&shown);
+                self.edited.insert(call);
+            }
         }
         Some(match option {
             Some("allow_once") => json!({ "behavior": "allow", "updatedInput": input }),

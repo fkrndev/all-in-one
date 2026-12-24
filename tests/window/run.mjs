@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..'), here = import.meta.dirname;
-const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'compare', 'review', 'pulls', 'worktree', 'place', 'place-ssh', 'signin', 'auto', 'wake', 'cut', 'alarm', 'term', 'letters', 'tones', 'dictate', 'call', 'map', 'connect', 'plugins', 'rules', 'split', 'keys', 'windows', 'many', 'long', 'smooth', 'preview', 'server', 'team', 'outside', 'schedule', 'propose', 'cross', 'computer', 'console'];
+const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'messages', 'queue', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'compare', 'review', 'pulls', 'worktree', 'place', 'place-ssh', 'signin', 'auto', 'wake', 'cut', 'alarm', 'term', 'letters', 'tones', 'dictate', 'call', 'map', 'connect', 'plugins', 'rules', 'split', 'keys', 'windows', 'many', 'long', 'smooth', 'preview', 'server', 'team', 'outside', 'schedule', 'propose', 'cross', 'computer', 'console'];
 // Outside the screen and without taking the focus, so it does not disturb whoever uses the computer. SHOW=1 shows it.
 const away = process.env.SHOW ? {} : { x: -4000, y: 0, focus: false, skipTaskbar: true };
 // The debugging port only exists in test builds; the released app does not open it.

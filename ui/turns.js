@@ -53,7 +53,7 @@ export function turnStore(store) {
   };
 }
 
-export function turnView({ openFile, openChanges, swap, fork, speak }) {
+export function turnView({ openFile, openChanges, swap, fork, speak, pins, aside }) {
   const sum = (files, key) => files.reduce((n, f) => n + (f[key] ?? 0), 0);
 
   function card(s, turn) {
@@ -83,8 +83,10 @@ export function turnView({ openFile, openChanges, swap, fork, speak }) {
     if (at) time.dataset.at = at;
     return el('div', { className: 'foot' },
       act('copy', 'Copy this answer', (b) => clipboard().writeText(answer.raw?.text ?? answer.innerText).then(() => { b.replaceChildren(icon('check')); setTimeout(() => b.replaceChildren(icon('copy')), 1200); })),
+      ...(s.link ? [] : [act('fork', 'Fork: continue from here in a new session', () => fork(s, step()))]),
+      act('pin', 'Pin as chapter', () => pins.toggle(s, answer)),
       ...(speak.able() ? [act('sound', 'Read aloud', (b) => speak.toggle(answer.innerText, (on) => { b.ariaPressed = String(on); }))] : []),
-      ...(s.link ? [] : [act('fork', 'Fork: continue from here in a new session', () => fork(s, step()))]), time);
+      act('chat', 'Ask about this in the side chat', () => aside(s, answer)), time);
   }
 
   setInterval(() => { for (const x of document.querySelectorAll('.foot [data-at]')) x.textContent = ago(Number(x.dataset.at), Date.now()); }, 30_000);

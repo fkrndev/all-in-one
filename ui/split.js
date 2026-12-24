@@ -1,5 +1,6 @@
 // A second session next to the main one: its own conversation, permissions and message box. Other choices are in the main one.
 import { el } from './render.js';
+import { showQueue } from './queue.js';
 import { icon } from './icons.js';
 import { agentOf } from './agents.js';
 
@@ -23,7 +24,7 @@ export function split({ node, send, stop, swap, close, queueRows }) {
     who.textContent = agent.name;
     field.placeholder = session.busy ? 'Ctrl+Enter to queue' : `Message ${agent.name}`;
     waiting.hidden = !session.queue.length;
-    waiting.replaceChildren(...queueRows(session));
+    showQueue(waiting, queueRows(session));
     go.title = go.ariaLabel = stops() ? 'Stop (Esc)' : 'Send (Enter)';
     go.disabled = !stops() && !field.value.trim();
     go.replaceChildren(stops() ? el('i') : icon('send'));

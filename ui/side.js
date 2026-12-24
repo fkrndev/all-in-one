@@ -87,16 +87,18 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
 
   // ---- Files ----
 
-  function openFile(path) {
+  /** `line` scrolls to that line of the file. */
+  function openFile(path, line = null) {
     path = outward(folder(), path);
     const full = /^([a-z]:|[\\/])/i.test(path) ? path : `${folder()}\\${path.replaceAll('/', '\\')}`;
     open(`file:${full.toLowerCase()}`, () => fileTab(full));
+    if (line) (now()?.path === full ? now() : loose(`file:${full.toLowerCase()}`)?.tab)?.go?.(line);
   }
 
   function fileTab(path) {
     const home = folder(), inside = path.toLowerCase().startsWith(home.toLowerCase() + '\\'), short = inside ? path.slice(home.length + 1) : path;
     const content = el('div', { className: 'file-content' }), rich = MARKDOWN.test(path), lang = langOf(path);
-    let source = rich ? store.source : true, text = null, last = null, edit = null, wasDirty = false;
+    let source = rich ? store.source : true, text = null, last = null, edit = null, wasDirty = false, goal = null;
     const press = (name, title, onclick, on) => el('button', { className: 'tool-button', title, ariaLabel: title, ...(on === undefined ? {} : { ariaPressed: String(on) }), onclick }, icon(name));
     const bar = el('div', { className: 'file-bar' }), parts = short.split('\\');
     const headings = () => [...content.querySelectorAll('h3')];
@@ -152,6 +154,22 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
       if (rich && !source) content.replaceChildren(el('div', { className: 'document agent' }, ...markdown(text)));
       else content.replaceChildren(el('pre', { className: 'source' }, ...(lang && text.length < MAX ? lines(text.replace(/\n$/, ''), lang).map((line) => el('div', {}, ...colored(line))) : text.replace(/\n$/, '').split('\n').map((line) => el('div', { textContent: line })))));
       content.scrollTop = top;
+      reach();
+    }
+    function reach() {
+      const row = goal && content.querySelectorAll('.source > div')[goal - 1];
+      if (!row) return;
+      goal = null;
+      row.scrollIntoView({ block: 'center' });
+      row.classList.add('spotted');
+      setTimeout(() => row.classList.remove('spotted'), 1800);
+    }
+    /** Lines only exist in the source, so a Markdown file leaves its preview for this. */
+    function go(line) {
+      if (edit) return;
+      goal = line;
+      if (!source) { source = true; last = null; if (text !== null) return paint(); }
+      reach();
     }
 
     async function refresh() {
@@ -172,7 +190,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
       last = null;
       drawBar();
     }
-    return { title: parts.at(-1), icon: IMAGE.test(path) ? 'file' : rich ? 'file' : 'code', path, node: el('div', { className: 'file' }, bar, content), refresh, dirty: () => Boolean(edit?.dirty()) };
+    return { title: parts.at(-1), icon: IMAGE.test(path) ? 'file' : rich ? 'file' : 'code', path, node: el('div', { className: 'file' }, bar, content), refresh, go, dirty: () => Boolean(edit?.dirty()) };
   }
   const store = { get source() { return localStorage.getItem('markdown-source') === 'true'; }, set source(v) { localStorage.setItem('markdown-source', v); } };
 

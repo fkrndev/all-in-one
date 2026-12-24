@@ -259,3 +259,14 @@ body.floating { display: block; height: 100vh; } .floating #side { width: 100%; 
 .diff .finding div { width: auto; min-width: 0; min-height: 0; padding: 0; }
 #down { position: absolute; z-index: 2; left: 50%; bottom: 118px; transform: translateX(-50%); display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 1px solid var(--edge); border-radius: 50%; background: var(--raised); box-shadow: 0 6px 18px var(--shade); } #down[hidden] { display: none; } #down:hover { border-color: var(--blue); color: var(--blue); }
 .place-list { height: 220px; overflow-y: auto; border: 1px solid var(--edge); border-radius: 10px; padding: 5px; } .place-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 7px; text-align: left; } .place-list .note { margin: 6px 8px; } .group .place { margin-left: 6px; padding: 0 6px; border-radius: 6px; background: var(--hover); color: var(--dim); font-size: 10.5px; line-height: 15px; }
+
+/* Files, commands, quotes and chapters in the conversation. */
+code.file-link { cursor: pointer; } code.file-link:hover { color: var(--blue); text-decoration: underline; }
+.shell-line { margin: 0 0 8px; } .shell-line pre { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+blockquote { margin: 8px 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--edge); color: var(--dim); }
+.log [data-chapter]::before { content: attr(data-chapter); display: block; align-self: stretch; margin: 6px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--edge); font-size: 12px; font-weight: 600; color: var(--blue); }
+.spotted { animation: spotted 1.8s ease-out; border-radius: 8px; } @keyframes spotted { 0%, 40% { background: color-mix(in srgb, var(--blue) 18%, transparent); } }
+.unseen { position: fixed; left: -9999px; top: 0; width: 800px; }
+.side-about { padding: 0 14px; } .side-about .chip { width: fit-content; } .side-about + .side-form { margin-top: 8px; }
+.message[data-chapter] { align-self: stretch; max-width: none; } .message[data-chapter] .user { max-width: 85%; }
+.waiting .mover { display: grid; place-items: center; padding: 2px 0; margin-left: -6px; background: none; color: var(--dim); cursor: grab; touch-action: none; } .waiting .mover .icon { width: 14px; height: 14px; stroke-width: 2.200; } .waiting.held { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); } .waiting.held .mover { cursor: grabbing; color: var(--blue); }

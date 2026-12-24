@@ -46,7 +46,7 @@ export function diffLines(before, after, context = 3) {
   return out;
 }
 
-const BLOCK = /^(\s*```|#{1,6} |\s*([-*+]|\d+[.)]) |\s*\|)/;
+const BLOCK = /^(\s*```|\s*>|#{1,6} |\s*([-*+]|\d+[.)]) |\s*\|)/;
 
 /** Simple Markdown as a list of blocks. */
 export function parse(text) {
@@ -60,6 +60,10 @@ export function parse(text) {
       for (i++; i < lines.length && !lines[i].trim().startsWith(m[1]); i++) code.push(lines[i]);
       i++;
       blocks.push({ type: 'code', text: code.join('\n'), ...(langOf(label) ? { lang: langOf(label) } : {}) });
+    } else if (/^\s*>/.test(l)) {
+      const inner = [];
+      for (; i < lines.length && /^\s*>/.test(lines[i]); i++) inner.push(lines[i].replace(/^\s*> ?/, ''));
+      blocks.push({ type: 'quote', sub: parse(inner.join('\n')) });
     } else if ((m = l.match(/^#{1,6} +(.*)/))) { blocks.push({ type: 'heading', text: m[1] }); i++; }
     else if ((m = l.match(/^\s*([-*+]|\d+[.)]) /))) {
       const ordered = /\d/.test(m[1]), items = [], first = parseInt(m[1]) || 1, base = l.search(/\S/), kids = [];
@@ -90,14 +94,14 @@ export function parse(text) {
 
 /** Pieces of text: { kind: 'text' | 'code' | 'strong' | 'em' | 'link', text, url? }. */
 export function inline(text) {
-  const out = [], re = /`([^`]+)`|\*\*(.+?)\*\*|(?<![\w*])\*([^*\s][^*\n]*?)\*(?![\w*])|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+  const out = [], re = /`([^`]+)`|\*\*(.+?)\*\*|(?<![\w*])\*([^*\s][^*\n]*?)\*(?![\w*])|\[([^\]\n]+)\]\((?:<([^>\n]+)>|([^)\s]+))\)/g;
   let at = 0;
   for (const m of text.matchAll(re)) {
     if (m.index > at) out.push({ kind: 'text', text: text.slice(at, m.index) });
     if (m[1]) out.push({ kind: 'code', text: m[1] });
     else if (m[2]) out.push({ kind: 'strong', text: m[2] });
     else if (m[3]) out.push({ kind: 'em', text: m[3] });
-    else out.push({ kind: 'link', text: m[4], url: m[5] });
+    else out.push({ kind: 'link', text: m[4], url: m[5] ?? m[6] });
     at = m.index + m[0].length;
   }
   if (at < text.length) out.push({ kind: 'text', text: text.slice(at) });
@@ -142,6 +146,7 @@ function draw(blocks) {
   return blocks.map((b) => {
     switch (b.type) {
       case 'code': return el('div', { className: 'code' }, el('button', { className: 'copy', textContent: 'Copy' }), el('pre', {}, el('code', {}, ...(b.lang && b.text.length < MAX ? paint(tokens(b.text, b.lang)) : [b.text]))));
+      case 'quote': return el('blockquote', {}, ...draw(b.sub));
       case 'heading': return el('h3', {}, ...spans(b.text));
       case 'ul': return el('ul', {}, ...b.items.map(listItem));
       case 'ol': return el('ol', { start: b.first }, ...b.items.map(listItem));

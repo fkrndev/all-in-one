@@ -100,6 +100,11 @@ fn permissions_can_change_the_command_or_remember_the_choice() {
     assert_eq!(params["options"][1]["name"], "Allow and don't ask again: Bash(ls:*)");
     assert_eq!(t.permission_reply("r1", Some("allow_once"), Some("ls -a".into())).unwrap(), json!({ "behavior": "allow", "updatedInput": { "command": "ls -a" } }));
     assert!(t.permission_reply("r1", Some("allow_once"), None).is_none(), "answered twice");
+    t.feed(says("m", None, json!([{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "ls", "description": "List" } }])));
+    ask(&mut t);
+    t.permission_reply("r1", Some("allow_once"), Some("ls -a".into()));
+    let shown = updates(&t.feed(result_of("t1", "ok", json!({}))));
+    assert_eq!((&shown[0]["rawInput"], &shown[1]["status"]), (&json!({ "command": "ls -a" }), &json!("completed")), "the step shows what really ran");
     ask(&mut t);
     assert_eq!(t.permission_reply("r1", Some("allow_always"), None).unwrap()["updatedPermissions"][0]["type"], "addRules");
     ask(&mut t);
