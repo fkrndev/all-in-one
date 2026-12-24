@@ -11,7 +11,7 @@ const PINNED = '*pinned';
 /** Tanda sematan dan arsip melekat pada percakapannya, walaupun agent-nya berganti. */
 export const markOf = (s) => s.link?.id ?? s.id;
 
-export function sidebar({ node, filter, select, create, actions, marked }) {
+export function sidebar({ node, filter, select, beside, create, actions, marked }) {
   const opened = new Set(JSON.parse(localStorage.getItem('opened') ?? '[]')), full = new Set();
   let shown = '', only = localStorage.getItem('only') ?? 'all', last = '';
   let recent = localStorage.getItem('folders-by') === 'recent', archive = false;
@@ -41,7 +41,7 @@ export function sidebar({ node, filter, select, create, actions, marked }) {
     localStorage.setItem('opened', JSON.stringify([...opened]));
   }
 
-  function draw(sessions, current) {
+  function draw(sessions, current, second = null) {
     // Sesi yang baru dibuka tidak boleh tersembunyi oleh filter yang masih menyala.
     const now = current && !current.empty ? current.id : '';
     if (now && now !== last && only !== 'all' && !agentsOf(current).some((a) => a.id === only)) { only = 'all'; localStorage.setItem('only', only); }
@@ -60,10 +60,10 @@ export function sidebar({ node, filter, select, create, actions, marked }) {
     const sorted = [...groups.values()].sort((a, b) => (recent && newest(a.list[0], b.list[0])) || byName(a, b));
     if (top.list.length) sorted.unshift(top);
     // Digambar ulang hanya saat isinya berubah, supaya menu yang terbuka tidak kehilangan jangkarnya.
-    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch, s.outside])]), current?.id, only, recent, archive]);
+    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch, s.outside])]), current?.id, second?.id, only, recent, archive]);
     if (key === shown) return;
     shown = key;
-    const redraw = () => draw(sessions, current);
+    const redraw = () => draw(sessions, current, second);
     drawFilter(redraw);
     if (!sorted.length && archive) return node.replaceChildren(el('p', { className: 'none', textContent: 'No archived sessions.' }));
     if (!sorted.length && only !== 'all') return node.replaceChildren(el('p', { className: 'none', textContent: `No ${agents[only].name} sessions yet.` }));
@@ -78,7 +78,7 @@ export function sidebar({ node, filter, select, create, actions, marked }) {
       const list = el('ul', {}, ...rows.map((s) => {
         const more = el('button', { className: 'act', title: 'More', ariaLabel: 'More' }, icon('more'));
         more.onclick = () => menu(more, actions(s));
-        return el('li', { className: s === current ? 'current' : '' }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(pins ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: () => select(s) }), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), el('small', { className: `who ${agentOf(s).id}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), agentOf(s).name), ...dot(state(s)), more);
+        return el('li', { className: s === current ? 'current' : s === second ? 'beside' : '' }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(pins ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), el('small', { className: `who ${agentOf(s).id}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), agentOf(s).name), ...dot(state(s)), more);
       }));
       if (rows.length < g.list.length && open) list.append(el('li', {}, el('button', { className: 'open dim', textContent: `Show ${g.list.length - rows.length} more`, onclick: () => { full.add(g.key); redraw(); } })));
       return el('section', {}, head, list);

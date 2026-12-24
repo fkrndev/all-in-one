@@ -3,6 +3,7 @@ import { el, markdown, parse } from './render.js';
 import { icon } from './icons.js';
 import { menu, confirmAction } from './ui.js';
 import { editor, unsafe } from './editor.js';
+import { MAX, langOf, lines, paint as colored } from './highlight.js';
 import { folderName } from './sidebar.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -61,7 +62,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
 
   function fileTab(path) {
     const home = folder(), inside = path.toLowerCase().startsWith(home.toLowerCase() + '\\'), short = inside ? path.slice(home.length + 1) : path;
-    const content = el('div', { className: 'file-content' }), rich = MARKDOWN.test(path);
+    const content = el('div', { className: 'file-content' }), rich = MARKDOWN.test(path), lang = langOf(path);
     let source = rich ? store.source : true, text = null, last = null, edit = null, wasDirty = false;
     const press = (name, title, onclick, on) => el('button', { className: 'tool-button', title, ariaLabel: title, ...(on === undefined ? {} : { ariaPressed: String(on) }), onclick }, icon(name));
     const bar = el('div', { className: 'file-bar' }), parts = short.split('\\');
@@ -72,7 +73,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
         const why = unsafe(text);
         if (why) throw why;
         const top = content.getBoundingClientRect().top, line = source ? [...content.querySelectorAll('.source > div')].findIndex((d) => d.getBoundingClientRect().bottom > top + 8) : 0;
-        edit = editor({ text, line: Math.max(line, 0), name: short, guard, save: (next, before) => invoke('save_text', { path, text: next, before }), read: () => invoke('read_text', { path }).catch(() => null),
+        edit = editor({ text, line: Math.max(line, 0), name: short, lang, guard, save: (next, before) => invoke('save_text', { path, text: next, before }), read: () => invoke('read_text', { path }).catch(() => null),
           changed(done) { if (done) { text = edit.value(); saved(); } if (done || edit.dirty() !== wasDirty || edit.blocked()) { wasDirty = edit.dirty(); draw(); unsaved(pending()); } drawBar(); } });
         content.replaceChildren(edit.node);
         content.classList.add('editing');
@@ -116,7 +117,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
       last = text;
       const top = content.scrollTop;
       if (rich && !source) content.replaceChildren(el('div', { className: 'document agent' }, ...markdown(text)));
-      else content.replaceChildren(el('pre', { className: 'source' }, ...text.replace(/\n$/, '').split('\n').map((line) => el('div', { textContent: line }))));
+      else content.replaceChildren(el('pre', { className: 'source' }, ...(lang && text.length < MAX ? lines(text.replace(/\n$/, ''), lang).map((line) => el('div', {}, ...colored(line))) : text.replace(/\n$/, '').split('\n').map((line) => el('div', { textContent: line })))));
       content.scrollTop = top;
     }
 

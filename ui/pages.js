@@ -10,7 +10,7 @@ const TITLE = { skills: 'Skills', connectors: 'Connectors', plugins: 'Plugins', 
 const about = (agent) => ({
   skills: 'Type / in the message box to use a skill.',
   connectors: `MCP servers ${agent.name} can use. Open one to see its tools.`,
-  plugins: 'Plugins installed in Devin.', rules: 'Instructions Devin follows in every session.',
+  plugins: `Plugins add skills, commands and connectors to ${agent.name}.`, rules: 'Instructions Devin follows in every session.',
 });
 const STATUS = { connected: 'Connected', connecting: 'Connecting…', not_started: 'Starts when needed', pending: 'Starting…', 'needs-auth': 'Needs you to sign in', disabled: 'Off', failed: 'Failed', error: 'Failed' };
 export const statusText = (c, waiting) => (!c.enabled ? 'Off' : waiting ? 'Needs you to sign in' : STATUS[c.status] ?? (c.status ?? '').replaceAll('_', ' '));
@@ -121,8 +121,73 @@ function connector(c, { agent, claude, guard, signIn, signedIn, changed, tools, 
   return row;
 }
 
+// ---- Plugin ----
+
+const RISK = 'Plugins can run commands on your computer, with your rights. Only install what you trust.';
+const FEW = 30;
+
+async function plugins({ agent, guard, added }, frame) {
+  const mine = agent.extras, news = el('div'), here = el('div'), catalog = el('div');
+  let data = { installed: [], available: [] };
+  const act = (b, busy, action, name) => guard(async () => {
+    const label = b.textContent;
+    b.disabled = true;
+    b.textContent = busy;
+    try { await invoke('change_plugin', { agent: agent.id, action, name }); await added(); await load(); } finally { b.disabled = false; b.textContent = label; }
+  });
+  const row = (p, ...controls) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: p.name }), el('p', { textContent: p.detail ?? '', title: p.detail ?? '' })), ...controls);
+
+  function drawInstalled() {
+    here.replaceChildren(...(data.installed.length ? [el('h3', { textContent: 'Installed' })] : [el('p', { textContent: 'No plugins installed yet.' })]), ...data.installed.map((p) => {
+      const drop = el('button', { textContent: 'Remove', hidden: !p.removable });
+      drop.onclick = async () => { if (await confirmAction(`Remove ${p.name}?`, `${agent.name} loses the skills and connectors it added.`, 'Remove')) act(drop, 'Removing…', 'remove', p.id); };
+      const power = mine || !p.removable ? [] : [toggle(p.name, p.enabled, async (on) => { let ok = false; await guard(async () => { await invoke('change_plugin', { agent: agent.id, action: on ? 'enable' : 'disable', name: p.id }); ok = true; await added(); }); return ok; })];
+      return row({ ...p, detail: [p.detail, p.removable ? '' : 'Managed by your Claude account or project'].filter(Boolean).join(' · ') }, el('small', { textContent: /^\d/.test(p.version ?? '') ? p.version : '' }), drop, ...power);
+    }));
+  }
+  function drawCatalog() {
+    if (mine) return;
+    const field = el('input', { type: 'search', placeholder: `Search ${data.available.length.toLocaleString('en')} plugins`, ariaLabel: 'Search plugins' }), list = el('div'), have = new Set(data.installed.map((p) => p.id));
+    const draw = () => {
+      const words = field.value.toLowerCase().split(/\s+/).filter(Boolean), rate = (p) => (p.name.toLowerCase() === words[0] ? 2 : words.every((w) => p.name.toLowerCase().includes(w)) ? 1 : 0);
+      const found = data.available.filter((p) => !have.has(p.id) && words.every((w) => `${p.name} ${p.detail}`.toLowerCase().includes(w)));
+      if (words.length) found.sort((a, b) => rate(b) - rate(a));
+      list.replaceChildren(...found.slice(0, FEW).map((p) => {
+        const get = el('button', { textContent: 'Install' });
+        get.onclick = async () => { if (await confirmAction(`Install ${p.name}?`, [RISK, `From the marketplace “${p.from}”, for all projects.`], 'Install', false)) act(get, 'Installing…', 'install', p.id); };
+        return row(p, el('small', { textContent: p.count ? `${p.count.toLocaleString('en')} installs` : '', title: p.from }), get);
+      }), ...(found.length > FEW ? [el('p', { className: 'note', textContent: `${(found.length - FEW).toLocaleString('en')} more. Search to narrow it down.` })] : found.length ? [] : [el('p', { className: 'note', textContent: 'Nothing found.' })]));
+    };
+    field.oninput = draw;
+    catalog.replaceChildren(el('h3', { textContent: 'Add more' }), field, list);
+    draw();
+  }
+  async function load() { data = await invoke('list_plugins', { agent: agent.id }); drawInstalled(); drawCatalog(); }
+
+  const add = el('button', { className: 'primary', textContent: mine ? 'Add plugin' : 'Add marketplace' });
+  add.onclick = async () => {
+    const field = el('input', { required: true, spellcheck: false, ariaLabel: 'Source', placeholder: mine ? 'owner/repo, a git address, or a folder' : 'owner/repo or a git address' });
+    const ok = await form(mine ? 'Add a plugin' : 'Add a marketplace', [el('p', { textContent: mine ? RISK : 'A marketplace is a list of plugins kept on GitHub or another git server. Adding it installs nothing yet.' }), el('label', { className: 'form-row' }, el('span', { textContent: 'Source' }), field)], mine ? 'Continue' : 'Add');
+    if (!ok) return;
+    const source = field.value.trim();
+    if (!mine) return act(add, 'Adding…', 'marketplace', source);
+    guard(async () => {
+      add.disabled = true;
+      add.textContent = 'Looking…';
+      let list;
+      try { list = await invoke('preview_plugin', { source }); } finally { add.disabled = false; add.textContent = 'Add plugin'; }
+      if (await confirmAction('Install this plugin?', [RISK, `Source: ${source}`, el('pre', { textContent: list })], 'Install', false)) act(add, 'Installing…', 'install', source);
+    });
+  };
+  await load();
+  const node = frame(news, here, catalog);
+  node.firstChild.replaceWith(el('div', { className: 'page-head' }, node.firstChild.cloneNode(true), add));
+  return node;
+}
+
 export async function page(kind, options) {
   const frame = (...rows) => el('div', { className: 'page' }, el('h2', { textContent: TITLE[kind] }), el('p', { className: 'note', textContent: about(options.agent)[kind] }), ...rows);
+  if (kind === 'plugins') return plugins(options, frame);
   if (kind === 'connectors') {
     const list = await options.connectors(), add = el('button', { className: 'primary', textContent: 'Add connector' }), news = el('div');
     const node = frame(news, ...(list.length ? list.map((c) => connector(c, options)) : [el('p', { textContent: 'No connectors yet.' })]));

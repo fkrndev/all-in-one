@@ -1,7 +1,7 @@
 //! Sesi Claude yang dibuat di luar aplikasi ini, misalnya di Claude Desktop atau terminal.
 //! Bentuk berkasnya urusan dalam Claude dan bisa berubah, jadi dibaca lewat Agent SDK resminya. SDK itu bukan bagian
 //! dari aplikasi ini: pengguna mengunduhnya dari npm, versinya dipatok, dan isinya dicocokkan dengan checksum.
-//! Sesi aslinya tidak pernah diubah; melanjutkannya di sini membuat salinan.
+//! Melanjutkan sesi luar membuat salinan, jadi yang asli tidak berubah. Yang asli hanya dihapus kalau pengguna memintanya.
 
 use crate::claude_sessions::{Sessions, own};
 use crate::download::{self, Archive};
@@ -51,6 +51,22 @@ async fn read(app: &AppHandle, args: &[&str]) -> Result<Value, String> {
     all.extend(args);
     let text = crate::run(node, &all, 60).await.map_err(|e| format!("Claude's sessions could not be read: {e}"))?;
     serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// Menghapus catatan percakapan milik Claude Code sendiri.
+pub async fn erase(app: &AppHandle, id: &str, cwd: &str) -> Result<(), String> {
+    read(app, &["delete", id, cwd]).await.map(drop)
+}
+
+/// Menghapus sesi luar dari tempat asalnya, jadi juga hilang dari Claude Desktop dan terminal.
+#[tauri::command]
+pub async fn delete_outside(app: AppHandle, claude: State<'_, Sessions>, session: String, cwd: String) -> Result<(), String> {
+    let id = own(&session).ok_or("Not a Claude session")?;
+    if claude.known(&app)?.contains(id) {
+        return Err("This session continues in All in One Code. Delete it there first.".into());
+    }
+    claude.forget_copy(&app, id).await?;
+    erase(&app, id, &cwd).await
 }
 
 /// Sesi yang foldernya masih ada dan belum dilanjutkan di aplikasi ini.

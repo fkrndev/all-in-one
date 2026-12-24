@@ -2,6 +2,7 @@ import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu, askText, confirmAction, searchDialog } from './ui.js';
 import { sidebar, folderName, markOf } from './sidebar.js';
+import { split } from './split.js';
 import { turnStore, turnView, reader, fromTools } from './turns.js';
 import { schedule, when, TOOLS as SCHEDULE_TOOLS } from './schedule.js';
 import { chat } from './chat.js';
@@ -72,7 +73,7 @@ function setLimits(s, next) {
   refresh();
 }
 let focused = true;
-const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
+const talk = chat({ scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
 // All in One Code yang terbuka tapi tidak disentuh selama ini dianggap ditinggal pergi.
 const AWAY = 60_000;
@@ -99,7 +100,7 @@ const mic = dictation({
     return Boolean(yes);
   },
 });
-const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, create: startIn, actions: (s) => actions(s), marked: (name) => new Set(store.get(name, [])) });
+const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, beside: (s) => openBeside(s), create: startIn, actions: (s) => actions(s), marked: (name) => new Set(store.get(name, [])) });
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
   continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
@@ -246,10 +247,10 @@ async function loadOutside() {
       const s = session(sessionId, cwd);
       found.add(s);
       // Percakapannya sudah bertambah di tempat asalnya.
-      if (s.ready && s !== current && updatedAt > s.updatedAt) s.ready = false;
+      if (s.ready && !scrollerOf(s) && updatedAt > s.updatedAt) s.ready = false;
       Object.assign(s, { title, updatedAt, outside: true });
     }
-    for (const s of sessions.values()) if (s.outside && s !== current && !found.has(s)) sessions.delete(s.id);
+    for (const s of sessions.values()) if (s.outside && !scrollerOf(s) && !found.has(s)) sessions.delete(s.id);
     setOutsideState({ status: 'ready', count: found.size });
   } catch (error) { setOutsideState({ status: 'failed', error: String(error) }); }
   refresh();
@@ -258,13 +259,14 @@ function setOutside(on) {
   store.set('outside', on);
   setOutsideState({ on });
   if (on) return loadOutside();
-  for (const s of sessions.values()) if (s.outside && s !== current) sessions.delete(s.id);
+  for (const s of sessions.values()) if (s.outside && !scrollerOf(s)) sessions.delete(s.id);
   refresh();
 }
 
 async function remove(s) {
+  if (s === second) closeBeside();
   if (s.helper) { const x = s.helper; s.helper = null; await remove(x).catch(() => {}); }
-  if (s.link) await invoke('delete_link', { link: s.link.id }); else await invoke('delete_session', { session: s.id });
+  const gone = s.link ? await invoke('delete_link', { link: s.link.id }) : await invoke('delete_session', { session: s.id });
   for (const name of ['pinned', 'archived']) if (marked(name, s)) setMark(name, s, false);
   await s.closing;
   for (const room of turnsOf.drop(markOf(s))) await invoke('turn_forget', { cwd: s.cwd, session: room }).catch(() => {});
@@ -272,6 +274,7 @@ async function remove(s) {
   commands.delete(s.id);
   unused.remove(s.id);
   if (s.helperOf) store.set('helpers', store.get('helpers', []).filter((id) => id !== s.id));
+  return gone?.left ?? null;
 }
 
 /** Pilihan awal sesi baru: yang disimpan untuk folder ini, atau bawaan. */
@@ -430,7 +433,33 @@ function walk(step) {
   select(sessions.get(trail.list[i]), false);
 }
 
+// ---- Dua sesi berdampingan ----
+
+let second = null;
+const pane = split({
+  node: $('beside'), stop: (s) => stop(s), swap: () => select(second), close: () => closeBeside(),
+  send: (s, text) => guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }),
+});
+const scrollerOf = (s) => (s === current ? scroll : s === second ? pane.scroll : null);
+function openBeside(s) {
+  if (s === current || s === second) return s === second && pane.focus();
+  return guard(async () => {
+    second = s;
+    s.unread = false;
+    pane.show(s);
+    refresh();
+    await prepare(s);
+    if (s !== second) return;
+    pane.scroll.scrollTop = pane.scroll.scrollHeight;
+    refresh();
+    pane.focus();
+  });
+}
+function closeBeside() { second = null; pane.show(null); refresh(); }
+
 async function select(s, remember = true) {
+  // Yang di samping menjadi yang utama, dan sebaliknya.
+  if (s === second) { second = current && !current.empty ? current : null; pane.show(second); }
   if (s !== current) await leave();
   if (remember && trail.list[trail.at] !== s.id) { trail.list.splice(trail.at + 1, Infinity, s.id); trail.at = trail.list.length - 1; }
   s.unread = false;
@@ -524,6 +553,15 @@ const planner = schedule({
 const owner = (id) => sessions.get(id) ?? [...sessions.values()].find((s) => Object.values(s.link?.parts ?? {}).includes(id));
 function openScheduled() { scroll.replaceChildren(planner.node); planner.show(); scroll.scrollTop = 0; }
 
+/** Seberapa banyak pekerjaan agent yang ditampilkan di percakapan. */
+const VIEWS = { summary: ['Summary', 'Only messages, answers and changed files'], normal: ['Normal', 'Steps folded into one line'], verbose: ['Verbose', 'Every step and thought unfolded'] };
+function setView(id) {
+  store.set('view', id);
+  document.body.dataset.view = id;
+  for (const s of sessions.values()) for (const d of s.log.querySelectorAll(':scope > details.group')) d.open = id === 'verbose';
+}
+document.body.dataset.view = store.get('view', 'normal');
+
 function setTheme(value) {
   store.set('theme', value);
   document.documentElement.style.colorScheme = value === 'system' ? '' : value;
@@ -552,18 +590,20 @@ function archive(s, on) {
     setMark('archived', s, on);
     if (on) setMark('pinned', s, false);
     refresh();
+    if (on && s === second) closeBeside();
     if (on && s === current) await startIn(s.home);
   });
 }
 function actions(s) {
-  if (marked('archived', s)) return [{ label: 'Unarchive', run: () => archive(s, false) }, ...(s.outside ? [] : [{ label: 'Delete', danger: true, run: () => confirmRemove(s) }])];
+  if (marked('archived', s)) return [{ label: 'Unarchive', run: () => archive(s, false) }, ...(s.outside ? [{ label: 'Delete original…', danger: true, run: () => removeOriginal(s) }] : [{ label: 'Delete', danger: true, run: () => confirmRemove(s) }])];
   const pin = marked('pinned', s);
   return [
+    ...(s === second ? [{ label: 'Close side by side', run: closeBeside }] : s === current || s.empty ? [] : [{ label: 'Open side by side', key: 'Ctrl+click', run: () => openBeside(s) }]),
     { label: pin ? 'Unpin' : 'Pin', run: () => { setMark('pinned', s, !pin); refresh(); } },
-    // Yang asli milik Claude Desktop atau terminal, jadi tidak diganti nama atau dihapus dari sini.
+    // Yang asli milik Claude Desktop atau terminal, jadi menghapusnya punya peringatan sendiri.
     ...(s.outside ? [] : [{ label: 'Rename', run: () => rename(s) }]),
     ...(s.empty ? [] : [{ label: 'Archive', run: () => archive(s, true) }]),
-    ...(s.outside ? [] : [{ label: 'Delete', danger: true, run: () => confirmRemove(s) }])];
+    ...(s.outside ? [{ label: 'Delete original…', danger: true, run: () => removeOriginal(s) }] : [{ label: 'Delete', danger: true, run: () => confirmRemove(s) }])];
 }
 
 async function rename(s) {
@@ -571,15 +611,29 @@ async function rename(s) {
   if (title && title !== s.title) guard(async () => { await (s.link ? invoke('update_link', { link: s.link.id, title }) : invoke('rename_session', { session: s.id, title })); s.title = title; refresh(); });
 }
 
+/** Sesi asli milik Claude Desktop atau terminal, atas permintaan pengguna. */
+async function removeOriginal(s) {
+  if (!await confirmAction('Delete the original session?', [`“${s.title}” was made in Claude Desktop or a terminal. Deleting it removes the conversation there too, not only from this list. This can't be undone.`, 'To only hide it here, archive it instead.'], 'Delete everywhere')) return;
+  guard(async () => {
+    const home = s.home;
+    await invoke('delete_outside', { session: s.id, cwd: s.cwd });
+    for (const name of ['pinned', 'archived']) setMark(name, s, false);
+    turnsOf.drop(markOf(s));
+    sessions.delete(s.id);
+    if (s === current) { current = null; await startIn(home); }
+    refresh();
+  });
+}
+
 async function confirmRemove(s) {
   if (s.busy) return guard(() => { throw `Stop ${agentOf(s).name} before deleting this session.`; });
   const tree = apart(s.cwd), shared = tree && [...sessions.values()].some((x) => x !== s && !x.helperOf && x.cwd === s.cwd);
   const work = tree && !shared ? await invoke('worktree_state', { root: tree.root, branch: tree.branch }).catch(() => null) : null, spare = work && !work.dirty && !work.commits;
   const fate = !tree || shared ? [] : [spare ? `Its worktree on ${tree.branch} has no work left in it and is deleted too.` : `Its worktree stays, because it has work that is nowhere else: ${tree.root}`];
-  if (!await confirmAction('Delete this session?', [`“${s.title}” will be deleted${s.link ? ' from Devin and Claude' : agentOf(s).extras ? ' from Devin' : ''}. This can't be undone.`, ...fate], 'Delete')) return;
+  if (!await confirmAction('Delete this session?', [`“${s.title}” will be deleted${s.link ? ' from Devin and Claude' : agentOf(s).extras ? ' from Devin' : ', together with the copy Claude Code keeps on this computer'}. This can't be undone.`, ...fate], 'Delete')) return;
   guard(async () => {
-    const home = s.home;
-    await remove(s);
+    const home = s.home, left = await remove(s);
+    if (left) setTimeout(() => guard(() => { throw `The session is deleted here, but Claude Code's own copy could not be: ${left}`; }), 300);
     // Kalau ini lanjutan dari sesi Claude Desktop, yang asli muncul lagi.
     if (agentsOf(s).includes(agents.claude)) loadOutside();
     if (s === current) { current = null; await startIn(home); }
@@ -712,7 +766,8 @@ function draw() {
   $('agent-name').textContent = (s ? agentOf(s) : chosen()).name;
   $('agent').disabled = Boolean(s?.busy || s?.loading);
   $('agent').title = s && !s.empty ? 'Switch agent in this session' : 'Choose the agent for this session';
-  side.draw([...sessions.values()].filter((x) => !x.helperOf), s);
+  side.draw([...sessions.values()].filter((x) => !x.helperOf), s, second);
+  pane.draw();
   env.draw(s);
   shells.sync();
   dock.sync();
@@ -966,7 +1021,7 @@ async function deliver(s, message) {
   if (marked('archived', s)) setMark('archived', s, false);
   if (message.auto) talk.note(s, describe(message.text)); else talk.user(s, message);
   talk.begin(s);
-  if (s === current) scroll.scrollTop = scroll.scrollHeight;
+  { const box = scrollerOf(s); if (box) box.scrollTop = box.scrollHeight; }
   refresh();
   s.lastText = '';
   let reason = null, failed = null;
@@ -1000,7 +1055,7 @@ async function deliver(s, message) {
   if (s === current) { changes.soon(); dock.reload(); }
   // Antrean ditahan kalau giliran ini dihentikan atau gagal, supaya pengguna yang memutuskan.
   if (s.queue.length && !failed && reason !== 'cancelled') { deliver(s, s.queue.shift()); return { reason, failed }; }
-  s.unread = s !== current;
+  s.unread = !scrollerOf(s);
   tellUser(s, reason, failed);
   refresh();
   return { reason, failed };
@@ -1324,7 +1379,7 @@ function claudeNotice(s, name, params) {
   if (name === 'turn') {
     // Claude bisa memulai giliran sendiri, misalnya setelah tugas latarnya selesai.
     if (params.running && !s.running) { s.alone = true; s.running++; s.lastText = ''; talk.begin(s); }
-    if (!params.running && s.alone) { s.alone = false; s.running--; if (!s.busy) { talk.finish(s); s.unread = s !== current; if (s === current) { changes.soon(); dock.reload(); } tellUser(s, 'end_turn', null); } }
+    if (!params.running && s.alone) { s.alone = false; s.running--; if (!s.busy) { talk.finish(s); s.unread = !scrollerOf(s); if (s === current) { changes.soon(); dock.reload(); } tellUser(s, 'end_turn', null); } }
   }
   if (name === 'suggestion') { s.hint = params.text ?? null; if (!s.busy) showHint(s); return; }
   if (name === 'context') s.usage = { used: params.used, size: s.window ?? 0 };
@@ -1418,7 +1473,7 @@ const folders = (anchor) => menu(anchor, [
 const transcript = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.switched') ? `---\n\n${n.querySelector('span').innerText}` : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');
 
 const more = (anchor) => menu(anchor, [
-  { label: 'Settings', icon: 'gear', run: openSettings }, '-',
+  { label: 'Settings', icon: 'gear', run: openSettings }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
   { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, '-',
   { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
 

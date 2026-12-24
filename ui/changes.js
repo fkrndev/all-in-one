@@ -1,6 +1,7 @@
 // Panel perubahan git: diff, komentar per baris untuk agent, commit, push, dan pull request.
 import { el, diffView } from './render.js';
 import { icon } from './icons.js';
+import { langOf } from './highlight.js';
 import { form } from './ui.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -145,7 +146,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
       node.prepend(add);
       const here = mine().filter((c) => c.path === path && c.line === line.at && c.kind === line.kind);
       return here.map((c) => el('button', { type: 'button', className: 'line-comment', title: 'Edit this comment', textContent: c.text, onclick: (e) => comment(path, line, e.currentTarget, c) }));
-    });
+    }, langOf(path));
     return view;
   }
 

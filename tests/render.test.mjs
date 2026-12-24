@@ -36,7 +36,7 @@ test('markdown blocks', () => {
     { type: 'p', text: 'teks\nlanjut' },
     { type: 'ul', items: ['a', 'b\nsambung'], first: 1 },
     { type: 'ol', items: ['x', 'y'], first: 3 },
-    { type: 'code', text: '# bukan judul' },
+    { type: 'code', text: '# bukan judul', lang: 'js' },
     { type: 'table', head: ['k', 'v'], rows: [['1', '2']] },
   ]);
 });

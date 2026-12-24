@@ -1,6 +1,8 @@
 // Fungsi murni untuk Markdown dan diff. Hasil Markdown selalu berupa simpul DOM,
 // tidak pernah HTML mentah, jadi isi jawaban tidak bisa menyisipkan elemen.
 
+import { MAX, langOf, paint, tokens } from './highlight.js';
+
 /** Baris diff: { kind: 'same' | 'add' | 'del' | 'gap', text, at }. `at` adalah nomor barisnya; untuk yang dihapus, nomor lamanya. */
 export function diffLines(before, after, context = 3) {
   const split = (t) => (t ? t.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n') : []);
@@ -54,10 +56,10 @@ export function parse(text) {
     let m;
     if (!l.trim()) { i++; }
     else if ((m = l.match(/^\s*(`{3,})/))) {
-      const code = [];
+      const code = [], label = l.trim().slice(m[1].length).trim().split(/[\s:{]/)[0];
       for (i++; i < lines.length && !lines[i].trim().startsWith(m[1]); i++) code.push(lines[i]);
       i++;
-      blocks.push({ type: 'code', text: code.join('\n') });
+      blocks.push({ type: 'code', text: code.join('\n'), ...(langOf(label) ? { lang: langOf(label) } : {}) });
     } else if ((m = l.match(/^#{1,6} +(.*)/))) { blocks.push({ type: 'heading', text: m[1] }); i++; }
     else if ((m = l.match(/^\s*([-*+]|\d+[.)]) /))) {
       const ordered = /\d/.test(m[1]), items = [], first = parseInt(m[1]) || 1;
@@ -106,8 +108,8 @@ export function el(tag, props = {}, ...children) {
 }
 
 /** `each(line, node)` boleh mengubah barisnya dan mengembalikan simpul untuk ditaruh di bawahnya. */
-export const diffView = (before, after, each = null) => el('pre', { className: 'diff' }, ...diffLines(before, after).flatMap((l) => {
-  const node = el('div', { className: l.kind, textContent: ({ add: '+ ', del: '- ', same: '  ', gap: '' })[l.kind] + l.text });
+export const diffView = (before, after, each = null, lang = null) => el('pre', { className: 'diff' }, ...diffLines(before, after).flatMap((l) => {
+  const node = el('div', { className: l.kind }, ({ add: '+ ', del: '- ', same: '  ', gap: '' })[l.kind], ...(lang && l.kind !== 'gap' && l.text.length < 2000 ? paint(tokens(l.text, lang)) : [l.text]));
   return [node, ...(each && l.kind !== 'gap' ? each(l, node) : [])];
 }));
 
@@ -121,7 +123,7 @@ const spans = (text) => inline(text).map((s) => {
 export function markdown(text) {
   return parse(text).map((b) => {
     switch (b.type) {
-      case 'code': return el('div', { className: 'code' }, el('button', { className: 'copy', textContent: 'Copy' }), el('pre', {}, el('code', { textContent: b.text })));
+      case 'code': return el('div', { className: 'code' }, el('button', { className: 'copy', textContent: 'Copy' }), el('pre', {}, el('code', {}, ...(b.lang && b.text.length < MAX ? paint(tokens(b.text, b.lang)) : [b.text]))));
       case 'heading': return el('h3', {}, ...spans(b.text));
       case 'ul': return el('ul', {}, ...b.items.map((t) => el('li', {}, ...spans(t))));
       case 'ol': return el('ol', { start: b.first }, ...b.items.map((t) => el('li', {}, ...spans(t))));

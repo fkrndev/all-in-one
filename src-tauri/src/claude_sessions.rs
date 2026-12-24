@@ -184,7 +184,7 @@ impl Sessions {
     pub async fn create(&self, app: &AppHandle, cwd: &str, title: &str, folders: Vec<String>, helper: bool) -> Answer {
         let id = uuid::Uuid::new_v4().to_string();
         self.made.lock().unwrap().insert(id.clone());
-        let about = json!({ "cwd": cwd, "title": title, "folders": folders, "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false, "helper": helper });
+        let about = json!({ "cwd": cwd, "title": title, "folders": folders, "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false, "helper": helper, "own": true });
         self.store(app)?.describe(&id, about.clone())?;
         match self.ensure(app, &id).await {
             Ok(claude) => Ok(json!({ "sessionId": format!("{PREFIX}{id}"), "configOptions": options(&about, &claude.hello) })),
@@ -278,6 +278,7 @@ impl Sessions {
         about["from"] = about["native"].as_str().unwrap_or(id).into();
         about["at"] = leaf.into();
         about["native"] = Value::Null;
+        about["own"] = true.into();
         about["fresh"] = false.into();
         about["title"] = format!("{} (fork)", about["title"].as_str().unwrap_or_default()).into();
         if about["mode"] == "bypassPermissions" {
@@ -366,10 +367,33 @@ impl Sessions {
         Ok(Value::Null)
     }
 
+    /// Menghapus sesinya di sini beserta catatan yang disimpan Claude Code untuknya. `left` berisi alasannya kalau yang
+    /// kedua gagal; sesi asli dari Claude Desktop tidak ikut dihapus.
     pub async fn delete(&self, app: &AppHandle, id: &str) -> Answer {
         self.close(id).await;
-        self.store(app)?.delete(id)?;
-        Ok(json!({}))
+        let store = self.store(app)?;
+        let about = store.about(id).unwrap_or_default();
+        store.delete(id)?;
+        if about["started"] != true {
+            return Ok(json!({}));
+        }
+        let native = about["native"].as_str();
+        // Tanpa tanda `own`, ID-nya bisa saja milik sesi Claude Desktop yang dilanjutkan di sini.
+        let mine = (about["own"] == true || native.is_none()).then_some(id);
+        let cwd = about["cwd"].as_str().unwrap_or_default();
+        let mut left = Value::Null;
+        for copy in native.into_iter().chain(mine) {
+            if let Err(e) = crate::outside::erase(app, copy, cwd).await {
+                left = e.into();
+            }
+        }
+        Ok(json!({ "left": left }))
+    }
+
+    /// Salinan sementara dari sesi luar yang hanya pernah dibuka.
+    pub async fn forget_copy(&self, app: &AppHandle, id: &str) -> Result<(), String> {
+        self.close(id).await;
+        self.store(app)?.delete(id)
     }
 
     pub async fn interrupt(&self, id: &str) -> Result<(), String> {

@@ -12,6 +12,12 @@ if (process.env.FAKE_MCP_LOG && process.argv[2] === 'mcp' && ['add', 'add-json',
   if ('claude' === 'devin' && args[2] === 'gagal') { console.error('Server gagal already exists'); process.exit(1); }
   process.exit();
 }
+if (process.env.FAKE_MCP_LOG && process.argv[2] === 'plugin') {
+  const log = process.env.FAKE_MCP_LOG, args = process.argv.slice(2), done = (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []).map((x) => JSON.parse(x).args.join(' ')), have = done.findLastIndex((x) => x.startsWith('plugin install')) > done.findLastIndex((x) => x.startsWith('plugin uninstall'));
+  if (args[1] === 'list') console.log(JSON.stringify({ installed: have ? [{ id: 'jarang@toko', version: '1.0', scope: 'user', enabled: true }] : [], available: [{ pluginId: 'jarang@toko', name: 'jarang', description: 'Membuat peta', marketplaceName: 'toko', installCount: 3 }, { pluginId: 'populer@toko', name: 'populer', description: 'Banyak dipakai', marketplaceName: 'toko', installCount: 900 }] }));
+  else appendFileSync(log, `${JSON.stringify({ args })}\n`);
+  process.exit();
+}
 const args = process.argv.slice(2), option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const file = process.env.FAKE_CLAUDE_STATE ?? `${tmpdir()}/fake-claude.json`, known = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 if (args[0] === 'auth') {

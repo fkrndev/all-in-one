@@ -48,12 +48,32 @@ Agent pembantu tidak bisa memanggil yang lain lagi.
 ## Sesi dari Claude Desktop
 
 Sesi lokal Claude Code dari Claude Desktop dan terminal ikut muncul di sidebar. Membukanya hanya membaca; saat kamu mengirim pesan,
-percakapannya berlanjut di sini sebagai **salinan**, jadi yang asli tidak pernah berubah. Bisa juga langsung dipindah ke Devin.
+percakapannya berlanjut di sini sebagai **salinan**, jadi yang asli tidak berubah. Yang asli hanya terhapus kalau kamu memilih
+**Delete original**. Bisa juga langsung dipindah ke Devin.
 Perlu [Node.js](https://nodejs.org). Aplikasi mengunduh [Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)
 milik Anthropic satu kali (2 MB, versinya dipatok dan dicocokkan dengan checksum); SDK itu punya ketentuan sendiri dan tidak
 disertakan di repo ini. Bisa dimatikan di Settings.
 
 Sesi bisa **disematkan** dan **diarsipkan** lewat menu "⋯". Urutan folder dan arsipnya ada di tombol di sebelah filter agent.
+
+## Dua sesi berdampingan
+
+**Open side by side** di menu "⋯" sebuah sesi, atau Ctrl+klik di sidebar. Devin dan Claude bisa bekerja bersamaan di layar yang sama,
+masing-masing dengan kotak pesan dan izinnya sendiri. **More → View** mengatur seberapa banyak langkah agent yang ditampilkan:
+Summary, Normal, atau Verbose.
+
+## Perubahan setiap giliran
+
+Setiap kali agent selesai, kartunya menyebut file yang berubah, termasuk oleh perintah terminal. **Undo** mengembalikan filenya saja
+dan bisa dibatalkan lagi dengan **Redo**; kalau filenya sudah kamu ubah sesudah itu, aplikasi bertanya dulu. Perlu folder git, dan
+cabang serta riwayat git-mu tidak disentuh.
+
+## Konektor dan plugin
+
+- **Connectors → Add connector:** GitHub, Gmail, Google Drive, Google Sheets, database (PostgreSQL, MySQL, SQLite), atau alamat MCP lain,
+  untuk Devin, Claude, atau keduanya. Token dan kata sandi diteruskan ke CLI agent dan tidak disimpan aplikasi ini.
+- **More → Plugins:** katalog plugin Claude, atau plugin Devin dari GitHub. Plugin bisa menjalankan perintah di komputermu, jadi
+  pasang hanya yang kamu percaya.
 
 ## Menyunting file
 

@@ -1,6 +1,6 @@
-// Dijalankan dengan Node.js. Membaca sesi Claude lewat Agent SDK resmi, dan tidak pernah menulis apa pun.
+// Dijalankan dengan Node.js. Membaca sesi Claude lewat Agent SDK resmi, dan menghapus satu sesi kalau diminta.
 const [url, what, id, dir] = process.argv.slice(1);
-const { listSessions, getSessionMessages } = await import(url);
+const { listSessions, getSessionMessages, deleteSession } = await import(url);
 const MAX_TEXT = 60_000, MAX_IMAGE = 3_000_000;
 let images = 12_000_000;
 
@@ -23,6 +23,10 @@ let out;
 if (what === 'list') {
   out = (await listSessions({ includeProgrammatic: false })).filter((s) => s.cwd && !s.archived)
     .map((s) => ({ id: s.sessionId, cwd: s.cwd, title: s.customTitle || s.summary || s.firstPrompt || '', updatedAt: new Date(s.lastModified).toISOString() }));
+} else if (what === 'delete') {
+  // Yang memang tidak ada tidak perlu dihapus.
+  await deleteSession(id, { dir }).catch((e) => { if (!/not found/i.test(e?.message)) throw e; });
+  out = {};
 } else {
   out = (await getSessionMessages(id, { dir })).map(({ type, uuid, message, parent_tool_use_id, is_meta, isCompactSummary }) => ({
     type, uuid, parent_tool_use_id, is_meta, isCompactSummary,

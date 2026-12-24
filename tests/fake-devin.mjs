@@ -14,6 +14,13 @@ if (process.env.FAKE_MCP_LOG && process.argv[2] === 'mcp' && ['add', 'add-json',
   process.exit();
 }
 const args = process.argv.slice(2).join(' ');
+if (process.env.FAKE_MCP_LOG && process.argv[2] === 'plugins') {
+  const log = process.env.FAKE_MCP_LOG, done = (existsSync(log) ? readFileSync(log, 'utf8') : '').includes('contoh/alat --local -y'.split(' ').join('","'));
+  if (process.argv[3] === 'list') console.log(done ? 'Plugins  1 installed\n\n  alat  v2.0.0  contoh/alat\n' : 'No plugins installed.');
+  else if (!args.endsWith('-y')) console.log('This install will add:\n  • alat v2.0.0\n      /alat:halo\nProceed with install? [y/N] Aborted.');
+  else appendFileSync(log, `${JSON.stringify({ args: process.argv.slice(2) })}\n`);
+  process.exit();
+}
 if (args === 'auth status') { console.log('User:\n  Name:              Tes Akun\n  Email:             tes@example.com\n\nAccount:\n  Tier:              Devin Pro'); process.exit(); }
 if (args === 'mcp login example_server') { console.log('Logged in.'); process.exit(); }
 if (args === 'mcp list') { console.log('Configured MCP servers\n\n  • example_server\n    Command: cmd.exe\n\n  ✗ chrome-devtools  (disabled)\n    Command: npx x'); process.exit(); }

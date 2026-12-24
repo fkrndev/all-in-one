@@ -1,6 +1,7 @@
 // Menggambar percakapan satu sesi. Semua fungsi menerima sesi `s` dengan `s.log` sebagai wadahnya.
 import { el, markdown, diffView } from './render.js';
 import { icon } from './icons.js';
+import { langOf } from './highlight.js';
 import { menu } from './ui.js';
 import { agents, agentOf } from './agents.js';
 import { describe, isAuto, isBackground } from './tasks.js';
@@ -11,7 +12,8 @@ const DONE = new Set(['completed', 'failed', 'stopped']);
 
 const plain = (text) => text.replace(/\s+/g, ' ').trim();
 
-export function chat({ scroll, isCurrent, watched, answered, fork, revert, restore }) {
+/** `scroller(s)`: wadah gulir tempat sesi ini sedang terlihat, atau `null`. `expanded()`: langkah-langkahnya langsung terbuka. */
+export function chat({ scroller, expanded = () => false, watched, answered, fork, revert, restore }) {
   function reset(s) {
     s.log ??= el('div', { className: 'log' });
     Object.assign(s, { block: null, group: null, plan: null, status: null, tools: new Map(), asks: new Map(), marker: null, said: new Map() });
@@ -20,7 +22,7 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert, resto
 
   /** Mengubah isi tanpa menggeser layar kalau pengguna sedang membaca ke atas. */
   function edit(s, change) {
-    const follow = isCurrent(s) && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+    const scroll = scroller(s), follow = scroll && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
     change();
     if (follow) scroll.scrollTop = scroll.scrollHeight;
   }
@@ -33,7 +35,7 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert, resto
       s.log.append(s.marker);
     }
     s.log.append(node);
-    if (!s.loading && isCurrent(s)) node.classList.add('enter');
+    if (!s.loading && scroller(s)) node.classList.add('enter');
   });
   /** Menyisipkan sesuatu yang baru siap setelah hal lain mungkin sudah menyusul di bawahnya. */
   const after = (s, anchor, ...nodes) => edit(s, () => (anchor?.isConnected || anchor?.parentNode === s.log ? anchor.after(...nodes) : s.log.append(...nodes)));
@@ -139,7 +141,7 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert, resto
     if (s.group) return s.group;
     const g = { tools: [], label: el('span'), numbers: el('span', { className: 'numbers' }), body: el('div', { className: 'steps' }) };
     s.group = g;
-    add(s, el('details', { className: 'group' }, el('summary', {}, g.label, g.numbers, icon('right')), g.body));
+    add(s, el('details', { className: 'group', open: expanded() }, el('summary', {}, g.label, g.numbers, icon('right')), g.body));
     return g;
   }
 
@@ -181,7 +183,7 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert, resto
   }
 
   function content(c) {
-    if (c.type === 'diff') return [diffView(c.oldText, c.newText)];
+    if (c.type === 'diff') return [diffView(c.oldText, c.newText, null, langOf(c.path))];
     // Pratinjau perintah sudah tampil di judul.
     if (c.type !== 'content' || c._meta?.['cognition.ai/preview_is_shell_command'] || c.content?._meta?.['cognition.ai/preview_is_shell_command']) return [];
     const text = c.content.text ?? c.content.resource?.text;

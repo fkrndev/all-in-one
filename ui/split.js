@@ -1,0 +1,55 @@
+// Sesi kedua di samping yang utama: percakapan, izin, dan kotak pesannya sendiri. Pilihan lain ada di yang utama.
+import { el } from './render.js';
+import { icon } from './icons.js';
+import { agentOf } from './agents.js';
+
+export function split({ node, send, stop, swap, close }) {
+  const scroll = el('div', { className: 'beside-scroll' }), title = el('strong'), who = el('small');
+  const field = el('textarea', { rows: 1, ariaLabel: 'Message to the session on the right' }), go = el('button', { type: 'submit', className: 'beside-send' });
+  const form = el('form', { className: 'side-form' }, field, go);
+  const act = (name, label, run) => el('button', { type: 'button', className: 'tool-button', title: label, ariaLabel: label, onclick: run }, icon(name));
+  node.append(el('div', { className: 'beside-bar' }, title, who, el('span', { className: 'space' }), act('swap', 'Swap the two sessions', swap), act('close', 'Close side by side', close)), scroll, form);
+  let session = null, shown = '';
+
+  const grow = () => { field.style.height = 'auto'; field.style.height = `${Math.min(field.scrollHeight, 200)}px`; };
+  const stops = () => Boolean(session?.busy) && !field.value.trim();
+  function draw() {
+    if (!session) return;
+    const agent = agentOf(session), key = [session.title, agent.id, stops(), session.ready, Boolean(field.value.trim())].join('|');
+    if (key === shown) return;
+    shown = key;
+    title.textContent = title.title = session.title || 'New session';
+    who.className = `who ${agent.id}`;
+    who.textContent = agent.name;
+    field.placeholder = `Message ${agent.name}`;
+    go.title = go.ariaLabel = stops() ? 'Stop (Esc)' : 'Send (Enter)';
+    go.disabled = !stops() && !field.value.trim();
+    go.replaceChildren(stops() ? el('i') : icon('send'));
+  }
+  function show(s) {
+    node.hidden = !s;
+    if (s !== session) { field.value = ''; grow(); }
+    session = s;
+    shown = '';
+    scroll.replaceChildren(...(s ? [s.log] : []));
+    scroll.scrollTop = scroll.scrollHeight;
+    draw();
+  }
+
+  field.oninput = () => { grow(); draw(); };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const text = field.value.trim();
+    if (stops()) return stop(session);
+    if (!text) return;
+    field.value = '';
+    grow();
+    send(session, text);
+    draw();
+  };
+  node.onkeydown = (e) => {
+    if (e.key === 'Escape' && session?.busy) { e.stopPropagation(); stop(session); }
+    if (e.target === field && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+  };
+  return { scroll, show, draw, focus: () => field.focus() };
+}
