@@ -49,7 +49,7 @@ fn refusal(app: &str) -> Option<&'static str> {
     let app = app.to_lowercase();
     let app = app.strip_suffix(".exe").unwrap_or(&app);
     let any = |list: &[&str]| list.contains(&app);
-    if app.starts_with("all-in-one-code") || app.starts_with("aio-tes") || any(&["claude", "devin", "windsurf"]) {
+    if app.starts_with("all-in-one-code") || app.starts_with("aio-test") || any(&["claude", "devin", "windsurf"]) {
         return Some("Agents may not operate the applications that control them.");
     }
     if any(&["cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "openconsole", "conhost", "wsl", "ubuntu", "bash", "mintty", "alacritty", "wezterm-gui", "tabby", "hyper", "putty", "kitty"]) {

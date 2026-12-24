@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'mcp' && ['add', 'add-json', 'remove', 'login'].includes(process.argv[3])) {
   const args = process.argv.slice(2), input = args.includes('-') ? readFileSync(0, 'utf8') : null;
   appendFileSync(process.env.FAKE_MCP_LOG, `${JSON.stringify({ agent: 'devin', args, input, secret: process.env.MCP_CLIENT_SECRET })}\n`);
-  if ('devin' === 'devin' && args[2] === 'failed') { console.error('Server broken already exists'); process.exit(1); }
+  if (args[2] === 'taken') { console.error('Server taken already exists'); process.exit(1); }
   process.exit();
 }
 const args = process.argv.slice(2).join(' ');
@@ -158,7 +158,7 @@ async function turn(id, whole) {
     return 'end_turn';
   }
   if (text.includes('ASKME')) { say('agent_message_chunk', 'Two options.\n\nWhich one do you want?'); return 'end_turn'; }
-  // POTONG n: this answer and the next n-1 are cut off at the token limit.
+  // CUT n: this answer and the next n-1 are cut off at the token limit.
   if (text.match(/CUT (\d+)/)) s.cut = Number(text.match(/CUT (\d+)/)[1]);
   if (s.cut > 0 && !state.stopped) { s.cut--; say('agent_message_chunk', `piece ${s.cut}`); return 'max_tokens'; }
   if (!state.stopped) say('agent_message_chunk', `**Echo:** ${text}${state.extra.map((x) => ` + ${x}`).join('')}`);

@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os';
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'mcp' && ['add', 'add-json', 'remove', 'login'].includes(process.argv[3])) {
   const args = process.argv.slice(2), input = args.includes('-') ? readFileSync(0, 'utf8') : null;
   appendFileSync(process.env.FAKE_MCP_LOG, `${JSON.stringify({ agent: 'claude', args, input, secret: process.env.MCP_CLIENT_SECRET })}\n`);
-  if ('claude' === 'devin' && args[2] === 'failed') { console.error('Server broken already exists'); process.exit(1); }
   process.exit();
 }
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'plugin') {

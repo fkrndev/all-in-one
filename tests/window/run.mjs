@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..'), here = import.meta.dirname;
 const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'compare', 'review', 'pulls', 'worktree', 'place', 'place-ssh', 'signin', 'auto', 'wake', 'cut', 'alarm', 'term', 'letters', 'tones', 'dictate', 'call', 'map', 'connect', 'plugins', 'rules', 'split', 'keys', 'windows', 'many', 'long', 'smooth', 'preview', 'server', 'team', 'outside', 'schedule', 'propose', 'cross', 'computer', 'console'];
-// Outside the screen and without taking the focus, so it does not disturb whoever uses the computer. LIHAT=1 shows it.
+// Outside the screen and without taking the focus, so it does not disturb whoever uses the computer. SHOW=1 shows it.
 const away = process.env.SHOW ? {} : { x: -4000, y: 0, focus: false, skipTaskbar: true };
 // The debugging port only exists in test builds; the released app does not open it.
 const window = { create: false, title: 'All in One Code (test)', width: 1366, height: 729, decorations: false, backgroundColor: '#15171e', additionalBrowserArgs: '--remote-debugging-port=9333 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding', ...away };
@@ -32,5 +32,5 @@ for (const name of names) {
 }
 // Pictures and data only help to find the cause of a failure. KEEP=1 keeps them after success too.
 if (!failed && !process.env.KEEP) try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch (e) { console.log(`The test folder was not deleted: ${e.message}`); }
-console.log(failed ? `\n${failed} test failed. Picture window there di ${dir}` : '\nAll test passed.');
+console.log(failed ? `\n${failed} failed. Pictures of the window are in ${dir}` : '\nAll tests passed.');
 process.exit(failed ? 1 : 0);

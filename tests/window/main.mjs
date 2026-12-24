@@ -39,5 +39,5 @@ await h.run(async () => {
   await key('k', 'KeyK', 2); await until('search', `!!document.querySelector('.search input')`); await js(`(()=>{const f=document.querySelector('.search input');f.value='name test';f.dispatchEvent(new Event('input'))})()`); await until('search result', `document.querySelector('.search .menu-list button')?.textContent.startsWith('Name test c')`); await js(`document.querySelector('.dialog').close()`);
   for (const [k, re] of [['skills', 'pdf'], ['connectors', 'example_server']]) { await h.click('#' + k); await until('page ' + k, `/${re}/.test(document.querySelector('.page')?.innerText)`); }
   await key('b', 'KeyB', 2); await until('sidebar hidden', `getComputedStyle(document.querySelector('aside')).display === 'none'`); await key('b', 'KeyB', 2);
-  await until('account', `${id('account-name')}.textContent === 'Test Akun' && ${id('account-plan')}.textContent === '· Devin Pro'`);
+  await until('account', `${id('account-name')}.textContent === 'Test Account' && ${id('account-plan')}.textContent === '· Devin Pro'`);
 });

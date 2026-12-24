@@ -15,13 +15,13 @@ try {
   }
   await say({ listening: true });
   await say({ text: '', interim: 'please per' });
-  await say({ text: 'please fix', interim: 'page log' });
+  await say({ text: 'please fix', interim: 'the log' });
   for (;;) {
     const answer = await (await fetch(`${url}stop`)).text();
     if (answer === 'stop') break;
   }
   await sleep(200);
-  await say({ text: 'please fix page login', interim: '' });
+  await say({ text: 'please fix the login', interim: '' });
   await say({ ended: true });
   note('finished');
 } catch { note('left'); }

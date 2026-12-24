@@ -11,7 +11,7 @@ const trace = () => js(`(() => { window.trace = []; const t0 = performance.now()
 await h.run(async () => { try { await trace(); await steps(); } catch (e) { console.log('TRACE', await js('JSON.stringify(window.trace?.slice(-24))')); throw e; } });
 async function steps() {
   await hit('`', 'Backquote', 192, 2); await until('the panel opens with a prompt in the session\'s folder', `!${id('terminal')}.hidden && /PS .*test t>/.test(${screen}.replace(/\\n/g, ''))`, 20000);
-  await put('echo ("ha"+"lo é ✓")'); await enter(); await until('the command runs, special characters are right', `${screen}.includes('hello é ✓')`);
+  await put('echo ("hel"+"lo é ✓")'); await enter(); await until('the command runs, special characters are right', `${screen}.includes('hello é ✓')`);
   await put('git status --short --branch'); await enter(); await until('git in the right folder', `${screen}.includes('## main')`); await shot('terminal');
   await put('1..3000 | % { "line $_" }'); await enter(); await until('long output', `/line 3000\\s/.test(${screen})`, 20000);
   await put('ping -t 127.0.0.1'); await enter(); await until('program running', `/Reply|time/.test(${screen})`); await hit('c', 'KeyC', 67, 2); await until('Ctrl+C stops it', `/Control-C|Statistics|statistics/.test(${screen})`);

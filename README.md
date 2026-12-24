@@ -100,6 +100,26 @@ a window, with its own profile. Sites other than `localhost` need your approval,
 - **Scheduled** sends a saved message to an agent once, hourly, daily, on weekdays, weekly, or when you press **Run now**. You can also ask for it in
   a conversation; the agent proposes, and you check and save. The app has to be open. A missed run can happen once when it opens again.
 
+## Projects in WSL and on other computers
+
+**Projects → Open in WSL or over SSH** opens a folder in a WSL distribution or on another computer. The agent, git and the terminal run there, with the
+programs and the sign-in of that computer, so Claude Code or Devin has to be installed there. If one is missing, the app offers to run its official installer.
+
+SSH uses the keys and the configuration of your Windows account. The app never asks for passwords, so set up a key that works without a question.
+Over SSH, agents do not get the app's own tools, such as the preview, the code map, messages to other sessions, and helping each other. In WSL they get all
+of them except the code map. The Permissions and Hooks pages only change settings on this computer.
+
+## Computer use
+
+Agents can operate applications on your computer, for example to fill in a spreadsheet or try out a program you are building. This is off until you turn on
+**Let agents use applications on this computer** in Settings.
+
+- Every application needs your approval, once per session, and also in Bypass mode. Agents see the windows of that application, never your whole screen.
+- Buttons and fields are used through Windows' accessibility interface where possible, without taking your mouse. For the rest, the app waits until you
+  have let go of the mouse and keyboard.
+- Terminals, browsers, password managers, Windows' system settings, and the apps that run the agents can never be used. Code editors can be
+  looked at, but not typed in, and password fields are never filled in.
+
 ## Panels
 
 Drag the side panel's bar to move the panel to the left, right or bottom. Drag its edge to resize it, and drag tabs to reorder them. Drag a tab
