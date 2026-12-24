@@ -10,8 +10,8 @@ Aplikasinya bernama **All in One Code**: aplikasi desktop Windows yang ringan (T
 | | |
 |---|---|
 | Devin CLI | Sudah bisa dipakai |
-| Claude Code CLI | Berikutnya |
-| Pindah agent di tengah sesi | Setelah Claude tersambung |
+| Claude Code CLI | Sudah tersambung sebagai sesi sendiri; baru diuji dengan CLI tiruan |
+| Pindah agent di tengah sesi | Berikutnya |
 
 Yang sudah ada untuk Devin: sesi dari semua folder, izin dan pertanyaan dari agent, daftar tugas, pesan susulan dan antrean,
 tugas latar yang dilanjutkan otomatis, pilihan model dengan harga, terminal, diff git, pratinjau file, skill, konektor MCP,
@@ -21,17 +21,24 @@ Kemampuan khusus Devin juga didukung: subagent beserta langkahnya, mengubah peri
 pesan mana pun, pertanyaan sampingan lewat `/btw`, folder kerja tambahan, serta pemakaian token dan biaya. Yang belum: membuka
 sesi Devin Cloud.
 
+Untuk Claude: percakapan, izin (perintahnya bisa diubah), pertanyaan, rencana, subagent, tugas latar, model dan effort, pemakaian,
+serta konektor MCP. Setiap agent memakai skill, alat, aturan, dan mode izinnya sendiri.
+
 ## Menjalankan
 
-Perlu [Rust](https://rustup.rs), [Tauri CLI 2](https://tauri.app), dan [Devin CLI](https://docs.devin.ai/cli) yang sudah login.
+Perlu [Rust](https://rustup.rs), [Tauri CLI 2](https://tauri.app), dan setidaknya salah satu dari
+[Devin CLI](https://docs.devin.ai/cli) atau [Claude Code CLI](https://code.claude.com/docs).
 
 ```powershell
 cargo tauri build --no-bundle
 .\target\release\all-in-one-code.exe D:\proyek
 ```
 
-All in One Code memakai login Devin yang sudah ada di komputer dan tidak menyimpan kredensial apa pun.
-Lokasi Devin yang lain bisa diatur lewat `AIO_DEVIN`.
+All in One Code menjalankan CLI asli yang terpasang di komputer dan memakai login CLI itu sendiri. Tombol **Sign in** hanya menjalankan
+perintah login resminya di panel terminal; aplikasi ini tidak membaca atau menyimpan kredensial apa pun.
+Lokasi CLI yang lain bisa diatur lewat `AIO_DEVIN` dan `AIO_CLAUDE`.
+
+Proyek ini tidak berafiliasi dengan Cognition maupun Anthropic.
 
 ## Suara
 
@@ -41,9 +48,10 @@ Suara alarm berasal dari [Pixabay](https://pixabay.com/sound-effects/). Pembuat 
 ## Isi
 
 - `crates/acp` – pengendali agent lewat [Agent Client Protocol](https://agentclientprotocol.com), tanpa tampilan
+- `crates/claude` – pengendali Claude Code lewat mode `stream-json` resminya, beserta catatan percakapan milik aplikasi
 - `src-tauri` – jendela, terminal, notifikasi, dan perintah yang dipanggil tampilan
 - `ui` – tampilan; yang berbeda antar-agent ada di `ui/agents.js`, dan `ui/vendor` berisi xterm.js (MIT)
-- `tests` – termasuk `fake-devin.cmd`, Devin tiruan untuk mencoba All in One Code tanpa memakai kuota
+- `tests` – termasuk `fake-devin.cmd` dan `fake-claude.cmd`, CLI tiruan untuk mencoba All in One Code tanpa memakai kuota
 
 ## Tes
 

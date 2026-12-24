@@ -2,7 +2,7 @@
 import { el, markdown, diffView } from './render.js';
 import { icon } from './icons.js';
 import { menu } from './ui.js';
-import { agent } from './agents.js';
+import { agentOf } from './agents.js';
 import { describe, isAuto, isBackground } from './tasks.js';
 import { questionCard } from './questions.js';
 import { category, summarize, counts, step, activity, elapsed } from './summary.js';
@@ -35,6 +35,9 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert }) {
     s.log.append(node);
   });
   const note = (s, text, kind = '') => { split(s); add(s, el('div', { className: `note ${kind}`, textContent: text })); };
+
+  /** Keterangan dengan satu tombol, misalnya untuk login. */
+  const offer = (s, text, label, run) => { split(s); add(s, el('div', { className: 'offer' }, el('span', { textContent: text }), el('button', { type: 'button', textContent: label, onclick: run }))); };
 
   // ---- Pesan ----
 
@@ -175,27 +178,28 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert }) {
   const label = (o) => ({ allow_once: 'Allow once', reject_once: 'Deny' })[o.optionId] ?? o.name;
 
   function ask(s, id, { toolCall = {}, options }, reply, runEdited) {
-    if (toolCall.title) tool(s, toolCall);
+    if (toolCall.title && !toolCall._meta?.plan) tool(s, toolCall);
     const known = (s.tools.get(toolCall.toolCallId) ?? [...(s.agents?.values() ?? [])].map((a) => a.view?.tools.get(toolCall.toolCallId)).find(Boolean))?.data ?? {};
     const command = toolCall._meta?.['cognition.ai/editableCommand'] ?? known.rawInput?.command;
     const card = el('div', { className: 'ask', role: 'group' });
     const edits = [];
-    const answer = (option, silent = false) => {
+    const answer = (option, silent = false, changed = null) => {
       if (!s.asks.delete(id)) return;
-      reply(option?.optionId ?? null);
+      reply(option?.optionId ?? null, changed);
       edit(s, () => card.remove());
       if (!silent && (!option || option.kind.startsWith('reject'))) note(s, `${option ? 'Denied' : 'Canceled'}: ${command ?? known.title ?? 'action'}`);
       answered(s);
     };
     const main = options.filter((o) => o.kind.endsWith('_once')), more = options.filter((o) => !o.kind.endsWith('_once'));
-    card.append(el('strong', { textContent: command ? `Allow ${agent.name} to run this command?` : `Allow ${agent.name} to use ${known.title ?? 'this tool'}?` }));
+    card.append(el('strong', { textContent: command ? `Allow ${agentOf(s).name} to run this command?` : `Allow ${agentOf(s).name} to ${toolCall._meta?.plan ? toolCall.title : `use ${known.title ?? toolCall.title ?? 'this tool'}`}?` }));
+    if (toolCall._meta?.plan) card.append(el('div', { className: 'agent proposal' }, ...markdown(toolCall._meta.plan)));
     const deny = options.find((o) => o.kind === 'reject_once');
     if (command) {
       const shown = el('pre', { textContent: command });
       card.append(shown);
       if (runEdited && deny) {
         const field = el('textarea', { value: command, ariaLabel: 'Command', spellcheck: false, rows: Math.min(8, command.split('\n').length + 1) });
-        const save = el('button', { type: 'button', className: 'primary', textContent: 'Run edited command', onclick: () => { const text = field.value.trim(); if (!text) return; if (text === command.trim()) return answer(main.find((o) => o.kind === 'allow_once')); answer(deny, true); runEdited(text); } });
+        const save = el('button', { type: 'button', className: 'primary', textContent: 'Run edited command', onclick: () => { const text = field.value.trim(); if (!text) return; if (text === command.trim()) return answer(main.find((o) => o.kind === 'allow_once')); const once = main.find((o) => o.kind === 'allow_once'); if (agentOf(s).editsCommands) return answer(once, true, text); answer(deny, true); runEdited(text); } });
         const editor = el('div', { className: 'editor' }, field, el('div', { className: 'buttons' }, el('button', { type: 'button', textContent: 'Cancel', onclick: () => { editor.replaceWith(shown); choices.hidden = false; } }), save));
         edits.push(el('button', { type: 'button', textContent: 'Edit', title: 'Change the command before it runs', onclick: () => { shown.replaceWith(editor); choices.hidden = true; field.focus(); } }, icon('pencil')));
       }
@@ -245,5 +249,5 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert }) {
     s.block = null;
   }
 
-  return { reset, note, user, mark, stream, tool, plan, ask, question, begin, finish };
+  return { reset, note, offer, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
 }

@@ -31,6 +31,7 @@ version = "0.1.0"
 dependencies = [
  "acp",
  "base64 0.22.1",
+ "claude",
  "ignore",
  "portable-pty",
  "serde_json",
@@ -41,6 +42,7 @@ dependencies = [
  "tauri-winrt-notification",
  "tempfile",
  "tokio",
+ "uuid",
  "windows-registry",
 ]
 
@@ -477,6 +479,16 @@ name = "cfg_aliases"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd16c4719339c4530435d38e511904438d07cce7950afa3718a84ac36c10e89e"
+
+[[package]]
+name = "claude"
+version = "0.1.0"
+dependencies = [
+ "acp",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
 
 [[package]]
 name = "combine"

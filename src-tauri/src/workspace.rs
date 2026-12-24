@@ -109,23 +109,33 @@ fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
 
 /// Instruksi proyek untuk Devin.
 #[tauri::command]
-pub fn has_instructions(cwd: PathBuf) -> bool {
-    cwd.join("AGENTS.md").is_file()
+pub fn has_instructions(cwd: PathBuf, agent: String) -> bool {
+    cwd.join(notes(&agent)).is_file()
 }
 
 /// Membuka `AGENTS.md` di editor bawaan, dan membuatnya dulu kalau belum ada.
 #[tauri::command]
-pub fn open_instructions(app: tauri::AppHandle, cwd: PathBuf) -> Result<(), String> {
-    open_notes(&app, cwd.join("AGENTS.md"))
+pub fn open_instructions(app: tauri::AppHandle, cwd: PathBuf, agent: String) -> Result<(), String> {
+    open_notes(&app, cwd.join(notes(&agent)))
+}
+
+/// Nama berkas instruksi yang dibaca setiap agent.
+fn notes(agent: &str) -> &'static str {
+    if agent == "claude" { "CLAUDE.md" } else { "AGENTS.md" }
 }
 
 /// Instruksi global Devin, yang dibaca di semua proyek.
 #[tauri::command]
-pub fn open_memory(app: tauri::AppHandle) -> Result<(), String> {
+pub fn open_memory(app: tauri::AppHandle, agent: String) -> Result<(), String> {
     use tauri::Manager;
-    let folder = app.path().config_dir().map_err(|e| e.to_string())?.join("devin");
+    let path = app.path();
+    let folder = match agent.as_str() {
+        "claude" => std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).map_or_else(|| path.home_dir().map(|home| home.join(".claude")), Ok),
+        _ => path.config_dir().map(|config| config.join("devin")),
+    };
+    let folder = folder.map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    open_notes(&app, folder.join("AGENTS.md"))
+    open_notes(&app, folder.join(notes(&agent)))
 }
 
 fn open_notes(app: &tauri::AppHandle, path: PathBuf) -> Result<(), String> {

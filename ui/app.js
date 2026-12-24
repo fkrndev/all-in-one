@@ -15,7 +15,8 @@ import { track, end, report, describe } from './tasks.js';
 import { ownerOf, trackAgent } from './subagents.js';
 import { sideChat } from './sidechat.js';
 import { usageView, isReport } from './usage.js';
-import { agent } from './agents.js';
+import { agents, agentOf } from './agents.js';
+import { contextOf, sessionOf, limitText, connectorsOf, accountOf } from './claude.js';
 import { alarm, asksUser } from './alarm.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
@@ -38,8 +39,11 @@ const sessions = new Map();
 // Daftar perintah bisa datang sebelum `new_session` selesai menjawab.
 const commands = new Map();
 let prices = new Map();
+const priceOf = (s, model) => (agentOf(s) === agents.devin ? prices.get(model) : undefined);
 let current = null;
 const folder = () => current?.cwd ?? store.get('folder', null);
+/** Agent untuk sesi baru: yang terakhir dipilih. */
+const chosen = () => agents[store.get('agent', 'devin')] ?? agents.devin;
 
 let focused = true;
 const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && present(), fork, revert, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
@@ -51,22 +55,22 @@ const present = () => focused && Date.now() - touched < AWAY;
 const bell = alarm({ setting: preference, present, failed: (error) => guard(() => { throw error; }) });
 // Perintah yang dijalankan aplikasi ini sendiri, bukan dikirim sebagai pesan.
 const LOCAL = [
-  { name: 'btw', description: 'Ask a side question without interrupting the work' }, { name: 'fork', description: 'Continue from here in a new session' },
-  { name: 'revert', description: 'Undo a message, its file changes and everything after it' }, { name: 'usage', description: 'Show context and token usage' },
+  { name: 'btw', extra: true, description: 'Ask a side question without interrupting the work' }, { name: 'fork', extra: true, description: 'Continue from here in a new session' },
+  { name: 'revert', extra: true, description: 'Undo a message, its file changes and everything after it' }, { name: 'usage', description: 'Show context and token usage' },
   { name: 'add-dir', description: 'Let the agent work in another folder too' },
 ];
 const box = composer({
   input, menu: $('menu'), chips: $('chips'), submit,
-  folder: () => current?.cwd, folders: () => current?.folders ?? [], commands: () => [...LOCAL, ...(commands.get(current?.id) ?? []).filter((c) => !LOCAL.some((x) => x.name === c.name))],
+  folder: () => current?.cwd, folders: () => current?.folders ?? [], commands: () => { const mine = LOCAL.filter((x) => agentOf(current).extras || !x.extra); return [...mine, ...(commands.get(current?.id) ?? []).filter((c) => !mine.some((x) => x.name === c.name))]; },
   changed: refreshSend, failed: (message) => guard(() => { throw message; }),
 });
-const side = sidebar({ node: $('sessions'), select, create: startIn, rename, remove: confirmRemove });
+const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, create: startIn, rename, remove: confirmRemove });
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
   continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); },
-  saved: (s) => same(s, startOptions(s.cwd)), save: (s) => store.set('saved', { ...store.get('saved', {}), [s.cwd.toLowerCase()]: keepable(s) }), handOff, kill,
+  saved: (s) => same(s, startOptions(s.cwd, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.cwd, agentOf(s))]: keepable(s) }), handOff, kill,
 });
-const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: quiet });
+const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1 });
 const sidePage = sideChat({ talk, view: subview, send: (s, text) => invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true }) });
 const changes = changesPanel({ panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, found: (git) => { env.setGit(git); env.draw(current); } });
 const dock = sidePanel({
@@ -99,13 +103,21 @@ const unused = {
 };
 
 async function loadList() {
+  // Kegagalan satu agent tidak boleh menyembunyikan sesi agent yang lain.
+  const claude = invoke('list_claude_sessions').then((list) => {
+    for (const info of list) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
+    refresh();
+  });
   const stale = unused.all();
-  for (const info of await invoke('list_sessions')) {
-    const used = info._meta?.['cognition.ai/hasUserMessages'] !== false;
-    if (used) Object.assign(session(info.sessionId, info.cwd), { title: info.title ?? '', updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
-    else if (stale.includes(info.sessionId) && !sessions.has(info.sessionId)) await invoke('delete_session', { session: info.sessionId });
-  }
-  for (const id of stale) if (!sessions.has(id)) unused.remove(id);
+  const devin = invoke('list_sessions').then(async (list) => {
+    for (const info of list) {
+      const used = info._meta?.['cognition.ai/hasUserMessages'] !== false;
+      if (used) Object.assign(session(info.sessionId, info.cwd), { title: info.title ?? '', updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
+      else if (stale.includes(info.sessionId) && !sessions.has(info.sessionId)) await invoke('delete_session', { session: info.sessionId });
+    }
+    for (const id of stale) if (!sessions.has(id)) unused.remove(id);
+  });
+  for (const result of await Promise.allSettled([claude, devin])) if (result.status === 'rejected') throw result.reason;
 }
 
 async function remove(s) {
@@ -116,38 +128,39 @@ async function remove(s) {
 }
 
 /** Pilihan awal sesi baru: yang disimpan untuk folder ini, atau bawaan. */
-const startOptions = (cwd) => store.get('saved', {})[cwd.toLowerCase()] ?? agent.defaults;
+const savedKey = (cwd, agent) => (agent === agents.devin ? '' : `${agent.id}|`) + cwd.toLowerCase();
+const startOptions = (cwd, agent) => store.get('saved', {})[savedKey(cwd, agent)] ?? agent.defaults;
 // Bypass dan kecepatan berbayar sengaja tidak ikut disimpan, supaya selalu dinyalakan secara sadar.
-const keepable = (s) => ['mode', 'model', 'thought_level'].flatMap((id) => s.options.filter((o) => o.id === id && o.currentValue !== 'bypass').map((o) => ({ id, currentValue: o.currentValue })));
+const keepable = (s) => ['mode', 'model', 'thought_level'].flatMap((id) => s.options.filter((o) => o.id === id && !/^bypass/.test(o.currentValue)).map((o) => ({ id, currentValue: o.currentValue })));
 const same = (s, wanted) => {
   const start = new Map(wanted.map((o) => [o.id, o.currentValue]));
-  return keepable(s).every((o) => (start.get(o.id) ?? (o.id === 'mode' ? 'accept-edits' : o.currentValue)) === o.currentValue);
+  return keepable(s).every((o) => (start.get(o.id) ?? (o.id === 'mode' ? agentOf(s).startMode : o.id === 'thought_level' && agentOf(s) === agents.claude ? 'default' : o.currentValue)) === o.currentValue);
 };
 
-async function create(cwd) {
-  const made = await invoke('new_session', { cwd });
+async function create(cwd, agent) {
+  const made = await invoke('new_session', { cwd, agent: agent.id });
   const s = session(made.sessionId, cwd);
   Object.assign(s, { empty: true, options: made.configOptions ?? [] });
   unused.add(s.id);
-  await applyOptions(s, startOptions(cwd));
+  await applyOptions(s, startOptions(cwd, agent));
   s.ready = true;
   return s;
 }
 
 /** Sesi baru di `cwd`; sesi kosong yang sudah terbuka di folder itu dipakai lagi. */
-function startIn(cwd) {
+function startIn(cwd, agent = chosen()) {
   if (!cwd) return pickFolder();
-  if (current?.empty && current.cwd === cwd) { if (!scroll.contains(current.log)) show(current); return input.focus(); }
+  if (current?.empty && current.cwd === cwd && agentOf(current) === agent) { if (!scroll.contains(current.log)) show(current); return input.focus(); }
   return guard(async () => {
     await leave();
     store.set('folder', cwd);
     store.set('recent', [cwd, ...store.get('recent', []).filter((x) => x !== cwd)].slice(0, 8));
     side.reveal(cwd);
     show(null, 'Starting a session…');
-    const s = await create(cwd);
+    const s = await create(cwd, agent);
     // Pengguna bisa saja sudah membuka sesi lain sementara ini dibuat.
     if (current) await remove(s); else show(s);
-  }, () => startIn(cwd));
+  }, () => startIn(cwd, agent));
 }
 
 async function pickFolder() {
@@ -173,7 +186,7 @@ async function load(s) {
 /** Devin tidak menyimpan sesi kosong, jadi setelah Devin mati sesinya dibuat lagi dengan pilihan yang sama. */
 async function renew(s) {
   const wanted = s.options, old = s.id;
-  const made = await invoke('new_session', { cwd: s.cwd });
+  const made = await invoke('new_session', { cwd: s.cwd, agent: agentOf(s).id });
   sessions.delete(old);
   unused.remove(old);
   s.id = made.sessionId;
@@ -182,7 +195,7 @@ async function renew(s) {
   unused.add(s.id);
   await applyOptions(s, wanted);
   s.ready = true;
-  for (const path of s.folders) await quiet(s, `/add-dir ${path}`);
+  if (s.folders.length) await setFolders(s, s.folders, []);
 }
 
 const choices = (o) => o.options.flatMap((c) => c.options ?? [c]);
@@ -246,8 +259,9 @@ function openPage(kind) {
     scroll.replaceChildren(el('div', { className: 'welcome', textContent: 'Loading…' }));
     const node = await page(kind, {
       guard, signIn: env.signIn, signedIn: (name) => env.needsSignIn(name, false), changed: () => env.loadConnectors().then(() => env.draw(current)),
-      connectors: listConnectors, tools: current?.ready ? async (c) => (await extra(current, 'mcp/listTools', { serverId: c.name })).tools : null,
+      connectors: listConnectors, agent: agentOf(current), claude: (request) => invoke('claude_control', { session: current.id, request }), tools: !agentOf(current).extras ? async (c) => c.known : current?.ready ? async (c) => (await extra(current, 'mcp/listTools', { serverId: c.name })).tools : null,
       toggleTool: (c, toolName) => extra(current, 'mcp/toggleTool', { serverId: c.name, toolName, sourcePath: c.source }),
+      skills: () => (commands.get(current?.id) ?? []).map((c) => ({ name: c.name, detail: c.description })),
       useSkill: (name) => { if (!current) return; show(current); box.start('/'); input.setRangeText(`/${name} `, 0, input.value.length, 'end'); input.dispatchEvent(new Event('input')); },
     });
     scroll.replaceChildren(node);
@@ -269,8 +283,8 @@ async function rename(s) {
 }
 
 async function confirmRemove(s) {
-  if (s.busy) return guard(() => { throw `Stop ${agent.name} before deleting this session.`; });
-  if (!await confirmAction('Delete this session?', `“${s.title}” will be deleted from ${agent.name}. This can't be undone.`, 'Delete')) return;
+  if (s.busy) return guard(() => { throw `Stop ${agentOf(s).name} before deleting this session.`; });
+  if (!await confirmAction('Delete this session?', `“${s.title}” will be deleted${agentOf(s).extras ? ' from Devin' : ''}. This can't be undone.`, 'Delete')) return;
   guard(async () => {
     await remove(s);
     if (s === current) { current = null; await startIn(s.cwd); }
@@ -294,6 +308,55 @@ async function guard(action, retry) {
 }
 
 // ---- Kerangka ----
+
+/** Akun agent yang sedang dipakai, dibaca dari CLI-nya masing-masing. */
+const accounts = new Map();
+let shownAccount = null;
+const readAccount = (agent) => (agent === agents.devin
+  ? invoke('devin_info', { kind: 'account' }).then((text) => { const x = parseAccount(text); return { ...x, signedIn: Boolean(x.name || x.email), name: x.name || 'Not signed in' }; })
+  : invoke('claude_account').then((text) => { const x = accountOf(text); return { ...x, name: x.signedIn ? x.email || 'Claude' : 'Not signed in' }; }));
+function loadAccount(agent) {
+  if (accounts.has(agent.id)) return;
+  accounts.set(agent.id, { name: agent.name, plan: '', email: '' });
+  readAccount(agent).catch(() => ({ name: 'Not signed in', plan: '', email: '' })).then((x) => { accounts.set(agent.id, x); shownAccount = null; refresh(); });
+}
+function drawAccount(agent) {
+  // Keduanya dibaca, karena menu akun menawarkan ganti akun untuk setiap agent.
+  Object.values(agents).forEach(loadAccount);
+  const x = accounts.get(agent.id), key = JSON.stringify([agent.id, x]);
+  if (key === shownAccount) return;
+  shownAccount = key;
+  $('avatar').textContent = (x.name || agent.name)[0].toUpperCase();
+  $('account-name').textContent = x.name;
+  $('account-plan').textContent = `· ${[agent.name, x.plan].filter(Boolean).join(' ')}`;
+  $('account').title = x.email;
+}
+/** Menjalankan login resmi CLI-nya di panel terminal, lalu menunggu sampai akunnya terbaca. */
+let signing = 0;
+async function signIn(agent) {
+  if ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) return guard(() => { throw `Wait until ${agent.name} is done.`; });
+  if (!current) return guard(() => { throw 'Open a project folder first.'; });
+  const mine = ++signing, before = JSON.stringify(await readAccount(agent).catch(() => null));
+  await shells.run(await invoke('sign_in_command', { agent: agent.id }));
+  for (let i = 0; i < 100 && mine === signing; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const x = await readAccount(agent).catch(() => null);
+    if (!x?.signedIn || JSON.stringify(x) === before) continue;
+    accounts.set(agent.id, x);
+    shownAccount = null;
+    await invoke('restart_agent', { agent: agent.id });
+    if (current && agentOf(current) === agent) talk.note(current, `Signed in to ${agent.name}. You can continue.`);
+    return refresh();
+  }
+}
+$('account').onclick = () => {
+  menu($('account'), [{ label: 'Settings', icon: 'gear', run: openSettings },
+    ...Object.values(agents).map((agent) => {
+      const x = accounts.get(agent.id);
+      return { label: x?.signedIn ? `Switch ${agent.name} account…` : `Sign in to ${agent.name}…`, hint: x?.signedIn ? `Now using ${x.email || x.name}` : 'Opens the official sign-in in your browser', run: () => signIn(agent) };
+    }),
+    { label: 'Open Devin account', run: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) }]);
+};
 
 let planned = false;
 function refresh() {
@@ -326,6 +389,11 @@ function draw() {
     el('button', { type: 'button', textContent: '×', title: 'Remove', onclick: () => { s.queue = s.queue.filter((x) => x !== message); refresh(); } }))));
   refreshSend();
   drawOptions(s);
+  drawAccount(s ? agentOf(s) : chosen());
+  document.body.style.setProperty('--agent', JSON.stringify((s ? agentOf(s) : chosen()).name));
+  $('agent-name').textContent = (s ? agentOf(s) : chosen()).name;
+  $('agent').disabled = Boolean(s && !s.empty);
+  $('agent').title = s && !s.empty ? 'The agent of this session' : 'Choose the agent for this session';
   side.draw([...sessions.values()], s);
   env.draw(s);
   shells.sync();
@@ -350,21 +418,21 @@ const modelName = (c, hasEffort) => (hasEffort && !c.value.startsWith('fusion') 
 
 /** Menu model: empat model utama, lalu Effort dan semua model lain sebagai submenu. */
 function modelMenu(button, s, model, effort, change) {
-  const all = choices(model), start = startOptions(s.cwd).find((o) => o.id === 'model')?.currentValue;
+  const all = choices(model), start = startOptions(s.cwd, agentOf(s)).find((o) => o.id === 'model')?.currentValue;
   const find = (test) => all.filter(test);
   const top = [...new Set([
-    ...find((c) => c.value === start), ...find((c) => prices.get(c.value)?.free), ...agent.featured.flatMap((re) => find((c) => re.test(c.value)).slice(0, 1)), ...all,
+    ...find((c) => c.value === start), ...find((c) => priceOf(s, c.value)?.free), ...agentOf(s).featured.flatMap((re) => find((c) => re.test(c.value)).slice(0, 1)), ...all,
   ])].slice(0, 4);
   // Model yang sedang dipakai selalu terlihat di menu utama.
   const now = all.find((c) => c.value === model.currentValue);
   if (now && !top.includes(now)) top[top.length - 1] = now;
   const names = all.map((c) => modelName(c, effort));
   const item = (c) => {
-    const price = prices.get(c.value), short = modelName(c, effort);
+    const price = priceOf(s, c.value), short = modelName(c, effort);
     return { label: names.filter((n) => n === short).length > 1 ? c.name : short, hint: price && !price.free ? `${price.price} per 1M tokens` : c.description, checked: c === now, run: () => change(model, c.value), price };
   };
   menu(button, [
-    ...top.map((c, i) => { const x = item(c); return { ...x, key: String(i + 1), badges: [...(c.value === start ? ['Default'] : []), ...(x.price ? [x.price.free ? 'Free' : agent.paidBadge] : [])] }; }),
+    ...top.map((c, i) => { const x = item(c); return { ...x, key: String(i + 1), badges: [...(c.value === start ? ['Default'] : []), ...(x.price ? [x.price.free ? 'Free' : agentOf(s).paidBadge] : [])] }; }),
     '-',
     ...(effort ? [{ label: 'Effort', note: choices(effort).find((c) => c.value === effort.currentValue)?.name, sub: () => choices(effort).map((c, i) => ({ label: c.name, key: String(i + 1), checked: c.value === effort.currentValue, run: () => change(effort, c.value) })) }, '-'] : []),
     { label: 'More models', sub: () => all.filter((c) => !top.includes(c)).map((c) => { const x = item(c); return { ...x, note: x.price?.price }; }) },
@@ -389,7 +457,7 @@ function drawOptions(s) {
     const common = { type: 'button', disabled: !s.ready, title: `${o.name}: ${now?.name ?? ''}` };
     if (o.category === 'model') {
       const button = el('button', { ...common, className: 'model' }, now ? modelName(now, effort) : o.name);
-      if (prices.get(o.currentValue)?.free) button.append(el('small', { className: 'free', textContent: 'Free' }));
+      if (priceOf(s, o.currentValue)?.free) button.append(el('small', { className: 'free', textContent: 'Free' }));
       if (effort) button.append(el('span', { className: 'effort', textContent: choices(effort).find((c) => c.value === effort.currentValue)?.name ?? '' }));
       button.onclick = () => modelMenu(button, s, o, effort, change);
       return button;
@@ -397,19 +465,19 @@ function drawOptions(s) {
     if (o.category !== 'mode' && all.length === 2) {
       const other = all.find((c) => c.value !== o.currentValue);
       const model = list.find((x) => x.category === 'model')?.currentValue, on = now === all[1];
-      const cost = prices.get(`${model}-lightning`) ?? prices.get(`${model}-fast`), base = prices.get(model);
+      const cost = priceOf(s, `${model}-lightning`) ?? priceOf(s, `${model}-fast`), base = priceOf(s, model);
       const flip = async () => {
         // Kecepatan tinggi bisa membuat model gratis jadi berbayar.
-        if (!on && !cost?.free && !await confirmAction(`Turn on ${all[1].name}?`, `${base?.free ? 'This model is free at standard speed. ' : ''}${all[1].name} costs ${cost ? `${cost.price} per 1M tokens` : 'more'} and uses your ${agent.name} quota.`, 'Turn on', false)) return;
+        if (!on && !cost?.free && !await confirmAction(`Turn on ${all[1].name}?`, `${base?.free ? 'This model is free at standard speed. ' : ''}${all[1].name} costs ${cost ? `${cost.price} per 1M tokens` : 'more'} and uses your ${agentOf(s).name} quota.`, 'Turn on', false)) return;
         change(o, other.value);
       };
       const toggle = el('button', { ...common, className: 'switch', role: 'switch', ariaLabel: all[1].name, ariaChecked: String(on), onclick: flip });
       toggle.title = `${all[1].name}: ${on ? 'on' : 'off'}${cost ? ` (${cost.price} per 1M tokens)` : ''}`;
       return on ? el('span', { className: 'paid' }, all[1].name, toggle) : toggle;
     }
-    const button = el('button', { ...common, className: `${o.category ?? ''} ${o.currentValue === 'bypass' ? 'danger' : ''}`, textContent: now?.name ?? o.name });
+    const button = el('button', { ...common, className: `${o.category ?? ''} ${/^bypass/.test(o.currentValue) ? 'danger' : ''}`, textContent: now?.name ?? o.name });
     if (o.category === 'mode') button.prepend(icon('mode'));
-    button.onclick = () => menu(button, all.map((c, i) => ({ label: c.name, detail: c.description, key: String(i + 1), checked: c === now, danger: c.value === 'bypass', run: () => change(o, c.value) })));
+    button.onclick = () => menu(button, all.map((c, i) => ({ label: c.name, detail: c.description, key: String(i + 1), checked: c === now, danger: /^bypass/.test(c.value), run: () => change(o, c.value) })));
     return button;
   };
   $('mode').replaceChildren(...list.filter((o) => o.category === 'mode').map(control));
@@ -420,14 +488,14 @@ function drawOptions(s) {
 
 const STOP = {
   cancelled: 'Stopped.',
-  max_tokens: `${agent.name} stopped because it reached the token limit.`,
-  max_turn_requests: `${agent.name} stopped because it reached the step limit.`,
+  max_tokens: 'Stopped because the token limit was reached.',
+  max_turn_requests: 'Stopped because the step limit was reached.',
   refusal: 'The model declined this request.',
 };
 
 async function runLocal(s, name, text) {
   if (name === 'btw' && !text) { dock.open('side'); box.clear(); return; }
-  if (name !== 'usage') await prepare(s);
+  await prepare(s);
   if (name === 'add-dir') { box.clear(); return addFolder(s, text); }
   if (name !== 'usage' && s.empty) throw 'Send a message first.';
   box.clear();
@@ -469,7 +537,7 @@ function continues() { return store.get('auto-continue', true); }
 
 /** Perintah latar selesai sendiri: kabari agent, digabung dengan yang selesai hampir bersamaan. */
 function announce(s, task) {
-  if (!s.auto || !continues()) return;
+  if (agentOf(s).continuesAlone || !s.auto || !continues()) return;
   s.finished.push(task);
   clearTimeout(s.timer);
   s.timer = setTimeout(() => {
@@ -504,6 +572,7 @@ async function deliver(s, message) {
   } catch (error) {
     failed = String(error);
     s.auto = false;
+    if (/auth login/.test(failed)) { const agent = agentOf(s); accounts.delete(agent.id); talk.offer(s, `${agent.name} needs you to sign in.`, 'Sign in', () => signIn(agent)); }
     talk.note(s, String(error), 'error');
   }
   s.running--;
@@ -522,10 +591,10 @@ async function deliver(s, message) {
 function tellUser(s, reason, failed) {
   const name = s.title || 'Session';
   if (reason === 'cancelled') return;
-  if (failed) bell.needsUser(s, `${agent.name} stopped with an error`, failed);
+  if (failed) bell.needsUser(s, `${agentOf(s).name} stopped with an error`, failed);
   else if (STOP[reason]) bell.needsUser(s, name, STOP[reason]);
-  else if (asksUser(s.lastText)) bell.needsUser(s, `${agent.name} is asking you`, s.lastText.trim().split(/\n\s*\n/).pop());
-  else bell.finished(s, `${agent.name} finished`, name);
+  else if (asksUser(s.lastText)) bell.needsUser(s, `${agentOf(s).name} is asking you`, s.lastText.trim().split(/\n\s*\n/).pop());
+  else bell.finished(s, `${agentOf(s).name} finished`, name);
 }
 
 // ---- Kemampuan khusus Devin ----
@@ -541,7 +610,7 @@ function subview(cwd) {
 
 /** Menjalankan perintah Devin yang dijawab langsung tanpa model, tanpa menampilkannya di percakapan. */
 async function quiet(s, text) {
-  if (s.busy || s.capture) throw `Wait until ${agent.name} is done.`;
+  if (s.busy || s.capture) throw `Wait until ${agentOf(s).name} is done.`;
   s.capture = { text: '', meta: {} };
   try {
     await invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: false });
@@ -551,23 +620,36 @@ async function quiet(s, text) {
   } finally { s.capture = null; }
 }
 
+/** Devin mengubah folder lewat perintahnya sendiri; Claude hanya saat prosesnya dimulai. */
+async function setFolders(s, folders, before = s.folders) {
+  if (!agentOf(s).extras) await invoke('claude_folders', { session: s.id, folders });
+  else {
+    for (const path of folders.filter((x) => !before.includes(x))) { const { text } = await quiet(s, `/add-dir ${path}`); if (!/^Added/.test(text)) throw text || 'The folder could not be added.'; }
+    for (const path of before.filter((x) => !folders.includes(x))) await quiet(s, `/undo-add-dir ${path}`);
+  }
+  s.folders = folders;
+  refresh();
+}
+
 async function addFolder(s, typed) {
   const path = typed?.replace(/^"|"$/g, '') || await invoke('pick_folder');
   if (!path || path === s.cwd || s.folders.includes(path)) return;
-  return guard(async () => {
-    const { text } = await quiet(s, `/add-dir ${path}`);
-    if (!/^Added/.test(text)) throw text || 'The folder could not be added.';
-    s.folders = [...s.folders, path];
-    refresh();
-  });
+  return guard(() => setFolders(s, [...s.folders, path]));
 }
 
-function removeFolder(s, path) {
-  guard(async () => { await quiet(s, `/undo-add-dir ${path}`); s.folders = s.folders.filter((x) => x !== path); refresh(); });
+function removeFolder(s, path) { return guard(() => setFolders(s, s.folders.filter((x) => x !== path))); }
+
+/** Laporan untuk halaman Usage, dalam bentuk yang sama untuk kedua agent. */
+async function report1(s, name) {
+  if (agentOf(s).extras) return quiet(s, name);
+  const get = (subtype) => invoke('claude_control', { session: s.id, request: { subtype } });
+  if (name === '/context') return { text: '', meta: { 'cognition.ai/contextUsage': contextOf(await get('get_context_usage')) } };
+  return { text: '', meta: { 'cognition.ai/sessionStats': { requests: sessionOf(await get('get_usage')) } } };
 }
 
 /** Status langsung dari Devin kalau sudah tersambung; sebelum itu dari perintah CLI-nya. */
 async function listConnectors() {
+  if (current && !agentOf(current).extras) return current.ready ? connectorsOf(await invoke('claude_control', { session: current.id, request: { subtype: 'mcp_status' } })) : [];
   if (!current?.ready) return (await invoke('devin_info', { kind: 'connectors' }).then(parseConnectors)).map((c) => ({ ...c, off: [] }));
   const { servers } = await extra(current, 'mcp/listServers');
   return servers.map((c) => ({ name: c.serverId, enabled: !c.disabled, status: c.connectionStatus, source: c.sourcePath, off: c.disabledTools ?? [], detail: c.serverUrl ?? c.url ?? [c.command, ...(c.args ?? [])].filter(Boolean).join(' ') }));
@@ -576,7 +658,7 @@ async function listConnectors() {
 function fork(s, stepId) {
   return guard(async () => {
     if (!stepId) throw 'There is nothing to fork yet.';
-    if (s.busy) throw `Wait until ${agent.name} is done.`;
+    if (s.busy) throw `Wait until ${agentOf(s).name} is done.`;
     const { forkedSessionId } = await extra(s, 'revert/forkFromStep', { stepId });
     const made = session(forkedSessionId, s.cwd);
     Object.assign(made, { title: `${s.title} (fork)`, updatedAt: new Date().toISOString(), folders: [...s.folders] });
@@ -586,7 +668,7 @@ function fork(s, stepId) {
 
 async function revert(s, stepId, text) {
   guard(async () => {
-    if (s.busy) throw `Stop ${agent.name} before reverting.`;
+    if (s.busy) throw `Stop ${agentOf(s).name} before reverting.`;
     const plan = await extra(s, 'revert/preview', { stepId });
     const WHAT = { delete: 'Delete', restore: 'Restore', recreate: 'Bring back' };
     const lines = (title, items) => (items.length ? [el('div', { className: 'plan-list' }, el('small', { textContent: title }), ...items)] : []);
@@ -626,13 +708,13 @@ async function handOff(s) {
 async function kill(s, task) {
   task.stopping = true;
   refresh();
-  const stopIt = () => (task.kind === 'agent' ? extra(s, 'subagent/cancel', { agentId: task.id }) : invoke('kill_task', { session: s.id, task: task.id }));
+  const stopIt = () => (!agentOf(s).extras ? invoke('claude_control', { session: s.id, request: { subtype: 'stop_task', task_id: task.taskId ?? task.id } }) : task.kind === 'agent' ? extra(s, 'subagent/cancel', { agentId: task.id }) : invoke('kill_task', { session: s.id, task: task.id }));
   // Devin menjawab "ok" bahkan untuk perintah yang tidak dikenalnya, jadi yang dipercaya hanya kabar bahwa prosesnya keluar.
   await guard(async () => {
     try {
       await stopIt();
       for (let i = 0; i < 50 && task.end === null; i++) await new Promise((r) => setTimeout(r, 100));
-      if (task.end === null) throw `${agent.name} could not stop “${task.command}”. It is still running.`;
+      if (task.end === null) throw `${agentOf(s).name} could not stop “${task.command}”. It is still running.`;
     } finally { task.stopping = false; refresh(); }
   });
 }
@@ -675,7 +757,7 @@ await listen('update', ({ payload: { sessionId, update: u, _meta: about } }) => 
   if (helper) {
     helper.view ??= subview(s.cwd);
     // Selesai saat agent utama sudah diam berarti tidak ada yang menunggu hasilnya.
-    if (helper.end !== null && !s.loading && helper.background && !helper.stopping && !s.busy) announce(s, helper);
+    if (helper.end !== null && !s.loading && !agentOf(s).continuesAlone && helper.background && !helper.stopping && !s.busy) announce(s, helper);
     return refresh();
   }
   const owner = ownerOf(u);
@@ -711,7 +793,7 @@ await listen('update', ({ payload: { sessionId, update: u, _meta: about } }) => 
 
 await listen('permission', ({ payload: { id, params } }) => {
   const s = sessions.get(params.sessionId);
-  const reply = (option) => invoke('answer_permission', { id, option }).catch((e) => s && talk.note(s, String(e), 'error'));
+  const reply = (option, command = null) => invoke('answer_permission', { session: params.sessionId, id, option, command }).catch((e) => s && talk.note(s, String(e), 'error'));
   if (!s) return reply(null);
   const command = params.toolCall?._meta?.['cognition.ai/editableCommand'];
   const once = params.options.find((o) => o.kind === 'allow_once');
@@ -721,29 +803,50 @@ await listen('permission', ({ payload: { id, params } }) => {
     return reply(once.optionId);
   }
   talk.ask(s, id, params, reply, (text) => runEdited(s, text));
-  bell.needsUser(s, `${agent.name} needs your permission`, command ? `Run: ${command}` : s.title);
+  bell.needsUser(s, `${agentOf(s).name} needs your permission`, command ? `Run: ${command}` : s.title);
   refresh();
 });
 
 await listen('question', ({ payload: { id, params } }) => {
   const s = sessions.get(params.sessionId);
-  const reply = (answer) => invoke('answer_question', { id, answer }).catch((e) => s && talk.note(s, String(e), 'error'));
+  const reply = (answer) => invoke('answer_question', { session: params.sessionId, id, answer }).catch((e) => s && talk.note(s, String(e), 'error'));
   // Hanya formulir di dalam sesi yang bisa ditampilkan.
   if (!s || (params.mode ?? 'form') !== 'form') return reply({ action: 'cancel' });
   talk.question(s, id, params, reply);
-  bell.needsUser(s, `${agent.name} is asking you`, params.message || s.title);
+  bell.needsUser(s, `${agentOf(s).name} is asking you`, params.message || s.title);
   refresh();
 });
 
 let reading = null;
+/** Kabar khusus Claude. */
+function claudeNotice(s, name, params) {
+  if (name === 'turn') {
+    // Claude bisa memulai giliran sendiri, misalnya setelah tugas latarnya selesai.
+    if (params.running && !s.running) { s.alone = true; s.running++; s.lastText = ''; talk.begin(s); }
+    if (!params.running && s.alone) { s.alone = false; s.running--; if (!s.busy) { talk.finish(s); s.unread = s !== current; if (s === current) { changes.soon(); dock.reload(); } tellUser(s, 'end_turn', null); } }
+  }
+  if (name === 'context') s.usage = { used: params.used, size: s.window ?? 0 };
+  if (name === 'cost') { s.window = params.window ?? s.window; if (s.usage) s.usage.size = s.window ?? 0; }
+  if (name === 'mode' && s.options.find((o) => o.id === 'mode')?.currentValue !== params.mode) invoke('claude_mode_changed', { session: s.id, mode: params.mode });
+  if (name === 'rate_limit') { const text = limitText(params); if (text && s.limit !== text) talk.note(s, text, 'error'); s.limit = text; }
+  if (name === 'ask_canceled') s.asks.get(params.id)?.(null);
+  if (name === 'compacted') talk.note(s, 'The conversation was summarized to free up context.');
+  if (name === 'retry') talk.doing(s, `Trying again (${params.attempt} of ${params.max})`);
+  if (name === 'agent_task') { const a = s.agents.get(params.agent); if (a) Object.assign(a, { taskId: params.task, background: true }); }
+  refresh();
+}
+
 await listen('notice', ({ payload: { name, params } }) => {
+  if (name.startsWith('claude/')) { const s = sessions.get(params.sessionId); if (s) claudeNotice(s, name.slice(7), params); return; }
   if (name === 'revert/stepsUpdated') { const s = sessions.get(params.sessionId); if (s) { s.steps = params.steps; talk.mark(s); } return; }
   if (name === 'mcp/serversChanged') { clearTimeout(reading); reading = setTimeout(() => env.loadConnectors().then(() => env.draw(current)), 600); return; }
   if (params?.serverName && name !== 'mcp/authorizationPending') env.needsSignIn(params.serverName, name === 'mcp/authorizationRequired');
 });
 
-await listen('closed', () => {
+await listen('closed', ({ payload }) => {
   for (const s of sessions.values()) {
+    // Claude memakai satu proses per sesi; Devin satu untuk semuanya.
+    if (payload ? s.id !== payload : !agentOf(s).extras) continue;
     s.ready = false;
     for (const task of [...s.tasks.values(), ...s.agents.values()]) end(task);
     for (const answer of [...s.asks.values()]) answer(null);
@@ -809,6 +912,7 @@ $('new').onclick = () => startIn(folder());
 $('search').onclick = search;
 $('projects').onclick = () => folders($('projects'));
 $('folder').onclick = () => folders($('folder'));
+$('agent').onclick = () => menu($('agent'), Object.values(agents).map((x) => ({ label: x.name, checked: x === (current ? agentOf(current) : chosen()), run: () => { store.set('agent', x.id); startIn(folder(), x); } })));
 $('skills').onclick = () => openPage('skills');
 $('connectors').onclick = () => openPage('connectors');
 $('more').onclick = () => more($('more'));
@@ -824,9 +928,9 @@ $('share').onclick = () => {
   const s = current;
   menu($('share'), [
     { label: 'Copy transcript', icon: 'copy', run: () => navigator.clipboard.writeText(transcript(s)) },
-    { label: 'Share with your Devin team…', icon: 'share', run: async () => {
+    ...(!agentOf(s).extras ? [] : [{ label: 'Share with your Devin team…', icon: 'share', run: async () => {
       if (await confirmAction('Share this session?', 'Devin uploads the conversation and people in your Devin team can open it.', 'Share')) deliver(s, { text: '/share', blocks: [{ type: 'text', text: '/share' }] });
-    } }]);
+    } }])]);
 };
 $('attach').onclick = () => menu($('attach'), [
   { label: 'Add files or photos', icon: 'plus', run: async () => box.addPaths(await invoke('pick_files')) },
@@ -856,17 +960,9 @@ document.addEventListener('click', (e) => {
 // ---- Mulai ----
 
 focused = await appWindow.isFocused();
-document.body.style.setProperty('--agent', JSON.stringify(agent.name));
 setZoom(zoom);
 toggleSidebar(store.get('no-sidebar', false));
 panel(store.get('panel', 'environment'));
-invoke('devin_info', { kind: 'account' }).then((text) => {
-  const { name, email, plan } = parseAccount(text);
-  $('avatar').textContent = (name || 'D')[0].toUpperCase();
-  $('account-name').textContent = name || 'Not signed in';
-  $('account-plan').textContent = plan && `· ${plan}`;
-  $('account').onclick = () => menu($('account'), [{ label: 'Settings', icon: 'gear', run: openSettings }, { label: 'Open Devin account', hint: email, run: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) }]);
-}).catch(() => { $('account-name').textContent = 'Not signed in'; });
 env.loadConnectors().then(() => env.draw(current));
 invoke('devin_info', { kind: 'models' }).then((text) => { prices = parseModels(text); refresh(); }).catch(() => {});
 guard(loadList).then(refresh);

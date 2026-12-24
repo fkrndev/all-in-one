@@ -1,13 +1,12 @@
 // Tab "Side chat": pertanyaan sampingan yang memakai konteks percakapan tanpa masuk ke dalamnya.
 import { el } from './render.js';
 import { icon } from './icons.js';
-import { agent } from './agents.js';
 
 export function sideChat({ talk, view, send }) {
   const log = el('div', { className: 'side-log' }), field = el('textarea', { rows: 1, placeholder: 'Ask a side question', ariaLabel: 'Side question' });
   const form = el('form', { className: 'side-form' }, field, el('button', { type: 'submit', title: 'Ask', ariaLabel: 'Ask' }, icon('send')));
   const node = el('div', { className: 'side-chat' }, log, form);
-  const hint = el('p', { className: 'note', textContent: `${agent.name} answers from this conversation without interrupting its work. Nothing here is added to the main chat.` });
+  const hint = el('p', { className: 'note', textContent: `Devin answers from this conversation without interrupting its work. Nothing here is added to the main chat.` });
   let current = null;
 
   const bottom = () => { log.scrollTop = log.scrollHeight; };

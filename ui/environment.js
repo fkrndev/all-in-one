@@ -2,7 +2,7 @@
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { folderName } from './sidebar.js';
-import { agent } from './agents.js';
+import { agentOf } from './agents.js';
 import { category, elapsed } from './summary.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -26,7 +26,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     return r;
   };
   const auto = () => {
-    const r = row('send', 'Continue when finished', { title: `Tell ${agent.name} when a background command finishes, so it can continue on its own. Each time uses one turn.` });
+    const r = row('send', 'Continue when finished', { title: `Tell ${agentOf(last).name} when a background command finishes, so it can continue on its own. Each time uses one turn.` });
     r.append(el('button', { className: 'switch', role: 'switch', ariaLabel: 'Continue when finished', ariaChecked: String(continues()), onclick: () => { setContinues(!continues()); draw(last); } }));
     return r;
   };
@@ -51,11 +51,12 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
   function draw(s) {
     last = s;
     if (node.hidden || !s) return;
-    if (!instructions.has(s.cwd)) {
-      instructions.set(s.cwd, false);
-      invoke('has_instructions', { cwd: s.cwd }).then((yes) => { instructions.set(s.cwd, yes); draw(last); });
+    const agent = agentOf(s), notes = `${agent.id}|${s.cwd}`;
+    if (!instructions.has(notes)) {
+      instructions.set(notes, false);
+      invoke('has_instructions', { cwd: s.cwd, agent: agent.id }).then((yes) => { instructions.set(notes, yes); draw(last); });
     }
-    const files = outputs(s), has = instructions.get(s.cwd), changed = git?.files.length, isSaved = saved(s);
+    const files = outputs(s), has = instructions.get(notes), changed = git?.files.length, isSaved = saved(s);
     const tasks = [...s.agents.values(), ...s.tasks.values()], running = tasks.filter((t) => t.end === null), done = tasks.filter((t) => t.end !== null).reverse();
     const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
     const key = JSON.stringify([s.id, s.cwd, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues()]);
@@ -69,11 +70,11 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
       el('h2', { textContent: 'Environment' }), local,
       row('folder', folderName(s.cwd), { hint: `· ${parent}`, title: s.cwd, run: () => guard(() => invoke('reveal', { path: s.cwd })) }),
       ...s.folders.map((path) => row('folder', folderName(path), { title: path, action: 'Remove', disabled: s.busy, run: () => removeFolder(s, path) })),
-      row('plus', 'Add folder', { title: `Let ${agent.name} work in another folder too`, ...(s.busy || !s.ready ? {} : { run: () => addFolder(s) }) }),
+      row('plus', 'Add folder', { title: `Let ${agentOf(s).name} work in another folder too`, ...(s.busy || !s.ready ? {} : { run: () => addFolder(s) }) }),
       ...(git ? [row('branch', git.branch || 'Detached', { hint: changed ? `${changed} changed` : 'No changes', run: openChanges })] : []),
-      row('note', 'Instructions', { action: has ? 'Open' : 'Add', title: 'AGENTS.md in this folder', run: () => guard(async () => { await invoke('open_instructions', { cwd: s.cwd }); instructions.delete(s.cwd); draw(last); }) }),
-      row('memory', 'Memory', { title: 'Notes Devin reads in every project (global AGENTS.md)', run: () => guard(() => invoke('open_memory')) }),
-      row('monitor', 'Remote Control', { action: 'Hand off', disabled: s.empty || s.busy, title: 'Move this task to Devin Cloud, where you can follow it from any browser', run: () => handOff(s) }),
+      row('note', 'Instructions', { action: has ? 'Open' : 'Add', title: `${agent.instructions} in this folder`, run: () => guard(async () => { await invoke('open_instructions', { cwd: s.cwd, agent: agent.id }); instructions.delete(notes); draw(last); }) }),
+      row('memory', 'Memory', { title: `Notes ${agent.name} reads in every project (global ${agent.instructions})`, run: () => guard(() => invoke('open_memory', { agent: agent.id })) }),
+      ...(!agent.extras ? [] : [row('monitor', 'Remote Control', { action: 'Hand off', disabled: s.empty || s.busy, title: 'Move this task to Devin Cloud, where you can follow it from any browser', run: () => handOff(s) })]),
       el('hr'),
       el('button', { className: 'heading', onclick: openConnectors }, 'Connectors', icon('right'), el('small', { className: waiting ? 'warn' : '', textContent: waiting ? `${waiting} to reconnect` : connectors ? `${connectors.filter((c) => c.enabled).length} on` : '' })),
     ];
@@ -93,7 +94,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
       if (done.length) parts.push(row('stack', `${done.length} finished`, { run: () => { expanded.done = !expanded.done; draw(last); } }));
       if (expanded.done) parts.push(...done.slice(0, 50).map((t) => { const r = task(s, t, t.code ? `exit ${t.code}` : elapsed(t.end - t.start)); r.classList.add('done'); return r; }));
     }
-    if (tasks.length) parts.push(auto());
+    if (tasks.length && !agent.continuesAlone) parts.push(auto());
     const top = node.scrollTop;
     node.replaceChildren(...parts);
     node.scrollTop = top;

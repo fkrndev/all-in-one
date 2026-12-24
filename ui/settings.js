@@ -1,7 +1,6 @@
 // Halaman pengaturan.
 import { el } from './render.js';
 import { icon } from './icons.js';
-import { agent } from './agents.js';
 import { SOUNDS } from './sounds.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
@@ -21,7 +20,7 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
     return el('label', { className: 'tune' }, radio, el('span', { className: 'about' }, el('strong', { textContent: sound.name }), el('small', {}, `${sound.about} · `, el('a', { href: sound.page, title: 'Open on Pixabay', textContent: sound.by }))),
       el('button', { type: 'button', ariaLabel: `Play ${sound.name}`, onclick: (e) => { e.preventDefault(); preview(kind, sound.id); } }, icon('play'), 'Play'));
   }));
-  const urgent = group('urgent', `When ${agent.name} needs you · repeats`), done = group('done', 'When a task is finished · once');
+  const urgent = group('urgent', 'When an agent needs you · repeats'), done = group('done', 'When a task is finished · once');
   const volume = el('input', { type: 'range', min: 0.1, max: 1, step: 0.05, value: get('volume'), ariaLabel: 'Volume' });
   volume.onchange = () => { set('volume', Number(volume.value)); preview('done'); };
   const size = el('div', { className: 'stepper' }), showSize = () => size.replaceChildren(
@@ -34,12 +33,12 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
 
   return el('div', { className: 'page settings' }, el('h2', { textContent: 'Settings' }),
     el('h3', { textContent: 'Sound and notifications' }),
-    option('Alarm sound', `Rings when ${agent.name} needs you, and once when a task is finished.`, 'sound'),
+    option('Alarm sound', 'Rings when an agent needs you, and once when a task is finished.', 'sound'),
     urgent, done,
     item('Volume', 'Your Windows volume applies on top of this.', volume),
     option('Keep ringing when it is urgent', `Permission, questions and errors ring until you open All in One Code, for up to 5 minutes.`, 'repeat'),
     option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session.', 'toast'),
     el('h3', { textContent: 'General' }),
-    item('Continue when background commands finish', `Tells ${agent.name} the result so it can continue on its own. Each time uses one turn.`, toggle('Continue when background commands finish', continues, setContinues)),
+    item('Continue when background commands finish', 'Tells Devin the result so it can continue on its own. Each time uses one turn. Claude always does this.', toggle('Continue when background commands finish', continues, setContinues)),
     item('Interface size', 'You can also use Ctrl + and Ctrl −.', size));
 }

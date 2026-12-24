@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod claude_sessions;
 mod notify;
 mod terminal;
 mod workspace;
 
 use acp::{Agent, Client, Event};
+use claude_sessions::{Reply, Sessions, own};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -118,15 +120,70 @@ async fn list_sessions(app: AppHandle, devin: State<'_, Devin>) -> Result<Vec<Va
     Ok(all)
 }
 
+#[tauri::command]
+async fn list_claude_sessions(app: AppHandle, claude: State<'_, Sessions>) -> Answer {
+    claude.list(&app)
+}
+
+/// Perintah login resmi agent, untuk dijalankan pengguna di panel terminal. Aplikasi ini tidak ikut campur dalam login-nya.
+#[tauri::command]
+fn sign_in_command(agent: String) -> String {
+    let program = if agent == "claude" { claude_sessions::program() } else { program() };
+    format!("& '{}' auth login", program.display().to_string().replace('\'', "''"))
+}
+
+/// Menghentikan proses agent supaya akun yang baru dipakai saat ia dijalankan lagi.
+#[tauri::command]
+async fn restart_agent(devin: State<'_, Devin>, claude: State<'_, Sessions>, agent: String) -> Result<(), String> {
+    if agent == "claude" {
+        claude.close_all().await;
+    } else if let Some(agent) = devin.0.lock().await.take() {
+        agent.stop().await;
+    }
+    Ok(())
+}
+
+/// Akun Claude menurut CLI-nya sendiri; tidak pernah berisi token.
+#[tauri::command]
+async fn claude_account() -> Result<String, String> {
+    run(claude_sessions::program(), &["auth", "status"], 30).await
+}
+
+/// Permintaan kendali Claude yang dipakai tampilan.
+#[tauri::command]
+async fn claude_control(app: AppHandle, claude: State<'_, Sessions>, session: String, request: Value) -> Answer {
+    const ALLOWED: [&str; 6] = ["get_context_usage", "get_usage", "mcp_status", "mcp_toggle", "mcp_reconnect", "stop_task"];
+    let id = own(&session).ok_or("Not a Claude session")?;
+    if !request["subtype"].as_str().is_some_and(|name| ALLOWED.contains(&name)) {
+        return Err("Unknown request".into());
+    }
+    claude.control(&app, id, request).await
+}
+
+#[tauri::command]
+async fn claude_folders(app: AppHandle, claude: State<'_, Sessions>, session: String, folders: Vec<String>) -> Result<(), String> {
+    claude.set_folders(&app, own(&session).ok_or("Not a Claude session")?, folders).await
+}
+
+#[tauri::command]
+async fn claude_mode_changed(app: AppHandle, claude: State<'_, Sessions>, session: String, mode: String) -> Result<(), String> {
+    claude.mode_changed(&app, own(&session).ok_or("Not a Claude session")?, &mode).await;
+    Ok(())
+}
+
 /// Menjalankan satu perintah CLI Devin sampai selesai dan mengembalikan teksnya.
 async fn cli(args: &[&str], seconds: u64) -> Result<String, String> {
-    let mut command = tokio::process::Command::new(program());
+    run(program(), args, seconds).await
+}
+
+async fn run(program: PathBuf, args: &[&str], seconds: u64) -> Result<String, String> {
+    let mut command = tokio::process::Command::new(program);
     command.args(args).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let output = tokio::time::timeout(std::time::Duration::from_secs(seconds), command.output())
         .await
-        .map_err(|_| "Devin took too long to answer".to_owned())?
+        .map_err(|_| "The agent took too long to answer".to_owned())?
         .map_err(|e| e.to_string())?;
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
     if output.status.success() { Ok(text(&output.stdout)) } else { Err(text(&output.stderr)) }
@@ -165,28 +222,43 @@ async fn kill_task(app: AppHandle, devin: State<'_, Devin>, session: String, tas
 }
 
 #[tauri::command]
-async fn new_session(app: AppHandle, devin: State<'_, Devin>, cwd: String) -> Answer {
+async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, cwd: String, agent: String) -> Answer {
+    if agent == "claude" {
+        return claude.create(&app, &cwd).await;
+    }
     devin.request(&app, "session/new", json!({ "cwd": cwd, "mcpServers": [] })).await
 }
 
 #[tauri::command]
-async fn load_session(app: AppHandle, devin: State<'_, Devin>, session: String, cwd: String, folders: Vec<String>) -> Answer {
+async fn load_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, cwd: String, folders: Vec<String>) -> Answer {
+    if let Some(id) = own(&session) {
+        return claude.load(&app, id).await;
+    }
     let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": [], "additionalDirectories": folders });
     devin.request(&app, "session/load", params).await
 }
 
 #[tauri::command]
-async fn delete_session(app: AppHandle, devin: State<'_, Devin>, session: String) -> Answer {
+async fn delete_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String) -> Answer {
+    if let Some(id) = own(&session) {
+        return claude.delete(&app, id).await;
+    }
     devin.request(&app, "session/delete", json!({ "sessionId": session })).await
 }
 
 #[tauri::command]
-async fn rename_session(app: AppHandle, devin: State<'_, Devin>, session: String, title: String) -> Answer {
+async fn rename_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, title: String) -> Answer {
+    if let Some(id) = own(&session) {
+        return claude.rename(&app, id, &title).await;
+    }
     devin.request(&app, "_cognition.ai/session/rename", json!({ "sessionId": session, "title": title })).await
 }
 
 #[tauri::command]
-async fn set_option(app: AppHandle, devin: State<'_, Devin>, session: String, option: String, value: String) -> Answer {
+async fn set_option(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, option: String, value: String) -> Answer {
+    if let Some(id) = own(&session) {
+        return claude.set_option(&app, id, &option, &value).await;
+    }
     let params = json!({ "sessionId": session, "configId": option, "value": value });
     devin.request(&app, "session/set_config_option", params).await
 }
@@ -208,7 +280,10 @@ async fn devin_extra(app: AppHandle, devin: State<'_, Devin>, session: String, n
 
 /// Selesai saat giliran Devin selesai. `side` berarti obrolan samping yang tidak masuk percakapan utama.
 #[tauri::command]
-async fn prompt(app: AppHandle, devin: State<'_, Devin>, session: String, blocks: Vec<Value>, side: bool) -> Answer {
+async fn prompt(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, blocks: Vec<Value>, side: bool) -> Answer {
+    if let Some(id) = own(&session) {
+        return claude.prompt(&app, id, &blocks).await;
+    }
     let mut params = json!({ "sessionId": session, "prompt": blocks });
     if side {
         params["_meta"] = json!({ "cognition.ai/chain": "side" });
@@ -217,19 +292,28 @@ async fn prompt(app: AppHandle, devin: State<'_, Devin>, session: String, blocks
 }
 
 #[tauri::command]
-async fn cancel(devin: State<'_, Devin>, session: String) -> Result<(), String> {
+async fn cancel(devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String) -> Result<(), String> {
+    if let Some(id) = own(&session) {
+        return claude.interrupt(id).await;
+    }
     devin.running().await?.notify("session/cancel", json!({ "sessionId": session }));
     Ok(())
 }
 
 #[tauri::command]
-async fn answer_permission(devin: State<'_, Devin>, id: Value, option: Option<String>) -> Result<(), String> {
+async fn answer_permission(devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, id: Value, option: Option<String>, command: Option<String>) -> Result<(), String> {
+    if let Some(own) = own(&session) {
+        return claude.answer(own, id.as_str().unwrap_or_default(), Reply::Permission { option, command }).await;
+    }
     devin.running().await?.answer_permission(id, option);
     Ok(())
 }
 
 #[tauri::command]
-async fn answer_question(devin: State<'_, Devin>, id: Value, answer: Value) -> Result<(), String> {
+async fn answer_question(devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, id: Value, answer: Value) -> Result<(), String> {
+    if let Some(own) = own(&session) {
+        return claude.answer(own, id.as_str().unwrap_or_default(), Reply::Question(answer)).await;
+    }
     devin.running().await?.answer_question(id, answer);
     Ok(())
 }
@@ -239,10 +323,12 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Devin::default())
+        .manage(Sessions::default())
         .manage(terminal::Terminals::default())
         .manage(notify::Alarm::default())
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
+            list_claude_sessions, claude_account, sign_in_command, restart_agent, claude_control, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, sign_in_connector, kill_task,
@@ -254,6 +340,7 @@ fn main() {
             if let RunEvent::Exit = event {
                 app.state::<terminal::Terminals>().close_all();
                 tauri::async_runtime::block_on(async {
+                    app.state::<Sessions>().close_all().await;
                     if let Some(agent) = app.state::<Devin>().0.lock().await.take() {
                         agent.stop().await;
                     }

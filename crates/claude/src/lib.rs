@@ -1,0 +1,303 @@
+//! Menjalankan Claude Code CLI milik pengguna dalam mode `stream-json`, satu proses untuk setiap sesi.
+//! Login dan token sepenuhnya urusan CLI itu sendiri; crate ini tidak pernah menyentuhnya.
+
+pub mod store;
+pub mod translate;
+
+use acp::Event;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, oneshot};
+use translate::{Out, Translator};
+
+#[derive(Debug, Clone, Default)]
+pub struct Options {
+    /// UUID sesi. Dipakai untuk membuat sesi baru, atau melanjutkannya kalau `resume`.
+    pub id: String,
+    pub resume: bool,
+    pub cwd: PathBuf,
+    pub folders: Vec<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: Option<String>,
+}
+
+impl Options {
+    fn arguments(&self) -> Vec<OsString> {
+        let mut args: Vec<OsString> = [
+            "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--include-partial-messages", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
+            // Hanya membuka pilihannya; Bypass tetap mati sampai pengguna memilihnya.
+            "--allow-dangerously-skip-permissions",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        let mut pair = |flag: &str, value: &str| args.extend([flag.into(), value.into()]);
+        pair(if self.resume { "--resume" } else { "--session-id" }, &self.id);
+        for (flag, value) in [("--model", &self.model), ("--effort", &self.effort), ("--permission-mode", &self.mode)] {
+            if let Some(value) = value.as_deref().filter(|v| !v.is_empty() && *v != "default") {
+                pair(flag, value);
+            }
+        }
+        for folder in &self.folders {
+            pair("--add-dir", folder);
+        }
+        args
+    }
+}
+
+type Reply = Result<Value, String>;
+
+#[derive(Default)]
+struct State {
+    closed: bool,
+    next: u64,
+    controls: HashMap<String, oneshot::Sender<Reply>>,
+    turns: Vec<oneshot::Sender<Result<String, String>>>,
+    translator: Translator,
+}
+
+#[derive(Clone)]
+pub struct Client {
+    out: mpsc::UnboundedSender<Option<String>>,
+    state: Arc<Mutex<State>>,
+}
+
+const GONE: &str = "Claude stopped before answering";
+
+impl Client {
+    /// `on_event` menerima kejadian untuk tampilan, `on_record` bagian percakapan yang sudah utuh.
+    pub fn new(
+        session: &str,
+        reader: impl AsyncRead + Unpin + Send + 'static,
+        mut writer: impl AsyncWrite + Unpin + Send + 'static,
+        on_event: impl Fn(Event) + Send + 'static,
+        on_record: impl Fn(Value) + Send + 'static,
+    ) -> Self {
+        let (out, mut rx) = mpsc::unbounded_channel::<Option<String>>();
+        tokio::spawn(async move {
+            while let Some(Some(mut line)) = rx.recv().await {
+                line.push('\n');
+                if writer.write_all(line.as_bytes()).await.is_err() || writer.flush().await.is_err() {
+                    break;
+                }
+            }
+            let _ = writer.shutdown().await;
+        });
+        let state = State { translator: Translator::new(session), ..State::default() };
+        let client = Client { out, state: Arc::new(Mutex::new(state)) };
+        let this = client.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(reader);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                match reader.read_until(b'\n', &mut line).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                if let Ok(message) = serde_json::from_slice(&line) {
+                    this.receive(message, &on_event, &on_record);
+                }
+            }
+            on_event(Event::Closed);
+            let (controls, turns) = {
+                let mut state = this.state.lock().unwrap();
+                state.closed = true;
+                (std::mem::take(&mut state.controls), std::mem::take(&mut state.turns))
+            };
+            controls.into_values().for_each(|tx| drop(tx.send(Err(GONE.into()))));
+            turns.into_iter().for_each(|tx| drop(tx.send(Err(GONE.into()))));
+        });
+        client
+    }
+
+    fn receive(&self, mut message: Value, on_event: &impl Fn(Event), on_record: &impl Fn(Value)) {
+        if message["type"] == "control_response" {
+            let mut response = message["response"].take();
+            let waiter = response["request_id"].as_str().and_then(|id| self.state.lock().unwrap().controls.remove(id));
+            if let Some(tx) = waiter {
+                let _ = tx.send(if response["subtype"] == "error" {
+                    Err(response["error"].as_str().unwrap_or("Claude refused the request").to_owned())
+                } else {
+                    Ok(response["response"].take())
+                });
+            }
+            return;
+        }
+        let unknown = message["type"] == "control_request" && !matches!(message["request"]["subtype"].as_str(), Some("can_use_tool" | "elicitation"));
+        if unknown {
+            let id = message["request_id"].clone();
+            self.send(json!({ "type": "control_response", "response": { "subtype": "error", "request_id": id, "error": "Not supported" } }));
+            return;
+        }
+        let outs = self.state.lock().unwrap().translator.feed(message);
+        for out in outs {
+            match out {
+                Out::Event(event) => on_event(event),
+                Out::Record(update) => on_record(update),
+                Out::Done(result) => {
+                    let turns = std::mem::take(&mut self.state.lock().unwrap().turns);
+                    turns.into_iter().for_each(|tx| drop(tx.send(result.clone())));
+                }
+            }
+        }
+    }
+
+    fn send(&self, message: Value) {
+        let _ = self.out.send(Some(message.to_string()));
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.state.lock().unwrap().closed
+    }
+
+    /// Permintaan kendali, misalnya ganti model atau mode.
+    pub async fn control(&self, request: Value) -> Reply {
+        let (tx, rx) = oneshot::channel();
+        let id = {
+            let mut state = self.state.lock().unwrap();
+            if state.closed {
+                return Err(GONE.into());
+            }
+            state.next += 1;
+            let id = format!("aio-{}", state.next);
+            state.controls.insert(id.clone(), tx);
+            id
+        };
+        self.send(json!({ "type": "control_request", "request_id": id, "request": request }));
+        rx.await.unwrap_or_else(|_| Err(GONE.into()))
+    }
+
+    /// Mengirim pesan dan menunggu gilirannya selesai. Pesan di tengah giliran ikut selesai bersamanya.
+    pub async fn prompt(&self, content: Value) -> Result<String, String> {
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.closed {
+                return Err(GONE.into());
+            }
+            state.turns.push(tx);
+        }
+        self.send(json!({ "type": "user", "session_id": "", "parent_tool_use_id": null, "message": { "role": "user", "content": content } }));
+        rx.await.unwrap_or_else(|_| Err(GONE.into()))
+    }
+
+    pub async fn interrupt(&self) -> Result<(), String> {
+        self.state.lock().unwrap().translator.interrupted = true;
+        self.control(json!({ "subtype": "interrupt", "cancel_queued": true })).await.map(drop)
+    }
+
+    pub fn answer_permission(&self, id: &str, option: Option<&str>, command: Option<String>) {
+        let reply = self.state.lock().unwrap().translator.permission_reply(id, option, command);
+        self.answer(id, reply);
+    }
+
+    pub fn answer_question(&self, id: &str, answer: &Value) {
+        let reply = self.state.lock().unwrap().translator.question_reply(id, answer);
+        self.answer(id, reply);
+    }
+
+    fn answer(&self, id: &str, reply: Option<Value>) {
+        if let Some(reply) = reply {
+            self.send(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": id, "response": reply } }));
+        }
+    }
+}
+
+pub struct Claude {
+    pub client: Client,
+    /// Jawaban jabat tangan: daftar model, perintah, dan akun.
+    pub hello: Value,
+    child: tokio::sync::Mutex<Child>,
+}
+
+impl Claude {
+    pub async fn start(
+        program: PathBuf,
+        session: &str,
+        options: &Options,
+        on_event: impl Fn(Event) + Send + 'static,
+        on_record: impl Fn(Value) + Send + 'static,
+    ) -> Result<Self, String> {
+        let mut command = Command::new(&program);
+        command
+            .args(options.arguments())
+            .current_dir(&options.cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        // Kalau aplikasi ini dibuka dari dalam Claude Code, sesinya tidak boleh dikira bagian dari sesi itu.
+        if std::env::var_os("CLAUDECODE").is_some() {
+            for (name, _) in std::env::vars_os() {
+                let name = name.to_string_lossy().into_owned();
+                if name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR" {
+                    command.env_remove(name);
+                }
+            }
+        }
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let mut child = command.spawn().map_err(|e| format!("Could not start Claude Code ({}): {e}", program.display()))?;
+        let stdout = child.stdout.take().expect("stdout is piped");
+        let stdin = child.stdin.take().expect("stdin is piped");
+        let errors = tail(child.stderr.take().expect("stderr is piped"));
+        let client = Client::new(session, stdout, stdin, on_event, on_record);
+        let claude = Claude { client, hello: Value::Null, child: tokio::sync::Mutex::new(child) };
+
+        let hello = claude.client.control(json!({ "subtype": "initialize", "hooks": null }));
+        match tokio::time::timeout(Duration::from_secs(30), hello).await {
+            Ok(Ok(hello)) => Ok(Claude { hello, ..claude }),
+            Ok(Err(e)) => {
+                // Alasan sebenarnya, misalnya sesi tidak ditemukan, ditulis CLI-nya ke stderr.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let reason = errors.lock().unwrap().trim().to_owned();
+                Err(if reason.is_empty() { e } else { reason })
+            }
+            Err(_) => Err("Claude did not answer within 30 seconds".into()),
+        }
+    }
+
+    /// Menutup saluran, sehingga CLI-nya berhenti sendiri.
+    pub fn hang_up(&self) {
+        let _ = self.client.out.send(None);
+    }
+
+    /// Menunggu CLI-nya berhenti; dipaksa kalau terlalu lama.
+    pub async fn stop(&self) {
+        self.hang_up();
+        let mut child = self.child.lock().await;
+        if tokio::time::timeout(Duration::from_secs(3), child.wait()).await.is_err() {
+            let _ = child.kill().await;
+        }
+    }
+}
+
+/// Menyimpan baris-baris terakhir dari stderr, sambil terus membacanya supaya prosesnya tidak tertahan.
+fn tail(stderr: impl AsyncRead + Unpin + Send + 'static) -> Arc<Mutex<String>> {
+    let kept = Arc::new(Mutex::new(String::new()));
+    let into = kept.clone();
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let mut kept = into.lock().unwrap();
+            if kept.len() > 4000 {
+                kept.clear();
+            }
+            kept.push_str(&line);
+            kept.push('\n');
+        }
+    });
+    kept
+}
+
+#[cfg(test)]
+mod tests;

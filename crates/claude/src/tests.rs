@@ -1,0 +1,189 @@
+use super::*;
+use tokio::io::{DuplexStream, Lines, ReadHalf, WriteHalf, duplex, split};
+
+fn updates(outs: &[Out]) -> Vec<Value> {
+    outs.iter()
+        .filter_map(|o| match o {
+            Out::Event(Event::Update(params)) => Some(params["update"].clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn records(outs: &[Out]) -> Vec<Value> {
+    outs.iter()
+        .filter_map(|o| match o {
+            Out::Record(update) => Some(update.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn delta(text: &str) -> Value {
+    json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "content_block_delta", "delta": { "type": "text_delta", "text": text } } })
+}
+
+fn says(id: &str, parent: Option<&str>, content: Value) -> Value {
+    json!({ "type": "assistant", "parent_tool_use_id": parent, "message": { "id": id, "content": content } })
+}
+
+fn result_of(tool: &str, content: &str, extra: Value) -> Value {
+    json!({ "type": "user", "parent_tool_use_id": null, "tool_use_result": extra, "message": { "content": [{ "type": "tool_result", "tool_use_id": tool, "content": content }] } })
+}
+
+#[test]
+fn streamed_text_shows_once_but_is_recorded_whole() {
+    let mut t = Translator::new("s");
+    let mut outs = t.feed(json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_start", "message": { "id": "m1" } } }));
+    outs.extend(t.feed(delta("Ha")));
+    outs.extend(t.feed(delta("lo")));
+    outs.extend(t.feed(says("m1", None, json!([{ "type": "text", "text": "Halo" }]))));
+    let shown: Vec<_> = updates(&outs).iter().map(|u| u["content"]["text"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(shown, ["Ha", "lo"]);
+    assert_eq!(records(&outs)[0]["content"]["text"], "Halo");
+    // Tanpa aliran, pesan utuhnya yang ditampilkan.
+    let outs = t.feed(says("m2", None, json!([{ "type": "text", "text": "Utuh" }])));
+    assert_eq!(updates(&outs)[0]["content"]["text"], "Utuh");
+}
+
+#[test]
+fn an_edit_becomes_a_diff_of_the_whole_file() {
+    let mut t = Translator::new("s");
+    let call = t.feed(says("m", None, json!([{ "type": "tool_use", "id": "t1", "name": "Edit", "input": { "file_path": "D:\\a.js", "old_string": "1", "new_string": "2" } }])));
+    assert_eq!((&updates(&call)[0]["kind"], &updates(&call)[0]["content"][0]["oldText"]), (&json!("edit"), &json!("1")));
+    let done = updates(&t.feed(result_of("t1", "ok", json!({ "originalFile": "a = 1;\nb = 1;\n" }))));
+    assert_eq!(done[0]["status"], "completed");
+    assert_eq!(done[0]["content"][0]["newText"], "a = 2;\nb = 1;\n");
+}
+
+#[test]
+fn background_commands_stay_open_until_notified() {
+    let mut t = Translator::new("s");
+    t.feed(says("m", None, json!([{ "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "npm run dev", "run_in_background": true } }])));
+    let started = updates(&t.feed(result_of("t1", "running", json!({ "backgroundTaskId": "b1" }))));
+    assert_eq!(started[0]["status"], "in_progress");
+    assert_eq!(started[0]["_meta"]["cognition.ai/backgroundShellId"], "b1");
+    let ended = updates(&t.feed(json!({ "type": "system", "subtype": "task_notification", "task_id": "b1", "status": "failed", "summary": "exit 1" })));
+    assert_eq!((&ended[0]["toolCallId"], &ended[0]["_meta"]["terminal_exit"]["exit_code"]), (&json!("t1"), &json!(1)));
+}
+
+#[test]
+fn subagents_own_their_steps() {
+    let mut t = Translator::new("s");
+    let started = updates(&t.feed(says("m", None, json!([{ "type": "tool_use", "id": "a1", "name": "Agent", "input": { "description": "Count", "prompt": "Count files", "subagent_type": "Explore" } }]))));
+    assert_eq!(started[1]["_meta"]["cognition.ai/subagent_started"]["title"], "Count");
+    let inner = updates(&t.feed(says("m2", Some("a1"), json!([{ "type": "text", "text": "hi" }]))));
+    assert_eq!(inner[0]["_meta"]["cognition.ai/subagent_context"]["parentAgentId"], "a1");
+    let ended = updates(&t.feed(result_of("a1", "2 files", json!({}))));
+    assert_eq!(ended[1]["_meta"]["cognition.ai/subagent_completed"], json!({ "agentId": "a1", "success": true, "summary": "2 files" }));
+}
+
+#[test]
+fn tasks_follow_their_real_ids() {
+    let mut t = Translator::new("s");
+    t.feed(says("m", None, json!([{ "type": "tool_use", "id": "x", "name": "TaskCreate", "input": { "subject": "Tulis" } }])));
+    t.feed(result_of("x", "ok", json!({ "task": { "id": "7" } })));
+    let plan = updates(&t.feed(says("m", None, json!([{ "type": "tool_use", "id": "y", "name": "TaskUpdate", "input": { "taskId": "7", "status": "completed" } }]))));
+    assert_eq!(plan[0]["entries"], json!([{ "content": "Tulis", "status": "completed" }]));
+}
+
+#[test]
+fn permissions_can_change_the_command_or_remember_the_choice() {
+    let ask = |t: &mut Translator| {
+        t.feed(json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "t1", "input": { "command": "ls" },
+            "permission_suggestions": [{ "type": "addRules", "rules": [{ "toolName": "Bash", "ruleContent": "ls:*" }] }] } }))
+    };
+    let mut t = Translator::new("s");
+    let outs = ask(&mut t);
+    let Out::Event(Event::Permission { params, .. }) = &outs[0] else { panic!("{outs:?}") };
+    assert_eq!(params["toolCall"]["_meta"]["cognition.ai/editableCommand"], "ls");
+    assert_eq!(params["options"][1]["name"], "Allow and don't ask again: Bash(ls:*)");
+    assert_eq!(t.permission_reply("r1", Some("allow_once"), Some("ls -a".into())).unwrap(), json!({ "behavior": "allow", "updatedInput": { "command": "ls -a" } }));
+    assert!(t.permission_reply("r1", Some("allow_once"), None).is_none(), "answered twice");
+    ask(&mut t);
+    assert_eq!(t.permission_reply("r1", Some("allow_always"), None).unwrap()["updatedPermissions"][0]["type"], "addRules");
+    ask(&mut t);
+    assert_eq!(t.permission_reply("r1", None, None).unwrap()["interrupt"], true);
+}
+
+#[test]
+fn questions_accept_choices_and_own_answers() {
+    let mut t = Translator::new("s");
+    let input = json!({ "questions": [
+        { "question": "Which?", "header": "DB", "options": [{ "label": "A", "description": "a" }, { "label": "B", "description": "b" }], "multiSelect": false },
+        { "question": "More?", "header": "Extras", "options": [{ "label": "X", "description": "x" }, { "label": "Y", "description": "y" }], "multiSelect": true },
+    ] });
+    let outs = t.feed(json!({ "type": "control_request", "request_id": "q", "request": { "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": input } }));
+    let Out::Event(Event::Question { params, .. }) = &outs[0] else { panic!("{outs:?}") };
+    let fields: Vec<_> = params["requestedSchema"]["properties"].as_object().unwrap().keys().cloned().collect();
+    assert_eq!(fields, ["q0", "q0_other", "q1", "q1_other"]);
+    let reply = t.question_reply("q", &json!({ "action": "accept", "content": { "q0": "__other", "q0_other": "Mongo", "q1": ["X", "Y"] } })).unwrap();
+    assert_eq!(reply["updatedInput"]["answers"], json!({ "Which?": "Mongo", "More?": "X, Y" }));
+    assert_eq!(reply["updatedInput"]["questions"][0]["header"], "DB");
+}
+
+#[test]
+fn turns_end_with_a_reason() {
+    let end = |t: &mut Translator, message: Value| t.feed(message).into_iter().find_map(|o| if let Out::Done(r) = o { Some(r) } else { None });
+    let mut t = Translator::new("s");
+    assert_eq!(end(&mut t, json!({ "type": "result", "subtype": "success", "is_error": false, "result": "ok" })), Some(Ok("end_turn".into())));
+    assert_eq!(end(&mut t, json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Not logged in" })), Some(Err("Not logged in".into())));
+    assert_eq!(end(&mut t, json!({ "type": "result", "subtype": "error_during_execution", "errors": ["boom"] })), Some(Err("boom".into())));
+    assert_eq!(end(&mut t, json!({ "type": "result", "subtype": "success", "queued_turn_count": 1 })), None);
+    t.interrupted = true;
+    assert_eq!(end(&mut t, json!({ "type": "result", "subtype": "error_during_execution", "errors": [] })), Some(Ok("cancelled".into())));
+}
+
+struct Fake {
+    lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+    out: WriteHalf<DuplexStream>,
+}
+
+impl Fake {
+    async fn read(&mut self) -> Value {
+        serde_json::from_str(&self.lines.next_line().await.unwrap().expect("closed")).unwrap()
+    }
+    async fn write(&mut self, message: Value) {
+        self.out.write_all(format!("{message}\n").as_bytes()).await.unwrap();
+    }
+}
+
+fn connect() -> (Client, Fake) {
+    let (ours, theirs) = duplex(64);
+    let (reader, writer) = split(ours);
+    let client = Client::new("s", reader, writer, |_| {}, |_| {});
+    let (reader, out) = split(theirs);
+    (client, Fake { lines: BufReader::new(reader).lines(), out })
+}
+
+#[tokio::test]
+async fn controls_and_prompts_get_their_own_answers() {
+    let (client, mut fake) = connect();
+    let (mode, turn, ()) = tokio::join!(client.control(json!({ "subtype": "set_model" })), client.prompt("hi".into()), async {
+        let (a, b) = (fake.read().await, fake.read().await);
+        assert_eq!((&a["type"], &b["message"]["content"]), (&json!("control_request"), &json!("hi")));
+        fake.write(json!({ "type": "result", "subtype": "success" })).await;
+        fake.write(json!({ "type": "control_response", "response": { "subtype": "error", "request_id": a["request_id"], "error": "no" } })).await;
+    });
+    assert_eq!((mode, turn), (Err("no".into()), Ok("end_turn".into())));
+}
+
+#[tokio::test]
+async fn a_dead_process_fails_everything_waiting() {
+    let (client, mut fake) = connect();
+    let (turn, ()) = tokio::join!(client.prompt("hi".into()), async {
+        fake.read().await;
+        drop(fake);
+    });
+    assert!(turn.is_err() && client.is_closed());
+    assert!(client.control(json!({})).await.is_err());
+}
+
+#[test]
+fn arguments_only_carry_real_choices() {
+    let list = |o: &Options| o.arguments().iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
+    let new = list(&Options { id: "u".into(), model: Some("default".into()), folders: vec!["D:\\b c".into()], ..Options::default() });
+    assert!(new.contains("--session-id u") && !new.contains("--model") && new.ends_with("--add-dir D:\\b c"));
+    let old = list(&Options { id: "u".into(), resume: true, effort: Some("high".into()), mode: Some("plan".into()), ..Options::default() });
+    assert!(old.contains("--resume u") && old.contains("--effort high") && old.contains("--permission-mode plan"));
+}

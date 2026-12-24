@@ -1,9 +1,33 @@
-// Semua yang berbeda antar-agent ada di sini. Saat Claude disambungkan, tambahkan profilnya di berkas ini.
-export const agent = {
-  name: 'Devin',
-  // SWE-2.1 Max. Urutannya penting: Devin mengembalikan effort ke Medium setiap kali model dipasang.
-  defaults: [{ id: 'model', currentValue: 'swe-2-1-medium' }, { id: 'thought_level', currentValue: 'max' }],
-  // Mengisi menu utama setelah model bawaan dan model gratis; sisanya ada di "More models".
-  featured: [/^claude-opus-5-6/, /^claude-sonnet-5-6/, /^claude-fable-5-2/],
-  paidBadge: 'Uses quota',
+// Semua yang berbeda antar-agent ada di sini. Setiap sesi milik satu agent, dikenali dari awalan ID-nya.
+export const agents = {
+  devin: {
+    id: 'devin',
+    name: 'Devin',
+    // SWE-2.1 Max. Urutannya penting: Devin mengembalikan effort ke Medium setiap kali model dipasang.
+    defaults: [{ id: 'model', currentValue: 'swe-2-1-medium' }, { id: 'thought_level', currentValue: 'max' }],
+    startMode: 'accept-edits',
+    // Mengisi menu utama setelah model bawaan dan model gratis; sisanya ada di "More models".
+    featured: [/^claude-opus-5-6/, /^claude-sonnet-5-6/, /^claude-fable-5-2/],
+    paidBadge: 'Uses quota',
+    instructions: 'AGENTS.md',
+    // Fork, revert, obrolan samping, dan Devin Cloud hanya ada di Devin.
+    extras: true,
+    // Claude menerima perintah yang diubah dan melanjutkan sendiri setelah tugas latar; Devin tidak.
+    editsCommands: false,
+    continuesAlone: false,
+  },
+  claude: {
+    id: 'claude',
+    name: 'Claude',
+    defaults: [{ id: 'model', currentValue: 'default' }],
+    startMode: 'default',
+    featured: [/^fable$/, /^sonnet$/, /^haiku$/],
+    paidBadge: '',
+    instructions: 'CLAUDE.md',
+    extras: false,
+    editsCommands: true,
+    continuesAlone: true,
+  },
 };
+
+export const agentOf = (s) => (s?.id?.startsWith('claude:') ? agents.claude : agents.devin);

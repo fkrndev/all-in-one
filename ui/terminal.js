@@ -16,7 +16,7 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
   const tabs = el('div', { className: 'tabs', role: 'tablist' }), body = el('div', { className: 'screens' }), grip = el('div', { className: 'grip' });
   const button = (name, title, onclick) => el('button', { className: 'tool-button', title, ariaLabel: title, onclick }, icon(name));
   panel.append(grip, el('div', { className: 'terminal-bar' }, tabs,
-    button('plus', 'New terminal', () => guard(open)), el('span', { className: 'space' }),
+    button('plus', 'New terminal', () => guard(() => open())), el('span', { className: 'space' }),
     el('button', { textContent: 'Add to chat', title: 'Put the selected text, or the last lines, in your message', onclick: quote }),
     button('close', 'Hide terminal (Ctrl+`)', () => toggle(false))), body);
 
@@ -31,12 +31,12 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
     return { foreground: color, background: backgroundColor, cursor: color, cursorAccent: backgroundColor, selectionBackground: '#4a90d966' };
   }
 
-  async function open() {
+  async function open(command) {
     const cwd = folder();
     if (!cwd) return;
     const term = new Terminal({ fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace', fontSize: 14, scrollback: 5000, cursorBlink: true, theme: theme(), windowsPty: { backend: 'conpty' } });
     const fit = new FitAddon(), node = el('div', { className: 'screen' });
-    const t = { id: null, key: cwd.toLowerCase(), number: ++count, term, fit, node, ended: false, typed: '', sending: false };
+    const t = { id: null, key: cwd.toLowerCase(), number: ++count, term, fit, node, ended: false, typed: command ? `${command}\r` : '', sending: false };
     term.loadAddon(fit);
     body.append(node);
     all.push(t);
@@ -133,7 +133,7 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
   function sync() {
     const k = key();
     if (panel.hidden || !k) return;
-    if (!here().length) { lastKey = k; return guard(open); }
+    if (!here().length) { lastKey = k; return guard(() => open()); }
     if (k !== lastKey) { lastKey = k; draw(); }
     if (document.activeElement === document.body) now().term.focus();
   }
@@ -162,5 +162,14 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
   const setHeight = (value) => { panel.style.height = `${Math.max(120, Math.min(value, panel.parentNode.clientHeight * 0.75))}px`; };
   panel.style.height = `${Number(localStorage.getItem('terminal-height')) || 280}px`;
 
-  return { toggle, sync, ended };
+  /** Membuka tab baru yang langsung menjalankan satu perintah. */
+  function run(command) {
+    if (!folder()) return;
+    panel.hidden = false;
+    visible(true);
+    lastKey = key();
+    return guard(() => open(command));
+  }
+
+  return { toggle, sync, ended, run };
 }

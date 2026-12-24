@@ -1,0 +1,152 @@
+//! Catatan percakapan milik aplikasi. Format berkas sesi Claude sendiri bersifat internal dan bisa berubah
+//! kapan saja, jadi yang dibaca kembali hanya catatan ini. Isinya selalu ditambah, tidak pernah ditimpa.
+
+use serde_json::{Value, json};
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone)]
+pub struct Store(PathBuf);
+
+type Outcome<T> = Result<T, String>;
+
+fn text(e: impl std::fmt::Display) -> String {
+    format!("Could not use the saved conversation: {e}")
+}
+
+/// ID sesi dipakai sebagai nama berkas, jadi hanya huruf, angka, dan tanda hubung.
+fn checked(id: &str) -> Outcome<&str> {
+    if !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') { Ok(id) } else { Err(format!("Invalid session: {id}")) }
+}
+
+impl Store {
+    pub fn open(folder: impl Into<PathBuf>) -> Outcome<Self> {
+        let folder = folder.into();
+        fs::create_dir_all(&folder).map_err(text)?;
+        Ok(Self(folder))
+    }
+
+    fn file(&self, id: &str, extension: &str) -> Outcome<PathBuf> {
+        Ok(self.0.join(format!("{}.{extension}", checked(id)?)))
+    }
+
+    /// Keterangan semua sesi. Berkas yang rusak dilewati, bukan menggagalkan semuanya.
+    pub fn list(&self) -> Vec<Value> {
+        let Ok(entries) = fs::read_dir(&self.0) else { return Vec::new() };
+        entries
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .filter_map(|e| serde_json::from_slice(&fs::read(e.path()).ok()?).ok())
+            .filter(|about: &Value| about["id"].is_string())
+            .collect()
+    }
+
+    pub fn about(&self, id: &str) -> Outcome<Value> {
+        let data = fs::read(self.file(id, "json")?).map_err(|_| "Session not found".to_owned())?;
+        serde_json::from_slice(&data).map_err(text)
+    }
+
+    /// Mengganti keterangan sesi. Ditulis ke berkas sementara dulu, supaya tidak rusak kalau terputus di tengah.
+    pub fn describe(&self, id: &str, mut about: Value) -> Outcome<()> {
+        about["id"] = id.into();
+        about["updatedAt"] = now().into();
+        write_whole(&self.file(id, "json")?, &serde_json::to_vec_pretty(&about).map_err(text)?).map_err(text)
+    }
+
+    pub fn append(&self, id: &str, update: &Value) -> Outcome<()> {
+        let line = json!({ "at": now(), "update": update });
+        let mut file = OpenOptions::new().create(true).append(true).open(self.file(id, "jsonl")?).map_err(text)?;
+        file.write_all(format!("{line}\n").as_bytes()).map_err(text)
+    }
+
+    /// Semua bagian percakapan, dari yang terlama. Baris terakhir bisa terpotong kalau komputer mati mendadak.
+    pub fn read(&self, id: &str) -> Outcome<Vec<Value>> {
+        let Ok(file) = File::open(self.file(id, "jsonl")?) else { return Ok(Vec::new()) };
+        Ok(BufReader::new(file)
+            .lines()
+            .map_while(Result::ok)
+            .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
+            .map(|mut line| line["update"].take())
+            .collect())
+    }
+
+    pub fn delete(&self, id: &str) -> Outcome<()> {
+        for extension in ["jsonl", "json"] {
+            match fs::remove_file(self.file(id, extension)?) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(text(e)),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+fn write_whole(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let draft = path.with_extension("tmp");
+    let mut file = File::create(&draft)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    fs::rename(draft, path)
+}
+
+/// Waktu UTC dalam bentuk ISO 8601, supaya bisa diurutkan bersama waktu dari Devin.
+pub fn now() -> String {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    iso(since.as_secs(), since.subsec_millis())
+}
+
+fn iso(seconds: u64, millis: u32) -> String {
+    let (days, rest) = ((seconds / 86_400) as i64, seconds % 86_400);
+    // Algoritma "civil from days" dari Howard Hinnant.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z", rest / 3600, rest / 60 % 60, rest % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_are_iso() {
+        assert_eq!(iso(0, 0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso(951_782_400, 5), "2000-02-29T00:00:00.005Z");
+        assert_eq!(iso(1_798_070_399, 999), "2026-12-23T23:59:59.999Z");
+    }
+
+    #[test]
+    fn conversations_survive_and_damage_is_skipped() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path().join("sessions")).unwrap();
+        store.describe("a-1", json!({ "title": "Satu", "cwd": "D:\\x" })).unwrap();
+        store.append("a-1", &json!({ "n": 1 })).unwrap();
+        store.append("a-1", &json!({ "n": 2 })).unwrap();
+        let path = store.file("a-1", "jsonl").unwrap();
+        OpenOptions::new().append(true).open(&path).unwrap().write_all(b"{\"at\":\"x\",\"upd").unwrap();
+        fs::write(folder.path().join("sessions/rusak.json"), "{").unwrap();
+
+        assert_eq!(store.read("a-1").unwrap(), [json!({ "n": 1 }), json!({ "n": 2 })]);
+        assert_eq!(store.list().len(), 1);
+        assert_eq!(store.about("a-1").unwrap()["title"], "Satu");
+        store.delete("a-1").unwrap();
+        assert!(store.list().is_empty() && store.about("a-1").is_err());
+        assert!(store.read("a-1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn ids_cannot_point_outside_the_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        for bad in ["", "..", "a/b", "a\\b", "C:x"] {
+            assert!(store.append(bad, &json!({})).is_err(), "{bad}");
+        }
+    }
+}

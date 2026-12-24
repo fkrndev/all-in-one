@@ -2,13 +2,24 @@
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu } from './ui.js';
+import { agents, agentOf } from './agents.js';
 
 const LIMIT = 10;
 export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-export function sidebar({ node, select, create, rename, remove }) {
+export function sidebar({ node, filter, select, create, rename, remove }) {
   const opened = new Set(JSON.parse(localStorage.getItem('opened') ?? '[]')), full = new Set();
-  let shown = '';
+  let shown = '', only = localStorage.getItem('only') ?? 'all', last = '';
+
+  /** Tombol All / Devin / Claude di atas daftar. */
+  function choose(id, redraw) {
+    only = id;
+    localStorage.setItem('only', id);
+    redraw();
+  }
+  function drawFilter(redraw) {
+    filter.replaceChildren(...[{ id: 'all', name: 'All' }, ...Object.values(agents)].map((a) => el('button', { type: 'button', textContent: a.name, ariaPressed: String(a.id === only), onclick: () => choose(a.id, redraw) })));
+  }
 
   const state = (s) => (s.asks.size ? 'asks' : s.busy ? 'busy' : s.unread ? 'unread' : '');
   const TITLE = { asks: 'Waiting for your permission', busy: 'Working', unread: 'Finished' };
@@ -20,9 +31,13 @@ export function sidebar({ node, select, create, rename, remove }) {
   }
 
   function draw(sessions, current) {
+    // Sesi yang baru dibuka tidak boleh tersembunyi oleh filter yang masih menyala.
+    const now = current && !current.empty ? current.id : '';
+    if (now && now !== last && only !== 'all' && agentOf(current).id !== only) { only = 'all'; localStorage.setItem('only', only); }
+    last = now;
     const groups = new Map();
     for (const s of sessions) {
-      if (s.empty) continue;
+      if (s.empty || (only !== 'all' && agentOf(s).id !== only)) continue;
       const key = s.cwd.toLowerCase();
       if (!groups.has(key)) groups.set(key, { key, cwd: s.cwd, list: [] });
       groups.get(key).list.push(s);
@@ -30,10 +45,12 @@ export function sidebar({ node, select, create, rename, remove }) {
     const sorted = [...groups.values()].sort((a, b) => folderName(a.cwd).localeCompare(folderName(b.cwd), undefined, { sensitivity: 'base' }));
     for (const g of sorted) g.list.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
     // Digambar ulang hanya saat isinya berubah, supaya menu yang terbuka tidak kehilangan jangkarnya.
-    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s)])]), current?.id]);
+    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s)])]), current?.id, only]);
     if (key === shown) return;
     shown = key;
     const redraw = () => draw(sessions, current);
+    drawFilter(redraw);
+    if (!sorted.length && only !== 'all') return node.replaceChildren(el('p', { className: 'none', textContent: `No ${agents[only].name} sessions yet.` }));
     node.replaceChildren(...sorted.map((g) => {
       const open = opened.has(g.key), rows = open ? (full.has(g.key) ? g.list : g.list.slice(0, LIMIT)) : [];
       const worst = ['asks', 'busy', 'unread'].find((k) => g.list.some((s) => state(s) === k));
@@ -44,7 +61,7 @@ export function sidebar({ node, select, create, rename, remove }) {
       const list = el('ul', {}, ...rows.map((s) => {
         const more = el('button', { className: 'act', title: 'More', ariaLabel: 'More' }, icon('more'));
         more.onclick = () => menu(more, [{ label: 'Rename', run: () => rename(s) }, { label: 'Delete', danger: true, run: () => remove(s) }]);
-        return el('li', { className: s === current ? 'current' : '' }, el('button', { className: 'open', textContent: s.title || 'New session', title: s.title, onclick: () => select(s) }), ...dot(state(s)), more);
+        return el('li', { className: s === current ? 'current' : '' }, el('button', { className: 'open', textContent: s.title || 'New session', title: s.title, onclick: () => select(s) }), el('small', { className: `who ${agentOf(s).id}`, textContent: agentOf(s).name }), ...dot(state(s)), more);
       }));
       if (rows.length < g.list.length && open) list.append(el('li', {}, el('button', { className: 'open dim', textContent: `Show ${g.list.length - rows.length} more`, onclick: () => { full.add(g.key); redraw(); } })));
       return el('section', {}, head, list);

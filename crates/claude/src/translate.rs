@@ -1,0 +1,582 @@
+//! Menerjemahkan pesan `stream-json` Claude Code menjadi bentuk yang sama dengan agent ACP,
+//! supaya tampilan tidak perlu tahu agent mana yang sedang bekerja. Tidak ada proses atau berkas di sini.
+
+use acp::Event;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+/// Keluaran alat yang lebih panjang dari ini dipotong, karena tampilan hanya perlu ujungnya.
+const MAX_OUTPUT: usize = 60_000;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Out {
+    Event(Event),
+    /// Bagian percakapan yang sudah utuh, untuk disimpan di catatan aplikasi.
+    Record(Value),
+    /// Giliran selesai: alasan berhenti, atau pesan galat.
+    Done(Result<String, String>),
+}
+
+/// Izin atau pertanyaan yang belum dijawab.
+enum Ask {
+    Tool { input: Value, suggestions: Value },
+    Question { input: Value },
+    Form,
+}
+
+#[derive(Default)]
+pub struct Translator {
+    session: String,
+    asks: HashMap<String, Ask>,
+    /// Pesan yang teksnya sudah dialirkan sedikit demi sedikit, supaya tidak tampil dua kali.
+    streamed: HashSet<String>,
+    message: String,
+    /// `tool_use` yang belum selesai: nama dan masukannya.
+    tools: HashMap<String, (String, Value)>,
+    /// Tugas latar: ID tugas ke ID `tool_use`-nya, dan apakah itu subagent.
+    tasks: HashMap<String, (String, bool)>,
+    todos: Vec<(String, Value)>,
+    running: bool,
+    pub interrupted: bool,
+}
+
+impl Translator {
+    pub fn new(session: impl Into<String>) -> Self {
+        Self { session: session.into(), ..Self::default() }
+    }
+
+    fn update(&self, update: Value) -> Out {
+        Out::Event(Event::Update(json!({ "sessionId": self.session, "update": update })))
+    }
+
+    fn notice(&self, name: &str, mut params: Value) -> Out {
+        params["sessionId"] = self.session.clone().into();
+        Out::Event(Event::Notice { name: name.to_owned(), params })
+    }
+
+    /// Tampil sekarang dan masuk catatan.
+    fn both(&self, out: &mut Vec<Out>, update: Value) {
+        out.push(self.update(update.clone()));
+        out.push(Out::Record(update));
+    }
+
+    pub fn feed(&mut self, message: Value) -> Vec<Out> {
+        let mut out = Vec::new();
+        match message["type"].as_str().unwrap_or_default() {
+            "stream_event" => self.stream(&message, &mut out),
+            "assistant" => self.assistant(&message, &mut out),
+            "user" => self.results(&message, &mut out),
+            "system" => self.system(&message, &mut out),
+            "result" => self.result(&message, &mut out),
+            "rate_limit_event" => out.push(self.notice("rate_limit", message["rate_limit_info"].clone())),
+            "control_request" => self.request(&message, &mut out),
+            "control_cancel_request" => {
+                if let Some(id) = message["request_id"].as_str().filter(|id| self.asks.remove(*id).is_some()) {
+                    out.push(self.notice("ask_canceled", json!({ "id": id })));
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// Claude bisa memulai giliran sendiri, misalnya saat tugas latarnya selesai.
+    fn begin(&mut self, out: &mut Vec<Out>) {
+        if !self.running {
+            self.running = true;
+            out.push(self.notice("turn", json!({ "running": true })));
+        }
+    }
+
+    fn stream(&mut self, message: &Value, out: &mut Vec<Out>) {
+        if !message["parent_tool_use_id"].is_null() {
+            return;
+        }
+        let event = &message["event"];
+        match event["type"].as_str().unwrap_or_default() {
+            "message_start" => {
+                self.message = event["message"]["id"].as_str().unwrap_or_default().to_owned();
+                self.begin(out);
+            }
+            "content_block_delta" => {
+                let delta = &event["delta"];
+                let (kind, text) = match delta["type"].as_str() {
+                    Some("text_delta") => ("agent_message_chunk", &delta["text"]),
+                    Some("thinking_delta") => ("agent_thought_chunk", &delta["thinking"]),
+                    _ => return,
+                };
+                if text.as_str().is_some_and(|text| !text.is_empty()) {
+                    self.streamed.insert(self.message.clone());
+                    out.push(self.update(chunk(kind, text)));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn assistant(&mut self, message: &Value, out: &mut Vec<Out>) {
+        let parent = message["parent_tool_use_id"].as_str().map(str::to_owned);
+        if parent.is_none() {
+            self.begin(out);
+            self.context(&message["message"], out);
+        }
+        let seen = parent.is_none() && message["message"]["id"].as_str().is_some_and(|id| self.streamed.contains(id));
+        for block in message["message"]["content"].as_array().into_iter().flatten() {
+            let (kind, text) = match block["type"].as_str() {
+                Some("text") => ("agent_message_chunk", &block["text"]),
+                Some("thinking") => ("agent_thought_chunk", &block["thinking"]),
+                Some("tool_use") => {
+                    self.tool(block, parent.as_deref(), out);
+                    continue;
+                }
+                _ => continue,
+            };
+            if text.as_str().is_none_or(str::is_empty) {
+                continue;
+            }
+            let update = owned(chunk(kind, text), parent.as_deref());
+            if !seen {
+                out.push(self.update(update.clone()));
+            }
+            out.push(Out::Record(update));
+        }
+    }
+
+    /// Konteks yang terpakai, dari pemakaian token pesan terakhir.
+    fn context(&self, message: &Value, out: &mut Vec<Out>) {
+        let count = |key: &str| message["usage"][key].as_u64().unwrap_or_default();
+        let used = count("input_tokens") + count("cache_read_input_tokens") + count("cache_creation_input_tokens") + count("output_tokens");
+        if used > 0 {
+            out.push(self.notice("context", json!({ "used": used })));
+        }
+    }
+
+    fn tool(&mut self, block: &Value, parent: Option<&str>, out: &mut Vec<Out>) {
+        let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else { return };
+        let input = &block["input"];
+        self.tools.insert(id.to_owned(), (name.to_owned(), input.clone()));
+        if let Some(plan) = self.plan(id, name, input) {
+            if parent.is_none() {
+                self.both(out, plan);
+            }
+            return;
+        }
+        // Pertanyaannya tampil sebagai kartu, jadi tidak perlu baris langkah.
+        if name == "AskUserQuestion" {
+            return;
+        }
+        let mut call = describe(name, input);
+        call["sessionUpdate"] = "tool_call".into();
+        call["toolCallId"] = id.into();
+        self.both(out, owned(call, parent));
+        if is_agent(name) {
+            let started = json!({
+                "agentId": id,
+                "title": input["description"].as_str().unwrap_or("Subagent"),
+                "task": input["prompt"],
+                "profile": input["subagent_type"],
+                "model": input["model"],
+                "isBackground": input["run_in_background"] == true,
+            });
+            self.both(out, owned(marker(id, "in_progress", "subagent_started", started), parent));
+        }
+    }
+
+    /// Daftar tugas Claude, baik yang ditulis utuh maupun satu per satu.
+    fn plan(&mut self, id: &str, name: &str, input: &Value) -> Option<Value> {
+        match name {
+            "TodoWrite" => {
+                self.todos = input["todos"].as_array()?.iter().map(|t| (String::new(), entry(&t["content"], &t["status"]))).collect();
+            }
+            // ID tugasnya baru diketahui dari hasil alatnya; sebelum itu dipakai ID `tool_use`.
+            "TaskCreate" => self.todos.push((id.to_owned(), entry(&input["subject"], &"pending".into()))),
+            "TaskUpdate" => {
+                let task = text_of(&input["taskId"]);
+                let at = self.todos.iter().position(|(key, _)| *key == task)?;
+                if input["status"] == "deleted" {
+                    self.todos.remove(at);
+                } else {
+                    if input["status"].is_string() {
+                        self.todos[at].1["status"] = input["status"].clone();
+                    }
+                    if input["subject"].is_string() {
+                        self.todos[at].1["content"] = input["subject"].clone();
+                    }
+                }
+            }
+            "TaskList" | "TaskGet" => {}
+            _ => return None,
+        }
+        let entries: Vec<_> = self.todos.iter().map(|(_, entry)| entry.clone()).collect();
+        Some(json!({ "sessionUpdate": "plan", "entries": entries }))
+    }
+
+    /// Hasil alat datang sebagai pesan `user`.
+    fn results(&mut self, message: &Value, out: &mut Vec<Out>) {
+        let parent = message["parent_tool_use_id"].as_str();
+        let extra = &message["tool_use_result"];
+        for block in message["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
+            let Some(id) = block["tool_use_id"].as_str() else { continue };
+            let Some((name, input)) = self.tools.remove(id) else { continue };
+            let failed = block["is_error"] == true;
+            if name == "TaskCreate" {
+                let task = text_of(&extra["task"]["id"]);
+                if let Some(todo) = self.todos.iter_mut().find(|(key, _)| key == id && !task.is_empty()) {
+                    todo.0 = task;
+                }
+            }
+            if matches!(name.as_str(), "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" | "AskUserQuestion") {
+                continue;
+            }
+            let text = output(&block["content"]);
+            // Perintah yang dipindah ke latar belum selesai; akhirnya datang lewat `task_notification`.
+            let background = extra["backgroundTaskId"].as_str();
+            if let Some(task) = background {
+                self.tasks.insert(task.to_owned(), (id.to_owned(), false));
+                let meta = json!({
+                    "cognition.ai/background": true,
+                    "cognition.ai/backgroundShellId": task,
+                    "cognition.ai/backgroundCommand": input["command"],
+                });
+                self.both(out, owned(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "in_progress", "_meta": meta }), parent));
+                continue;
+            }
+            let mut update = json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": if failed { "failed" } else { "completed" } });
+            if let Some(diff) = (!failed).then(|| full_diff(&name, &input, extra)).flatten() {
+                update["content"] = json!([diff]);
+            } else if !matches!(name.as_str(), "Edit" | "Write" | "MultiEdit" | "NotebookEdit") || failed {
+                update["content"] = json!([{ "type": "content", "content": { "type": "text", "text": text } }]);
+            }
+            self.both(out, owned(update, parent));
+            let launched = extra["status"] == "async_launched" || extra["isAsync"] == true;
+            if is_agent(&name) {
+                if launched {
+                    let task = extra["agentId"].as_str().or(extra["taskId"].as_str()).unwrap_or(id);
+                    self.tasks.insert(task.to_owned(), (id.to_owned(), true));
+                    out.push(self.notice("agent_task", json!({ "agent": id, "task": task })));
+                } else {
+                    let summary = json!({ "agentId": id, "success": !failed, "summary": text });
+                    self.both(out, owned(marker(id, "completed", "subagent_completed", summary), parent));
+                }
+            }
+        }
+    }
+
+    fn system(&mut self, message: &Value, out: &mut Vec<Out>) {
+        match message["subtype"].as_str().unwrap_or_default() {
+            "status" => {
+                if let Some(mode) = message["permissionMode"].as_str() {
+                    out.push(self.notice("mode", json!({ "mode": mode })));
+                }
+            }
+            "session_state_changed" => {
+                if message["state"] == "running" {
+                    self.begin(out);
+                }
+            }
+            "task_started" => {
+                if let (Some(task), Some(tool)) = (message["task_id"].as_str(), message["tool_use_id"].as_str()) {
+                    self.tasks.insert(task.to_owned(), (tool.to_owned(), message["task_type"] == "local_agent"));
+                }
+            }
+            "task_notification" => {
+                let Some((tool, agent)) = message["task_id"].as_str().and_then(|id| self.tasks.remove(id)) else { return };
+                let good = message["status"] == "completed";
+                let update = if agent {
+                    marker(&tool, "completed", "subagent_completed", json!({ "agentId": tool, "success": good, "summary": message["summary"] }))
+                } else {
+                    json!({
+                        "sessionUpdate": "tool_call_update", "toolCallId": tool, "status": if good { "completed" } else { "failed" },
+                        "content": [{ "type": "content", "content": { "type": "text", "text": message["summary"] } }],
+                        "_meta": { "terminal_exit": { "exit_code": if good { 0 } else { 1 } } },
+                    })
+                };
+                self.both(out, update);
+            }
+            "local_command_output" => self.both(out, chunk("agent_message_chunk", &message["content"])),
+            "compact_boundary" => out.push(self.notice("compacted", json!({}))),
+            "api_retry" => out.push(self.notice("retry", json!({ "attempt": message["attempt"], "max": message["max_retries"], "error": message["error"] }))),
+            _ => {}
+        }
+    }
+
+    fn result(&mut self, message: &Value, out: &mut Vec<Out>) {
+        // Pesan susulan yang masih mengantre akan dijawab di giliran berikutnya.
+        if message["queued_turn_count"].as_u64().unwrap_or_default() > 0 {
+            return;
+        }
+        let window = message["modelUsage"].as_object().into_iter().flatten().filter_map(|(_, m)| m["contextWindow"].as_u64()).max();
+        out.push(self.notice("cost", json!({ "total": message["total_cost_usd"], "window": window })));
+        self.running = false;
+        self.streamed.clear();
+        let stopped = std::mem::take(&mut self.interrupted);
+        out.push(self.notice("turn", json!({ "running": false })));
+        let failed = message["is_error"] == true || message["subtype"] != "success";
+        out.push(Out::Done(if stopped {
+            Ok("cancelled".into())
+        } else if message["subtype"] == "error_max_turns" {
+            Ok("max_turn_requests".into())
+        } else if failed {
+            let errors: Vec<_> = message["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let text = message["result"].as_str().filter(|t| !t.is_empty()).map(str::to_owned).unwrap_or_else(|| errors.join("\n"));
+            Err(if text.is_empty() { "Claude stopped with an error".into() } else { text })
+        } else if message["stop_reason"] == "refusal" {
+            Ok("refusal".into())
+        } else {
+            Ok("end_turn".into())
+        }));
+    }
+
+    fn request(&mut self, message: &Value, out: &mut Vec<Out>) {
+        let Some(id) = message["request_id"].as_str() else { return };
+        let request = &message["request"];
+        let input = &request["input"];
+        match request["subtype"].as_str() {
+            Some("can_use_tool") if request["tool_name"] == "AskUserQuestion" => {
+                self.asks.insert(id.to_owned(), Ask::Question { input: input.clone() });
+                out.push(self.question(id, "", question_form(input)));
+            }
+            Some("elicitation") => {
+                self.asks.insert(id.to_owned(), Ask::Form);
+                out.push(self.question(id, request["message"].as_str().unwrap_or_default(), request["requested_schema"].clone()));
+            }
+            Some("can_use_tool") => {
+                let name = request["tool_name"].as_str().unwrap_or("a tool");
+                let suggestions = request["permission_suggestions"].clone();
+                let mut options = vec![json!({ "optionId": "allow_once", "name": "Allow once", "kind": "allow_once" })];
+                if suggestions.as_array().is_some_and(|s| !s.is_empty()) && request["suppress_always_allow_rule"] != true {
+                    options.push(json!({ "optionId": "allow_always", "name": format!("Allow and don't ask again: {}", rules(&suggestions)), "kind": "allow_always" }));
+                }
+                options.push(json!({ "optionId": "reject_once", "name": "Deny", "kind": "reject_once" }));
+                let mut call = describe(name, input);
+                call["toolCallId"] = request["tool_use_id"].clone();
+                if name == "ExitPlanMode" {
+                    call["title"] = "start working on this plan".into();
+                    call["_meta"] = json!({ "plan": input["plan"] });
+                } else if let Some(command) = input["command"].as_str() {
+                    call["_meta"] = json!({ "cognition.ai/editableCommand": command });
+                }
+                self.asks.insert(id.to_owned(), Ask::Tool { input: input.clone(), suggestions });
+                out.push(Out::Event(Event::Permission { id: id.into(), params: json!({ "sessionId": self.session, "toolCall": call, "options": options }) }));
+            }
+            _ => {}
+        }
+    }
+
+    fn question(&self, id: &str, message: &str, schema: Value) -> Out {
+        let params = json!({ "mode": "form", "sessionId": self.session, "message": message, "requestedSchema": schema });
+        Out::Event(Event::Question { id: id.into(), params })
+    }
+
+    /// Balasan untuk izin. `option` kosong berarti dibatalkan; `command` mengganti perintah yang akan dijalankan.
+    pub fn permission_reply(&mut self, id: &str, option: Option<&str>, command: Option<String>) -> Option<Value> {
+        let Some(Ask::Tool { mut input, suggestions }) = self.asks.remove(id) else { return None };
+        if let Some(command) = command {
+            input["command"] = command.into();
+        }
+        Some(match option {
+            Some("allow_once") => json!({ "behavior": "allow", "updatedInput": input }),
+            Some("allow_always") => json!({ "behavior": "allow", "updatedInput": input, "updatedPermissions": suggestions }),
+            Some(_) => json!({ "behavior": "deny", "message": "The user denied this." }),
+            None => json!({ "behavior": "deny", "message": "The user stopped this.", "interrupt": true }),
+        })
+    }
+
+    /// Balasan untuk pertanyaan, dari jawaban ACP `{ action, content }`.
+    pub fn question_reply(&mut self, id: &str, answer: &Value) -> Option<Value> {
+        let accepted = answer["action"] == "accept";
+        Some(match self.asks.remove(id)? {
+            Ask::Form => json!({ "action": answer["action"], "content": answer["content"] }),
+            Ask::Question { mut input } if accepted => {
+                input["answers"] = answers(&input, &answer["content"]);
+                json!({ "behavior": "allow", "updatedInput": input })
+            }
+            _ if answer["action"] == "decline" => json!({ "behavior": "deny", "message": "The user skipped the question. Continue without it, or ask in plain text." }),
+            _ => json!({ "behavior": "deny", "message": "The user stopped this.", "interrupt": true }),
+        })
+    }
+}
+
+fn is_agent(name: &str) -> bool {
+    matches!(name, "Agent" | "Task")
+}
+
+fn chunk(kind: &str, text: &Value) -> Value {
+    json!({ "sessionUpdate": kind, "content": { "type": "text", "text": text } })
+}
+
+/// Menandai pembaruan milik subagent.
+fn owned(mut update: Value, parent: Option<&str>) -> Value {
+    if let Some(parent) = parent {
+        update["_meta"]["cognition.ai/subagent_context"] = json!({ "parentAgentId": parent });
+    }
+    update
+}
+
+fn marker(id: &str, status: &str, name: &str, value: Value) -> Value {
+    let mut meta = serde_json::Map::new();
+    meta.insert(format!("cognition.ai/{name}"), value);
+    json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status, "_meta": meta })
+}
+
+fn entry(content: &Value, status: &Value) -> Value {
+    json!({ "content": content, "status": status })
+}
+
+fn text_of(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+fn first_word(command: &str) -> &str {
+    command.split_whitespace().next().unwrap_or("a command")
+}
+
+/// Judul, jenis, dan isi satu langkah, dengan nama jenis dari ACP.
+fn describe(name: &str, input: &Value) -> Value {
+    let path = input["file_path"].as_str().or(input["notebook_path"].as_str());
+    let diff = |old: Option<&Value>, new: &Value| {
+        let mut diff = json!({ "type": "diff", "path": path, "newText": new });
+        if let Some(old) = old {
+            diff["oldText"] = old.clone();
+        }
+        json!([diff])
+    };
+    let mut call = match name {
+        "Bash" | "PowerShell" => json!({ "title": format!("Ran {}", first_word(input["command"].as_str().unwrap_or_default())), "kind": "execute" }),
+        "Read" => json!({ "title": "Read file", "kind": "read" }),
+        "Write" => json!({ "title": "Write file", "kind": "edit", "content": diff(None, &input["content"]) }),
+        "Edit" => json!({ "title": "Edit file", "kind": "edit", "content": diff(Some(&input["old_string"]), &input["new_string"]) }),
+        "MultiEdit" | "NotebookEdit" => json!({ "title": "Edit file", "kind": "edit" }),
+        "Glob" | "Grep" => json!({ "title": format!("Searched for {}", input["pattern"].as_str().unwrap_or("files")), "kind": "search" }),
+        "WebSearch" => json!({ "title": format!("Searched the web for {}", input["query"].as_str().unwrap_or_default()), "kind": "fetch" }),
+        "WebFetch" => json!({ "title": format!("Read {}", input["url"].as_str().unwrap_or("a page")), "kind": "fetch" }),
+        "Agent" | "Task" => json!({ "title": format!("Ran subagent {}", input["description"].as_str().unwrap_or_default()), "kind": "other" }),
+        "Skill" => json!({ "title": format!("Used skill {}", input["skill"].as_str().unwrap_or_default()), "kind": "other" }),
+        "ExitPlanMode" => json!({ "title": "Proposed a plan", "kind": "other" }),
+        _ => match name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")) {
+            Some((server, tool)) => json!({ "title": format!("Used {tool} from {server}"), "kind": "other" }),
+            None => json!({ "title": format!("Used {name}"), "kind": "other" }),
+        },
+    };
+    call["rawInput"] = input.clone();
+    if let Some(path) = path {
+        call["locations"] = json!([{ "path": path }]);
+    }
+    call
+}
+
+/// Isi berkas sebelum dan sesudah, kalau Claude menyertakan isi aslinya.
+fn full_diff(name: &str, input: &Value, extra: &Value) -> Option<Value> {
+    let path = input["file_path"].as_str()?;
+    let before = &extra["originalFile"];
+    let after = match name {
+        "Write" => input["content"].as_str()?.to_owned(),
+        "Edit" => {
+            let (old, new) = (input["old_string"].as_str()?, input["new_string"].as_str()?);
+            let text = before.as_str()?;
+            if input["replace_all"] == true { text.replace(old, new) } else { text.replacen(old, new, 1) }
+        }
+        _ => return None,
+    };
+    let mut diff = json!({ "type": "diff", "path": path, "newText": after });
+    if before.is_string() {
+        diff["oldText"] = before.clone();
+    }
+    Some(diff)
+}
+
+fn output(content: &Value) -> String {
+    let text = match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .map(|b| b["text"].as_str().map(str::to_owned).unwrap_or_else(|| format!("[{}]", b["type"].as_str().unwrap_or("content"))))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    };
+    if text.len() <= MAX_OUTPUT {
+        return text;
+    }
+    let mut from = text.len() - MAX_OUTPUT;
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    format!("… {}", &text[from..])
+}
+
+/// Aturan yang akan ditambahkan kalau pengguna memilih "jangan tanya lagi".
+fn rules(suggestions: &Value) -> String {
+    let names: Vec<_> = suggestions
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|s| match s["type"].as_str() {
+            Some("setMode") => vec![format!("switch to {}", s["mode"].as_str().unwrap_or("another mode"))],
+            Some("addDirectories") => s["directories"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+            _ => s["rules"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|r| match r["ruleContent"].as_str() {
+                    Some(content) => format!("{}({content})", r["toolName"].as_str().unwrap_or_default()),
+                    None => r["toolName"].as_str().unwrap_or_default().to_owned(),
+                })
+                .collect(),
+        })
+        .collect();
+    names.join(", ")
+}
+
+const OTHER: &str = "__other";
+
+/// Pertanyaan Claude menjadi formulir, dengan pilihan "Other" yang isinya ditulis sendiri.
+fn question_form(input: &Value) -> Value {
+    let mut fields = serde_json::Map::new();
+    let mut required = Vec::new();
+    for (i, q) in input["questions"].as_array().into_iter().flatten().enumerate() {
+        let mut options: Vec<_> = q["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|o| json!({ "const": o["label"], "title": o["label"], "description": o["description"] }))
+            .collect();
+        options.push(json!({ "const": OTHER, "title": "Other", "description": "Write your own answer below" }));
+        let head = json!({ "title": q["header"], "description": q["question"] });
+        let mut field = head;
+        if q["multiSelect"] == true {
+            field["type"] = "array".into();
+            field["minItems"] = 1.into();
+            field["items"] = json!({ "anyOf": options });
+        } else {
+            field["type"] = "string".into();
+            field["oneOf"] = options.into();
+        }
+        fields.insert(format!("q{i}"), field);
+        fields.insert(format!("q{i}_other"), json!({ "type": "string", "title": "Your own answer, if you chose Other" }));
+        required.push(format!("q{i}"));
+    }
+    json!({ "type": "object", "properties": fields, "required": required })
+}
+
+fn answers(input: &Value, content: &Value) -> Value {
+    let mut answers = serde_json::Map::new();
+    for (i, q) in input["questions"].as_array().into_iter().flatten().enumerate() {
+        let own = content[format!("q{i}_other")].as_str().unwrap_or_default();
+        let name = |v: &Value| match v.as_str() {
+            Some(OTHER) => if own.is_empty() { "Other".to_owned() } else { own.to_owned() },
+            other => other.unwrap_or_default().to_owned(),
+        };
+        let chosen = &content[format!("q{i}")];
+        let text = match chosen {
+            Value::Array(list) => list.iter().map(name).collect::<Vec<_>>().join(", "),
+            one => name(one),
+        };
+        answers.insert(q["question"].as_str().unwrap_or_default().to_owned(), text.into());
+    }
+    answers.into()
+}

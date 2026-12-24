@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/acp", "src-tauri"]
+members = ["crates/acp", "crates/claude", "src-tauri"]
 
 [profile.dev]
 debug = "line-tables-only"
