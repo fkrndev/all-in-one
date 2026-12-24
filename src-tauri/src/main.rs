@@ -1,6 +1,7 @@
 // Berlaku juga untuk build percobaan, supaya tidak ada jendela terminal yang ikut terbuka.
 #![windows_subsystem = "windows"]
 
+mod agenda;
 mod claude_sessions;
 mod code_map;
 mod combined;

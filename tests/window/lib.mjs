@@ -1,5 +1,5 @@
 import { launch } from './cdp.mjs';
-import { execSync } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
 export async function start(name) {
   const [exe, dir] = process.argv.slice(2), repo = `${dir}\\${name}`;
@@ -34,3 +34,12 @@ export async function start(name) {
     } };
   return h;
 }
+
+const children = [];
+/** Memakai server MCP bawaan aplikasi seperti yang dilakukan agent. */
+export function connect({ command, args, env: more }) {
+  const p = spawn(command, args, { env: { ...process.env, ...more }, windowsHide: true }); children.push(p); let b = '', n = 0; const wait = new Map();
+  p.stdout.on('data', (d) => { b += d; let i; while ((i = b.indexOf('\n')) >= 0) { const m = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); wait.get(m.id)?.(m.result); } });
+  return (name, a) => new Promise((r) => { wait.set(++n, (x) => r({ bad: x.isError, text: x.content.map((c) => c.text).join('') })); p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: n, method: 'tools/call', params: { name, arguments: a } })}\n`); });
+}
+export const disconnect = () => { for (const p of children) p.stdin.end(); };

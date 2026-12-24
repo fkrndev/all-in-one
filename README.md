@@ -63,8 +63,10 @@ dari 1 MB hanya bisa dilihat.
 
 ## Tugas terjadwal
 
-Menu **Scheduled** menyimpan pesan yang dikirim sendiri ke Devin atau Claude: setiap jam, hari, hari kerja, atau minggu, atau hanya
-saat kamu menekan **Run now**. Setiap kali berjalan, tugasnya mendapat sesi baru di folder yang dipilih. Aplikasinya harus terbuka;
+Menu **Scheduled** menyimpan pesan yang dikirim sendiri ke Devin atau Claude: sekali pada tanggal tertentu, setiap jam, hari, hari
+kerja, atau minggu, atau hanya saat kamu menekan **Run now**. Bisa juga diminta di percakapan, misalnya "besok jam 9 cek error":
+agent mengusulkan, lalu kamu memeriksa dan menyimpannya di formulir. Di sesi bermode Bypass, jadwalnya
+langsung tersimpan dan kamu diberi tahu di percakapan. Setiap kali berjalan, tugasnya mendapat sesi baru di folder yang dipilih. Aplikasinya harus terbuka;
 kalau waktunya terlewat, tugasnya bisa dijalankan satu kali saat aplikasi dibuka lagi. Mode Bypass tidak tersedia untuk tugas
 terjadwal, dan kalau agent butuh izin, alarmnya berbunyi dan tugasnya menunggu.
 

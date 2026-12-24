@@ -2,7 +2,7 @@ import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu, askText, confirmAction, searchDialog } from './ui.js';
 import { sidebar, folderName, markOf } from './sidebar.js';
-import { schedule, when } from './schedule.js';
+import { schedule, when, TOOLS as SCHEDULE_TOOLS } from './schedule.js';
 import { chat } from './chat.js';
 import { composer } from './composer.js';
 import { mention, isOwnTool } from './match.js';
@@ -479,7 +479,9 @@ async function setCodeMap(on) {
 }
 
 const planner = schedule({
-  store, guard, folders: () => [...new Set([folder(), ...store.get('recent', [])].filter(Boolean))], pick: () => invoke('pick_folder'),
+  store, guard, within: store.get('team-within', undefined), find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
+  unasked: (s) => /^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue), note: (s, text) => talk.note(s, text),
+  ask: (s, text) => bell.needsUser(s, text, s.title), answered: (s) => { if (!s.asks.size) bell.answered(s); }, folders: () => [...new Set([folder(), ...store.get('recent', [])].filter(Boolean))], pick: () => invoke('pick_folder'),
   models: (agent) => (store.get('offers', {})[agent.id]?.model ?? []).map(([value, name]) => { const free = agent === agents.devin ? prices.get(value)?.free : undefined; return [value, free === undefined ? name : `${name} · ${free ? 'Free' : agent.paidBadge}`]; }),
   modes: (agent) => { const known = store.get('offers', {})[agent.id]?.mode ?? []; return known.length ? known : [[agent.startMode, 'Default']]; },
   failed: (task, error) => bell.needsUser({ id: 'scheduled' }, `“${task.name}” could not start`, error),
@@ -1200,7 +1202,7 @@ await listen('permission', ({ payload: { id, params } }) => {
   }
   // Judulnya biasanya sudah datang bersama langkahnya, bukan bersama permintaan izinnya.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
-  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
+  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
   const main = front(s);
   if (s.helperOf) (s.asking ??= new Set()).add(id);
   talk.ask(main, id, params, (...answer) => { s.asking?.delete(id); return reply(...answer); }, s.helperOf && !agentOf(s).editsCommands ? null : (text) => runEdited(s, text), s);
@@ -1275,7 +1277,7 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
 
-await listen('agent-call', async ({ payload }) => { const result = await (async () => (payload.kind === 'preview' ? browser : crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
+await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('code-map', ({ payload }) => mapped(payload));
 
 await listen('terminal-exit', ({ payload: [id, code] }) => shells.ended(id, code));

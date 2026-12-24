@@ -6,7 +6,10 @@ const put = (text) => cdp('Input.insertText', { text });
 const hit = async (key, code, vk, modifiers = 0, text) => { const k = { key, code, windowsVirtualKeyCode: vk, modifiers, ...(text ? { text } : {}) }; await cdp('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...k }); await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k }); };
 const enter = () => hit('Enter', 'Enter', 13, 0, '\r'), tabs = `document.querySelectorAll('.tab').length`;
 const shells = () => Number(execSync(`powershell -NoProfile -Command "@(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${h.pid}' | ? Name -match '^(pwsh|powershell)').Count"`).toString());
-await h.run(async () => {
+// Tes ini pernah gagal karena ketikannya tidak sampai, tanpa sebab yang tertangkap. Kalau terulang, jejaknya tercetak.
+const trace = () => js(`(() => { window.jejak = []; const t0 = performance.now(), log = (x) => jejak.push(((performance.now() - t0) / 1000).toFixed(2) + ' ' + x); for (const k of ['keydown', 'input', 'focusout', 'pointerdown']) addEventListener(k, (e) => log(k + ' ' + (e.data ?? e.key ?? '').toString().slice(0, 24)), true); for (const k of ['focus', 'blur']) addEventListener(k, () => log('jendela ' + k)); const inner = window.__TAURI_INTERNALS__, old = inner.invoke; inner.invoke = (c, a, o) => { if (c === 'write_terminal') log('kirim ' + JSON.stringify(a).slice(0, 90)); return old(c, a, o); }; })()`);
+await h.run(async () => { try { await trace(); await steps(); } catch (e) { console.log('JEJAK', await js('JSON.stringify(window.jejak?.slice(-24))')); throw e; } });
+async function steps() {
   await hit('`', 'Backquote', 192, 2); await until('panel terbuka dengan prompt di folder sesi', `!${id('terminal')}.hidden && /PS .*tes t>/.test(${screen}.replace(/\\n/g, ''))`, 20000);
   await put('echo ("ha"+"lo é ✓")'); await enter(); await until('perintah jalan, huruf khusus benar', `${screen}.includes('halo é ✓')`);
   await put('git status --short --branch'); await enter(); await until('git di folder yang benar', `${screen}.includes('## main')`); await shot('terminal');
@@ -22,4 +25,4 @@ await h.run(async () => {
   await hit('`', 'Backquote', 192, 2); await until('terminal baru', `/PS /.test(${screen})`, 20000);
   globalThis.shellPid = execSync(`powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${h.pid}' | ? Name -match '^(pwsh|powershell)').ProcessId"`).toString().trim();
   process.on('exit', () => { const alive = execSync(`tasklist /FI "PID eq ${globalThis.shellPid}" /NH`).toString().includes('shell'); console.log(alive ? 'GAGAL shell masih hidup' : 'OK   shell ikut berhenti saat aplikasi ditutup'); });
-});
+}

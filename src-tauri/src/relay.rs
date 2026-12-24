@@ -1,7 +1,7 @@
 //! Server MCP bawaan: program ini sendiri yang dijalankan agent dengan `--mcp`, lalu meneruskan setiap permintaan alat
 //! ke aplikasi. Tampilanlah yang mengerjakannya, karena sesi, izin, dan browsernya ada di sana.
 
-use crate::{preview, team};
+use crate::{agenda, preview, team};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -102,7 +102,11 @@ pub fn tool(name: &str, description: &str, properties: Value, required: &[&str],
 }
 
 fn tools(kind: &str) -> Value {
-    if kind == preview::SERVER { preview::tools() } else { team::tools(kind) }
+    match kind {
+        preview::SERVER => preview::tools(),
+        agenda::SERVER => agenda::tools(),
+        _ => team::tools(kind),
+    }
 }
 
 /// Nama semua alat satu server.
@@ -144,7 +148,11 @@ fn respond(kind: &str, message: &Value, ask: &dyn Fn(&Value, &Value) -> Result<V
         "initialize" => json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"), "capabilities": { "tools": {} },
             "serverInfo": { "name": kind, "version": env!("CARGO_PKG_VERSION") },
-            "instructions": if kind == preview::SERVER { preview::GUIDE.to_owned() } else { team::guide(kind) },
+            "instructions": match kind {
+                preview::SERVER => preview::GUIDE.to_owned(),
+                agenda::SERVER => agenda::GUIDE.to_owned(),
+                _ => team::guide(kind),
+            },
         }),
         "tools/list" => json!({ "tools": tools(kind) }),
         "tools/call" => ask(&params["name"], &params["arguments"]).unwrap_or_else(|e| failure(&e)),
@@ -161,7 +169,7 @@ mod tests {
     #[test]
     fn every_server_speaks_mcp() {
         let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("mati".to_owned()) };
-        for (kind, count) in [("preview", 7), ("devin", 3), ("claude", 3)] {
+        for (kind, count) in [("preview", 7), ("schedule", 3), ("devin", 3), ("claude", 3)] {
             let say = |message: Value| respond(kind, &message, &ask);
             let hello = say(json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
             assert_eq!((&hello["result"]["protocolVersion"], &hello["result"]["serverInfo"]["name"]), (&json!("2025-03-26"), &json!(kind)));

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.window = { __TAURI__: { core: {} } };
-const { slot, due, describe, when } = await import('../ui/schedule.js');
+const { slot, due, describe, when, proposal } = await import('../ui/schedule.js');
 const at = (text) => new Date(text).getTime(), task = (more) => ({ on: true, repeat: 'daily', time: '09:00', day: 1, seen: 0, catchUp: true, ...more }), show = (ms) => (ms === null ? null : new Date(ms).toString().slice(0, 21));
 
 test('the nearest slots before and after a moment', () => {
@@ -37,4 +37,19 @@ test('words', () => {
   assert.equal(when(at('2026-12-25T00:10:00'), now), 'tomorrow at 00:10');
   assert.equal(when(at('2026-12-24T01:00:00'), now), 'today at 01:00');
   assert.equal(when(at('2026-12-28T09:00:00'), now), 'Mon 28 Dec at 09:00');
+});
+
+test('a task that runs once', () => {
+  const once = task({ repeat: 'once', date: '2026-12-25', seen: at('2026-12-24T10:00:00') }), slotAt = at('2026-12-25T09:00:00');
+  assert.deepEqual([slot(once, slotAt - 1, 1), slot(once, slotAt - 1, -1), slot(once, slotAt, 1), slot(once, slotAt, -1)], [slotAt, null, null, slotAt]);
+  assert.deepEqual([due(once, slotAt - 1), due(once, slotAt), due({ ...once, seen: slotAt }, slotAt + 86_400_000)], [null, 'run', null]);
+  assert.equal(describe(once), 'Once on Fri 25 Dec at 09:00');
+});
+
+test('proposals are checked before the user sees them', () => {
+  const now = at('2026-12-24T10:00:00'), old = { name: '', prompt: '', repeat: 'daily', time: '09:00', day: 1, date: '2026-12-24', agent: 'devin', model: 'm', mode: 'ask' }, good = { name: 'Cek', message: 'cek error', repeat: 'daily', time: '09:00' };
+  assert.deepEqual(proposal(good, old, now), { ...old, name: 'Cek', prompt: 'cek error' });
+  assert.deepEqual(proposal({ ...good, agent: 'claude', repeat: 'weekly', day: 'Friday' }, old, now), { ...old, name: 'Cek', prompt: 'cek error', agent: 'claude', model: '', mode: '', repeat: 'weekly', day: 5 });
+  for (const [more, why] of [[{ message: ' ' }, /name and a message/], [{ repeat: 'yearly' }, /repeat must/], [{ time: '9:00' }, /HH:MM/], [{ time: undefined }, /Give the time/], [{ repeat: 'weekly' }, /Give the day/], [{ repeat: 'once' }, /Give the date/], [{ repeat: 'once', date: '2026-02-30' }, /real date/], [{ repeat: 'once', date: '2026-12-24' }, /already passed. It is now 2026-12-24 10:00/], [{ agent: 'gpt' }, /devin or claude/]]) assert.match(proposal({ ...good, ...more }, old, now), why);
+  assert.deepEqual(proposal({ time: '07:30' }, { ...old, id: 'x', name: 'Cek', prompt: 'a' }, now).time, '07:30');
 });

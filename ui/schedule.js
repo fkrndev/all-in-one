@@ -2,11 +2,13 @@
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu, form, confirmAction } from './ui.js';
-import { agents } from './agents.js';
+import { agents, agentOf } from './agents.js';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const REPEAT = { manual: 'Only when I run it', hourly: 'Every hour', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week' };
+/** Nama server dan alatnya untuk agent. */
+export const TOOLS = ['list', 'propose', 'remove'];
+const REPEAT = { manual: 'Only when I run it', once: 'Once', hourly: 'Every hour', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week' };
 /** Lebih lambat dari ini berarti waktunya terlewat, misalnya karena aplikasinya tertutup. */
 const LATE = 10 * 60_000, KEEP = 10;
 
@@ -18,6 +20,7 @@ const fits = (task, day) => task.repeat === 'daily' || (task.repeat === 'weekday
 export function slot(task, now, step) {
   if (task.repeat === 'manual') return null;
   const [hour, minute] = task.time.split(':').map(Number), n = new Date(now), side = (at) => (step < 0 ? at <= now : at > now);
+  if (task.repeat === 'once') { const [y, m, d] = task.date.split('-').map(Number), at = new Date(y, m - 1, d, hour, minute).getTime(); return side(at) ? at : null; }
   for (let i = 0; i < 9; i++) {
     const at = task.repeat === 'hourly' ? new Date(n.getFullYear(), n.getMonth(), n.getDate(), n.getHours() + i * step, minute) : new Date(n.getFullYear(), n.getMonth(), n.getDate() + i * step, hour, minute);
     if (side(at.getTime()) && (task.repeat === 'hourly' || fits(task, at.getDay()))) return at.getTime();
@@ -32,7 +35,26 @@ export function due(task, now) {
   return now - last <= LATE || task.catchUp ? 'run' : 'missed';
 }
 
-export const describe = (task) => (task.repeat === 'manual' ? REPEAT.manual : task.repeat === 'hourly' ? `Every hour at :${task.time.slice(3)}` : `${task.repeat === 'weekly' ? `Every ${DAYS[task.day]}` : REPEAT[task.repeat]} at ${task.time}`);
+export const describe = (task) => (task.repeat === 'manual' ? REPEAT.manual : task.repeat === 'once' ? `Once on ${dateOf(task.date)} at ${task.time}` : task.repeat === 'hourly' ? `Every hour at :${task.time.slice(3)}` : `${task.repeat === 'weekly' ? `Every ${DAYS[task.day]}` : REPEAT[task.repeat]} at ${task.time}`);
+
+const dateOf = (date) => { const [y, m, d] = date.split('-').map(Number), at = new Date(y, m - 1, d); return `${DAYS[at.getDay()].slice(0, 3)} ${d} ${MONTHS[m - 1]}`; };
+export const dayText = (at) => { const d = new Date(at); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); };
+
+/** Usulan agent menjadi isi formulir, atau kalimat tentang apa yang salah. */
+export function proposal(args, old, now) {
+  const t = { ...old }, text = (key) => (typeof args[key] === 'string' ? args[key].trim() : '');
+  if (text('name')) t.name = text('name').slice(0, 60);
+  if (text('message')) t.prompt = text('message');
+  if (!t.name || !t.prompt) return 'Give the task a name and a message.';
+  if (args.repeat !== undefined) { if (!Object.hasOwn(REPEAT, args.repeat)) return `repeat must be one of: ${Object.keys(REPEAT).join(', ')}.`; t.repeat = args.repeat; }
+  if (args.agent !== undefined) { if (!agents[args.agent]) return 'agent must be devin or claude.'; if (t.agent !== args.agent) Object.assign(t, { agent: args.agent, model: '', mode: '' }); }
+  if (args.time !== undefined) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(args.time)) return 'time must be HH:MM in 24-hour form, such as 09:00.'; t.time = args.time; }
+  else if (!old.id && t.repeat !== 'manual') return 'Give the time as HH:MM.';
+  if (args.day !== undefined) { if (!DAYS.includes(args.day)) return `day must be one of: ${DAYS.join(', ')}.`; t.day = DAYS.indexOf(args.day); } else if (t.repeat === 'weekly' && old.repeat !== 'weekly') return 'Give the day for a weekly task.';
+  if (args.date !== undefined) { if (!/^\d{4}-\d\d-\d\d$/.test(args.date) || dayText(new Date(`${args.date}T12:00`)) !== args.date) return 'date must be a real date as YYYY-MM-DD.'; t.date = args.date; } else if (t.repeat === 'once' && old.repeat !== 'once') return 'Give the date for a task that runs once.';
+  if (t.repeat === 'once' && slot(t, now, 1) === null) return `That time has already passed. It is now ${dayText(now)} ${when(now, now).slice(-5)}.`;
+  return t;
+}
 
 export function when(at, now) {
   const a = new Date(at), days = Math.round((new Date(a.getFullYear(), a.getMonth(), a.getDate()) - new Date(new Date(now).setHours(0, 0, 0, 0))) / 86_400_000);
@@ -48,7 +70,7 @@ const STATE = { running: 'Running', done: 'Finished', failed: 'Failed', stopped:
  * `start(task)` membuka sesi dan mengirim pesannya; hasilnya `{ session, done }`, dengan `done` yang selesai bersama gilirannya
  * dan berisi galatnya kalau gagal.
  */
-export function schedule({ store, start, failed, folders, pick, models, modes, open, opened, guard }) {
+export function schedule({ store, start, failed, folders, pick, models, modes, open, opened, guard, find: caller, ask, answered, unasked, note, within = 50_000 }) {
   const all = () => store.get('schedules', []), find = (id) => all().find((t) => t.id === id);
   const node = el('div', { className: 'page scheduled' }), active = new Set();
 
@@ -100,8 +122,11 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
   const select = (label, pairs, value) => el('select', { ariaLabel: label }, ...pairs.map(([v, name]) => el('option', { value: v, textContent: name, selected: v === value })));
   const field = (label, control, hint) => el('label', { className: 'form-row' }, el('span', { textContent: label }), control, ...(hint ? [el('small', { textContent: hint })] : []));
 
-  async function edit(old) {
-    const t = old ?? { name: '', prompt: '', cwd: folders()[0] ?? '', agent: agents.devin.id, model: '', mode: '', repeat: 'daily', time: '09:00', day: 1, catchUp: true };
+  const blank = (cwd, agent = agents.devin) => ({ name: '', prompt: '', cwd, agent: agent.id, model: '', mode: '', repeat: 'daily', time: '09:00', day: 1, date: dayText(Date.now()), catchUp: true });
+
+  /** Formulirnya; hasilnya tugas yang disimpan, atau `null`. `title` ada kalau isinya usulan agent. */
+  async function edit(old, title = null) {
+    const t = { ...blank(folders()[0] ?? ''), ...old };
     const name = el('input', { value: t.name, required: true, maxLength: 60, ariaLabel: 'Name', placeholder: 'Morning check' }), prompt = el('textarea', { value: t.prompt, required: true, rows: 5, ariaLabel: 'Message', placeholder: 'What should the agent do each time?' });
     const known = [...new Set([t.cwd, ...folders()].filter(Boolean))], project = select('Project', known.map((x) => [x, x]), t.cwd), browse = el('button', { type: 'button', textContent: 'Browse…' });
     project.required = true;
@@ -114,20 +139,71 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
     };
     agent.onchange = fill;
     fill();
-    const repeat = select('Repeat', Object.entries(REPEAT), t.repeat), time = el('input', { type: 'time', value: t.time, required: true, ariaLabel: 'Time' }), day = select('Day', DAYS.map((d, i) => [String(i), d]), String(t.day));
+    const repeat = select('Repeat', Object.entries(REPEAT), t.repeat), time = el('input', { type: 'time', value: t.time, required: true, ariaLabel: 'Time' }), day = select('Day', DAYS.map((d, i) => [String(i), d]), String(t.day)), date = el('input', { type: 'date', value: t.date, required: true, ariaLabel: 'Date' });
     const catchUp = el('input', { type: 'checkbox', checked: t.catchUp }), late = el('label', { className: 'check' }, catchUp, ' If the time passes while the app is closed, run it once when the app opens');
-    const timeField = field('Time', time), dayField = field('Day', day), sync = () => { dayField.hidden = repeat.value !== 'weekly'; timeField.hidden = late.hidden = repeat.value === 'manual'; };
-    repeat.onchange = sync;
+    const timeField = field('Time', time), dayField = field('Day', day), dateField = field('Date', date), sync = () => { dayField.hidden = repeat.value !== 'weekly'; dateField.hidden = repeat.value !== 'once'; date.disabled = dateField.hidden; const past = !dateField.hidden && date.value && time.value && slot({ repeat: 'once', date: date.value, time: time.value }, Date.now(), 1) === null; time.setCustomValidity(past ? 'This time has already passed.' : ''); timeField.hidden = late.hidden = repeat.value === 'manual'; };
+    repeat.onchange = date.onchange = time.onchange = sync;
     sync();
-    const good = await form(old ? 'Edit scheduled task' : 'New scheduled task', [
+    const good = await form(title ?? (t.id ? 'Edit scheduled task' : 'New scheduled task'), [
+      ...(title ? [el('p', { textContent: 'It runs on its own at that time and uses the agent’s quota. Check the message, and change anything you like.' })] : []),
       field('Name', name), field('Message', prompt), field('Project', el('span', { className: 'with-button' }, project, browse)),
       el('div', { className: 'pairs' }, field('Agent', agent), field('Model', model), field('Permissions', mode, 'If it has to ask, the alarm rings and it waits for you.')),
-      el('div', { className: 'pairs' }, field('Repeat', repeat), dayField, timeField), late], 'Save');
-    if (!good) return;
-    const made = { name: name.value.trim() || 'Scheduled task', prompt: prompt.value.trim(), cwd: project.value, agent: agent.value, model: model.value, mode: mode.value, repeat: repeat.value, time: time.value || '09:00', day: Number(day.value), catchUp: catchUp.checked };
+      el('div', { className: 'pairs' }, field('Repeat', repeat), dayField, dateField, timeField), late], 'Save');
+    if (!good) return null;
+    const made = { name: name.value.trim() || 'Scheduled task', prompt: prompt.value.trim(), cwd: project.value, agent: agent.value, model: model.value, mode: mode.value, repeat: repeat.value, time: time.value || '09:00', day: Number(day.value), date: date.value, catchUp: catchUp.checked };
     // Jadwal yang sudah lewat hari ini tidak langsung dijalankan hanya karena tugasnya baru disimpan.
-    if (old) change(old.id, () => ({ ...made, seen: Date.now() }));
-    else { store.set('schedules', [...all(), { ...made, id: crypto.randomUUID(), on: true, seen: Date.now(), history: [] }]); draw(); }
+    return keep(t.id, made);
+  }
+
+  function keep(id, made) {
+    if (id) change(id, () => ({ ...made, on: true, seen: Date.now() }));
+    else { id = crypto.randomUUID(); store.set('schedules', [...all(), { ...made, id, on: true, seen: Date.now(), history: [] }]); draw(); }
+    return find(id) ?? null;
+  }
+  function drop(task) { store.set('schedules', all().filter((x) => x.id !== task.id)); draw(); }
+  async function erase(task, title = 'Delete this task?') {
+    if (!await confirmAction(title, `“${task.name}” will no longer run. Its past sessions stay.`, 'Delete')) return false;
+    drop(task);
+    return true;
+  }
+
+  // ---- Usulan dari agent ----
+
+  let line = Promise.resolve();
+  const say = (text, bad = false) => ({ content: [{ type: 'text', text }], ...(bad ? { isError: true } : {}) });
+  /** Satu usulan pada satu waktu. Agent tidak dibuat menunggu lama; keputusan pengguna tetap berlaku sesudahnya. */
+  async function decide(s, text, show) {
+    ask(s, text);
+    const decided = line = line.catch(() => {}).then(show).finally(() => answered(s));
+    let timer;
+    const late = new Promise((r) => { timer = setTimeout(() => r(say('The user has not answered yet. The proposal stays on their screen, and takes effect if they accept it. Do not propose it again.')), within); });
+    return Promise.race([decided, late]).finally(() => clearTimeout(timer));
+  }
+
+  async function answer({ caller: id, tool, args }) {
+    const s = caller(id), now = Date.now();
+    if (!s) return say('This session is not open in All in One Code.', true);
+    const own = all().filter((t) => t.cwd.toLowerCase() === s.home.toLowerCase()), me = agentOf(s), task = own.find((t) => t.id === args?.id);
+    const line1 = (t) => `- id ${t.id}: “${t.name}”, ${describe(t)}${t.on ? '' : ' (paused)'}, ${agents[t.agent].name}. Message: ${t.prompt}`;
+    if (tool === 'list') return say(`It is now ${DAYS[new Date(now).getDay()]} ${dayText(now)} ${when(now, now).slice(-5)}, local time.\n${own.length ? own.map(line1).join('\n') : 'There are no scheduled tasks for this project.'}`);
+    if (args?.id && !task) return say(`There is no task with id ${args.id} in this project.`, true);
+    // Di mode Bypass pengguna sudah memilih untuk tidak ditanya; ia tetap diberi tahu di percakapannya.
+    if (tool === 'remove' && task && unasked(s)) { drop(task); note(s, `${me.name} deleted the scheduled task “${task.name}”.`); return say('Deleted.'); }
+    if (tool === 'remove') return task ? decide(s, `${me.name} wants to delete a scheduled task`, async () => say(await erase(task, `${me.name} suggests deleting this task`) ? 'Deleted.' : 'The user kept the task.')) : say('Give the id of the task.', true);
+    if (tool !== 'propose') return say(`Unknown tool: ${tool}`, true);
+    const wanted = proposal(args ?? {}, task ?? blank(s.home, me), now);
+    if (typeof wanted === 'string') return say(wanted, true);
+    const ahead = (t) => { const next = slot(t, Date.now(), 1); return next ? `\nNext run: ${when(next, Date.now())}.` : ''; };
+    if (unasked(s)) {
+      // Izin tugasnya sendiri tetap izin biasa: Bypass hanya berlaku untuk percakapan yang memintanya.
+      const { id: old, history, on, seen, ...made } = wanted, saved = keep(old, { ...made, mode: made.mode || agents[made.agent].startMode });
+      note(s, `${me.name} ${old ? 'changed the' : 'added a'} scheduled task: “${saved.name}”, ${describe(saved)}. You can change it under Scheduled.`);
+      return say(`Saved, and it is active now:\n${line1(saved)}${ahead(saved)}`);
+    }
+    return decide(s, `${me.name} suggests a scheduled task`, async () => {
+      const saved = await edit(wanted, `${me.name} suggests ${task ? 'changing a' : 'a'} scheduled task`);
+      return say(saved ? `The user approved it and it is active now. This is what they saved, possibly with their own changes:\n${line1(saved)}${ahead(saved)}` : 'The user declined. Do not propose it again unless they ask.');
+    });
   }
 
   let shown = '';
@@ -143,15 +219,15 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
       ...list.map((t) => {
         const power = el('button', { className: 'switch', role: 'switch', ariaLabel: `Run ${t.name} on schedule`, ariaChecked: String(t.on), onclick: () => change(t.id, (x) => ({ on: !x.on, seen: Date.now() })) });
         const more = el('button', { className: 'tool-button', title: 'More', ariaLabel: 'More' }, icon('more'));
-        more.onclick = () => menu(more, [{ label: 'Edit', run: () => edit(find(t.id)) }, { label: 'Delete', danger: true, run: async () => { if (await confirmAction('Delete this task?', `“${t.name}” will no longer run. Its past sessions stay.`, 'Delete')) { store.set('schedules', all().filter((x) => x.id !== t.id)); draw(); } } }]);
+        more.onclick = () => menu(more, [{ label: 'Edit', run: () => edit(find(t.id)) }, { label: 'Delete', danger: true, run: () => erase(t) }]);
         const next = t.on ? slot(t, now, 1) : null, busy = active.has(t.id);
         return el('div', { className: 'schedule' },
-          el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: t.name }), el('p', { title: t.cwd, textContent: [describe(t), t.cwd.split(/[\\/]/).filter(Boolean).pop(), agents[t.agent].name].join(' · ') }), el('p', { textContent: !t.on && t.repeat !== 'manual' ? 'Paused' : next ? `Next: ${when(next, now)}` : '' })),
+          el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: t.name }), el('p', { title: t.cwd, textContent: [describe(t), t.cwd.split(/[\\/]/).filter(Boolean).pop(), agents[t.agent].name].join(' · ') }), el('p', { textContent: !t.on && t.repeat !== 'manual' ? 'Paused' : next ? `Next: ${when(next, now)}` : t.repeat === 'once' ? 'Done' : '' })),
             el('button', { textContent: busy ? 'Running…' : 'Run now', disabled: busy, onclick: () => run(t.id) }), ...(t.repeat === 'manual' ? [] : [power]), more),
           ...(t.history.length ? [el('details', { open: past.has(t.id) }, el('summary', {}, `Last run ${when(t.history[0].at, now)}: ${STATE[t.history[0].state].toLowerCase()}`, icon('right')),
             ...t.history.map((h) => el('div', { className: `run ${h.state}` }, el('span', { textContent: when(h.at, now) }), el('span', { className: 'state', textContent: STATE[h.state] }), el('small', { textContent: h.note ?? '', title: h.note ?? '' }), ...(h.session && opened(h.session) ? [el('button', { textContent: 'Open session', onclick: () => open(h.session) })] : []))))] : []));
       }));
     node.querySelectorAll('.schedule').forEach((x, i) => { const d = x.querySelector('details'); if (d) d.dataset.id = list[i].id; });
   }
-  return { node, begin, show() { shown = ''; draw(); } };
+  return { node, begin, answer, show() { shown = ''; draw(); } };
 }
