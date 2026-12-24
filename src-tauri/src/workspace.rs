@@ -99,6 +99,42 @@ pub fn read_text(path: PathBuf) -> Result<Option<String>, String> {
     Ok((!data.contains(&0)).then(|| String::from_utf8_lossy(&data).replace("\r\n", "\n")))
 }
 
+/// Menyimpan suntingan pengguna. `before` adalah isi yang ia lihat saat mulai menyunting, atau `null` kalau berkasnya
+/// memang sudah tidak ada. Jawabannya `false`, tanpa menulis apa pun, kalau isi di disk ternyata sudah lain.
+#[tauri::command(async)]
+pub fn save_text(path: PathBuf, text: String, before: Option<String>) -> Result<bool, String> {
+    let fail = |e: std::io::Error| format!("Could not save {}: {e}", path.display());
+    let data = match std::fs::read(&path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if before.is_some() {
+                return Ok(false);
+            }
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(fail)?;
+            return std::io::Write::write_all(&mut file, text.as_bytes()).map(|()| true).map_err(fail);
+        }
+        Err(e) => return Err(fail(e)),
+    };
+    let old = String::from_utf8(data).map_err(|_| "This file is not UTF-8 text, so saving it here could damage it.".to_owned())?;
+    if before.is_none_or(|before| old.replace("\r\n", "\n") != before) {
+        return Ok(false);
+    }
+    std::fs::write(&path, with_endings(&old, &text)).map(|()| true).map_err(fail)
+}
+
+/// Baris yang tidak disunting tetap memakai akhir barisnya sendiri; yang baru mengikuti kebanyakan baris di berkas itu.
+fn with_endings(old: &str, new: &str) -> String {
+    let crlf = old.matches("\r\n").count();
+    let usual = if crlf * 2 > old.matches('\n').count() { "\r\n" } else { "\n" };
+    let before: Vec<_> = old.split_inclusive('\n').collect();
+    let after: Vec<_> = new.split_inclusive('\n').collect();
+    let same = |a: &str, b: &str| a.strip_suffix("\r\n").map_or(a == b, |line| b.strip_suffix('\n') == Some(line));
+    let head = before.iter().zip(&after).take_while(|(a, b)| same(a, b)).count();
+    let tail = before[head..].iter().rev().zip(after[head..].iter().rev()).take_while(|(a, b)| same(a, b)).count();
+    let middle = after[head..after.len() - tail].iter().map(|line| line.strip_suffix('\n').map_or((*line).to_owned(), |line| format!("{line}{usual}")));
+    before[..head].iter().map(|line| (*line).to_owned()).chain(middle).chain(before[before.len() - tail..].iter().map(|line| (*line).to_owned())).collect()
+}
+
 fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     if Path::new(path).components().all(|c| matches!(c, Component::Normal(_))) {
         Ok(root.join(path))
@@ -174,6 +210,31 @@ pub fn read_image(path: PathBuf) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_changes_only_what_was_edited() {
+        assert_eq!(with_endings("a\r\nb\r\nc", "a\nB\nbaru\nc"), "a\r\nB\r\nbaru\r\nc");
+        assert_eq!(with_endings("a\nb\r\nc\n", "a\nb\nX\nc\n"), "a\nb\r\nX\nc\n");
+        assert_eq!(with_endings("a\r\na\r\n", "a\n"), "a\r\n");
+        assert_eq!(with_endings("", "x\ny"), "x\ny");
+        assert_eq!(with_endings("x\r\n", ""), "");
+    }
+
+    #[test]
+    fn saving_never_overwrites_what_the_user_has_not_seen() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.txt");
+        let save = |text: &str, before: Option<&str>| save_text(path.clone(), text.into(), before.map(str::to_owned));
+        std::fs::write(&path, "\u{feff}satu\r\ndua\r\n").unwrap();
+        assert_eq!(save("\u{feff}satu\ntiga\n", Some("\u{feff}satu\ndua\n")), Ok(true));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "\u{feff}satu\r\ntiga\r\n");
+        assert_eq!((save("x", Some("lama")), save("x", None)), (Ok(false), Ok(false)));
+        std::fs::write(&path, [b'a', 0xe9]).unwrap();
+        assert!(save("x", Some("a\u{fffd}")).is_err() && std::fs::read(&path).unwrap() == [b'a', 0xe9]);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!((save("x", Some("a")), path.exists()), (Ok(false), false));
+        assert_eq!((save("x", None), std::fs::read_to_string(&path).unwrap()), (Ok(true), "x".into()));
+    }
 
     #[test]
     fn status_covers_every_kind_of_change() {

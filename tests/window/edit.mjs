@@ -1,0 +1,37 @@
+// Menyunting file di panel, termasuk saat isinya berubah di disk dan saat jendelanya ditutup.
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { start } from './lib.mjs';
+
+rmSync(process.env.FAKE_DEVIN_STATE, { force: true });
+const h = await start('tes e'), { until, js, id, key, type, idle } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`GAGAL: ${name} ${info}`); console.log('OK  ', name); };
+const file = `${h.repo}\\src\\win.js`, disk = () => readFileSync(file, 'utf8'), long = Array.from({ length: 80 }, (_, i) => `baris ${i + 1}`).join('\r\n') + '\r\n';
+writeFileSync(file, long); writeFileSync(`${h.repo}\\latin.txt`, Buffer.from([0x63, 0x61, 0x66, 0xe9])); writeFileSync(`${h.repo}\\baca.md`, '# Judul\n\nisi\n');
+const field = `document.querySelector('.code-edit')`, bar = `document.querySelector('.file-bar')`, clash = `(document.querySelector('.clash:not([hidden])')?.innerText ?? '')`, press = (text, where = '#side') => js(`[...document.querySelectorAll('${where} button')].find((b) => b.textContent === ${JSON.stringify(text)} || b.title === ${JSON.stringify(text)}).click()`);
+const open = async (name) => { await js(`document.querySelector('#side .side-bar > .tool-button').click()`); await sleep(500); await h.item('File'); await until('daftar file', `!!document.querySelector('.menu.side')`); await js(`[...document.querySelectorAll('.menu.side button')].find((b) => b.textContent.includes('${name}')).click()`); await until(name, `${bar}?.innerText.includes('${name}')`); };
+const at = (text) => js(`(() => { const f = ${field}, i = f.value.indexOf(${JSON.stringify(text)}) + ${text.length}; f.focus(); f.setSelectionRange(i, i); })()`), add = (text) => h.cdp('Input.insertText', { text }), saveKey = () => key('s', 'KeyS', 2), marked = `!!document.querySelector('.tab.on .unsaved')`;
+await h.run(async () => {
+  await js(`localStorage.removeItem('panel'); location.reload()`); await sleep(1000); await until('siap', `!${id('input')}.disabled && !${id('mode')}.querySelector('button').disabled`);
+  await h.click('#toggle-side'); await until('panel', `!${id('side')}.hidden`); await open('win.js'); await until('isi', `document.querySelectorAll('.source > div').length === 80`);
+  await js(`document.querySelector('.file-content').scrollTop = 18 * 30`); await press('Edit'); await until('editor terbuka di baris yang dilihat', `${field}.value.split('\\n').length === 81 && Math.abs(${field}.scrollTop - 540) < 40 && document.querySelector('.line-numbers').textContent.endsWith('81') && document.activeElement === ${field}`); await h.shot('sunting');
+  ok('memenuhi panel tanpa bingkai', await js(`(() => { const f = ${field}.getBoundingClientRect(), p = document.querySelector('#side').getBoundingClientRect(), s = getComputedStyle(${field}); return p.bottom - f.bottom < 2 && p.right - f.right < 2 && s.borderTopWidth === '0px'; })()`));
+  ok('nomor baris sejajar', await js(`(() => { const a = document.querySelector('.line-numbers').getBoundingClientRect().top + ${field}.scrollTop, f = ${field}.getBoundingClientRect().top + 8; return Math.abs(a - f) < 1; })()`));
+  await at('baris 40'); await add(' diubah'); await until('ditandai belum disimpan', `${marked} && !document.querySelector('.file-bar .primary').disabled`); ok('belum menyentuh disk', disk() === long);
+  await at('baris 41'); await key('Tab'); await key('Enter'); await add('baru'); await saveKey(); await until('tersimpan', `!${marked} && document.querySelector('.file-bar .primary').disabled`);
+  ok('hanya baris itu yang berubah, akhir baris Windows tetap', disk() === long.replace('baris 40\r\n', 'baris 40 diubah\r\n').replace('baris 41\r\n', 'baris 41  \r\nbaru\r\n'), JSON.stringify(disk().slice(280, 420)));
+  await until('panel perubahan tahu', `/win\\.js|changed/.test(${id('environment')}.innerText)`);
+
+  writeFileSync(file, 'dari agent\r\nsatu\r\n'); await js(`${id('input')}.focus()`); await type('halo'); await key('Enter'); await until('tanpa suntingan: ikut isi terbaru', `${field}?.value === 'dari agent\\nsatu\\n' && ${idle}`);
+  await at('satu'); await add(' milikku'); writeFileSync(file, 'agent lagi\r\nsatu\r\n'); await saveKey(); await until('simpan ditolak', `/changed on disk[^]*Load it[^]*Keep mine/.test(${clash})`); ok('isi agent tidak tertimpa', disk() === 'agent lagi\r\nsatu\r\n' && await js(`${field}.value`) === 'dari agent\nsatu milikku\n'); await h.shot('bentrok');
+  await press('Keep mine'); await until('boleh setelah dipilih', `!${clash} && !document.querySelector('.file-bar .primary').disabled`); await press('Save'); await until('tersimpan', `!${marked}`); ok('milik pengguna yang dipakai', disk() === 'dari agent\r\nsatu milikku\r\n');
+  await at('milikku'); await add('!'); writeFileSync(file, 'ketiga\n'); await type('halo lagi'); await key('Enter'); await until('diberi tahu saat agent selesai', `${idle} && !!${clash}`); await press('Load it'); await until('memuat isi disk', `${field}.value === 'ketiga\\n' && !${marked} && !${clash}`);
+
+  await at('ketiga'); await add(' x'); rmSync(file); await saveKey(); await until('file dihapus', `/was deleted/.test(${clash})`); await press('Keep mine'); await press('Save'); await until('dibuat lagi', `!${marked}`); ok('isinya benar', disk() === 'ketiga x\n');
+  await type('SLOW'); await key('Enter'); await until('agent bekerja', `${id('send')}.dataset.stops === 'true'`); await js(`${field}.focus()`); await key('Escape'); await sleep(400); ok('Esc di editor tidak menghentikan agent', await js(`${id('send')}.dataset.stops === 'true' && document.activeElement !== ${field}`)); await js(`${id('send')}.click()`); await until('berhenti', idle);
+
+  await at('ketiga'); await add(' y'); await js(`document.querySelector('[data-window="close"]').click()`); await until('jendela tidak langsung tertutup', `/Close without saving\\?[^]*win\\.js/.test(document.querySelector('.dialog')?.innerText)`); await js(`document.querySelector('.dialog [type=button]').click()`); await sleep(500); ok('suntingannya masih ada', await js(`${field}.value`) === 'ketiga y x\n');
+  await js(`document.querySelector('.tab.on .x').click()`); await until('menutup tab juga ditanya', `/Discard your edits/.test(document.querySelector('.dialog')?.innerText)`); await js(`document.querySelector('.dialog [type=button]').click()`); await sleep(200); ok('batal: tetap terbuka', await js(`!!${field}`));
+  await press('Discard'); await until('tanya', `!!document.querySelector('.dialog')`); await js(`document.querySelector('.dialog .danger-fill').click()`); await until('kembali ke tampilan biasa', `!${field} && document.querySelector('.source')?.innerText.trim() === 'ketiga x'`); ok('disk tidak berubah', disk() === 'ketiga x\n');
+
+  await open('latin.txt'); await sleep(300); await press('Edit'); await until('file bukan UTF-8 ditolak', `/not UTF-8/.test(${id('banner')}.innerText) && !${field}`); await js(`[...document.querySelectorAll('#banner button')].at(-1).click()`);
+  await open('baca.md'); await until('markdown', `!!document.querySelector('.document h3')`); await press('Edit'); await until('markdown disunting sebagai teks', `${field}?.value === '# Judul\\n\\nisi\\n'`); await at('# Judul'); await add(' Baru'); await saveKey(); await until('tersimpan', `!${marked}`); await press('Done'); await until('pratinjau terbaru', `document.querySelector('.document h3')?.textContent === 'Judul Baru'`); ok('tersimpan', existsSync(`${h.repo}\\baca.md`));
+});

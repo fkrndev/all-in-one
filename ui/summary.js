@@ -39,6 +39,8 @@ export function summarize(tools) {
     const k = KINDS[c];
     if (k.file) {
       const files = new Set(list.map(pathOf).filter(Boolean));
+      // Dua file yang berubah masih muat disebut namanya; yang hanya dibaca cukup jumlahnya.
+      if (files.size === 2 && c !== 'read') return `${c} ${[...files].map(name).join(' and ')}`;
       return files.size === 1 ? `${c} ${name([...files][0])}` : files.size ? `${c} ${files.size} files` : `${c} a file`;
     }
     if (c === 'used' && list.length === 1 && list[0].title) return list[0].title;

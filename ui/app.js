@@ -156,9 +156,20 @@ const browser = previews({
     return confirmAction(`Let ${who} use ${host}?`, `${who} can then open this site in the Preview panel, read it, click and type there. The preview has its own profile, so you are not signed in to anything unless you signed in there.`, 'Allow', false).finally(() => { if (s) bell.answered(s); });
   },
 });
+// Penutupan jendela hanya ditahan selama ada suntingan yang belum disimpan.
+let holding = null, unsavedNames = [];
+function holdWindow(names) {
+  unsavedNames = names;
+  if (Boolean(names.length) === Boolean(holding)) return;
+  if (names.length) holding = appWindow.onCloseRequested(async (e) => {
+    if (unsavedNames.length && !await confirmAction('Close without saving?', `Not saved yet: ${unsavedNames.join(', ')}`, 'Close without saving')) e.preventDefault();
+  });
+  else { holding.then((off) => off()); holding = null; }
+}
 const dock = sidePanel({
   preview: (cwd) => browser.tab(cwd),
   node: $('side'), views: { changes: { node: changesNode, refresh: () => changes.refresh() }, tasks: { node: taskPage.node, refresh: () => taskPage.draw(current) }, side: { node: sidePage.node, refresh: () => { sidePage.draw(current); sidePage.focus(); } }, usage: { node: usagePage.node, refresh: () => usagePage.refresh(current) } }, folder: () => current?.cwd, guard,
+  saved: () => changes.soon(), unsaved: (names) => holdWindow(names),
   mention: (path) => { if (current) box.insert(`${mention(path)} `); }, openTerminal: () => shells.toggle(true),
   shown: () => panel('side'), hide: () => panel(null),
 });

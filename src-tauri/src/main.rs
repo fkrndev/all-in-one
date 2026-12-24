@@ -437,7 +437,7 @@ fn main() {
             combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
             preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, outside::list_outside, outside::open_outside, code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
-            workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text,
+            workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text, workspace::save_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, sign_in_connector, kill_task,
             terminal::open_terminal, terminal::write_terminal, terminal::terminal_drawn, terminal::resize_terminal, terminal::close_terminal
         ])

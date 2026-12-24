@@ -10,6 +10,8 @@ test('summaries read like a sentence', () => {
   assert.equal(summarize([edit('D:\\p\\instruction.md', undefined, 'a\n'), run('ls')]), 'Created instruction.md, ran a command');
   assert.equal(summarize([read('a/x.js'), read('a/y.js'), run('a'), run('b'), edit('x', 'a', 'b')]), 'Read 2 files, ran 2 commands, edited x');
   assert.equal(summarize([read('x'), read('x')]), 'Read x');
+  assert.equal(summarize([edit('src/main.rs', 'a', 'b'), edit('src/workspace.rs', 'a', 'b'), edit('src/main.rs', 'b', 'c')]), 'Edited main.rs and workspace.rs');
+  assert.equal(summarize([edit('a', 'x', 'y'), edit('b', 'x', 'y'), edit('c', 'x', 'y'), edit('d', undefined, 'y'), edit('e', undefined, 'y')]), 'Edited 3 files, created d and e');
   assert.equal(summarize([{ kind: 'other', title: 'Updated todos' }]), 'Updated todos');
   assert.equal(summarize([{ kind: 'edit' }]), 'Edited a file');
 });

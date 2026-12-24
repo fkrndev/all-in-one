@@ -53,6 +53,12 @@ disertakan di repo ini. Bisa dimatikan di Settings.
 
 Sesi bisa **disematkan** dan **diarsipkan** lewat menu "⋯". Urutan folder dan arsipnya ada di tombol di sebelah filter agent.
 
+## Menyunting file
+
+Buka file di panel kanan (tombol **+**, lalu File), lalu tekan ikon pensil. **Ctrl+S** menyimpan. Kalau agent mengubah file yang
+sama, aplikasi tidak menimpanya: kamu memilih memuat isi terbaru atau tetap memakai punyamu. File yang bukan teks UTF-8 atau lebih
+dari 1 MB hanya bisa dilihat.
+
 ## Bekerja dengan git
 
 - **Komentar di diff:** arahkan mouse ke baris di panel Changes, tulis komentarnya, lalu kirim semuanya sekaligus ke agent.
