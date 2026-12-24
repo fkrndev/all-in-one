@@ -1,7 +1,7 @@
 // Fungsi murni untuk Markdown dan diff. Hasil Markdown selalu berupa simpul DOM,
 // tidak pernah HTML mentah, jadi isi jawaban tidak bisa menyisipkan elemen.
 
-/** Baris diff: { kind: 'same' | 'add' | 'del' | 'gap', text }. */
+/** Baris diff: { kind: 'same' | 'add' | 'del' | 'gap', text, at }. `at` adalah nomor barisnya; untuk yang dihapus, nomor lamanya. */
 export function diffLines(before, after, context = 3) {
   const split = (t) => (t ? t.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n') : []);
   const a = split(before), b = split(after);
@@ -28,6 +28,8 @@ export function diffLines(before, after, context = 3) {
     }
   }
   lines.push(...a.slice(a.length - end).map(line('same')));
+  let old = 0, now = 0;
+  for (const l of lines) { if (l.kind !== 'add') old++; if (l.kind !== 'del') now++; l.at = l.kind === 'del' ? old : now; }
 
   const near = new Uint8Array(lines.length);
   lines.forEach((l, i) => { if (l.kind !== 'same') near.fill(1, Math.max(0, i - context), i + context + 1); });
@@ -103,8 +105,11 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
-export const diffView = (before, after) => el('pre', { className: 'diff' }, ...diffLines(before, after).map((l) =>
-  el('div', { className: l.kind, textContent: ({ add: '+ ', del: '- ', same: '  ', gap: '' })[l.kind] + l.text })));
+/** `each(line, node)` boleh mengubah barisnya dan mengembalikan simpul untuk ditaruh di bawahnya. */
+export const diffView = (before, after, each = null) => el('pre', { className: 'diff' }, ...diffLines(before, after).flatMap((l) => {
+  const node = el('div', { className: l.kind, textContent: ({ add: '+ ', del: '- ', same: '  ', gap: '' })[l.kind] + l.text });
+  return [node, ...(each && l.kind !== 'gap' ? each(l, node) : [])];
+}));
 
 const spans = (text) => inline(text).map((s) => {
   if (s.kind === 'text') return s.text;

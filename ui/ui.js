@@ -78,6 +78,13 @@ export const confirmAction = (title, text, label, danger = true) => dialog((form
   form.append(el('strong', { textContent: title }), ...[text].flat().map((x) => (typeof x === 'string' ? el('p', { textContent: x }) : x)), buttons(label, danger, done));
 });
 
+/** Dialog dengan isian sendiri; hasilnya hanya jadi atau tidak. */
+export const form = (title, nodes, label) => dialog((box, done) => {
+  box.onsubmit = (e) => { e.preventDefault(); done(true); };
+  box.append(el('strong', { textContent: title }), ...nodes, buttons(label, false, done));
+  setTimeout(() => box.querySelector('textarea, input:not([type=checkbox])')?.focus());
+});
+
 /** Pencarian semua sesi. rows: { label, hint, run } */
 export const searchDialog = (rows) => dialog((form, done) => {
   const field = el('input', { type: 'search', placeholder: 'Search sessions', ariaLabel: 'Search sessions', autofocus: true });
