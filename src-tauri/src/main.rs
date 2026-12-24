@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 
 mod claude_sessions;
+mod code_map;
 mod combined;
 mod dictation;
 mod handoff;
@@ -84,7 +85,7 @@ impl Devin {
     /// Riwayat satu sesi beserta jawaban `session/load`. Sesinya sekaligus siap dipakai.
     async fn replay(&self, app: &AppHandle, session: &str, cwd: &Value, folders: &Value) -> Result<(Vec<Value>, Value), String> {
         self.1.lock().unwrap().insert(session.to_owned(), Vec::new());
-        let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": [], "additionalDirectories": folders });
+        let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": code_map::for_devin(app), "additionalDirectories": folders });
         let answer = self.request(app, "session/load", params).await;
         let history = self.1.lock().unwrap().remove(session).unwrap_or_default();
         Ok((history, answer?))
@@ -280,7 +281,7 @@ async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, 
     if agent == "claude" {
         return claude.create(&app, &cwd, "", Vec::new()).await;
     }
-    devin.request(&app, "session/new", json!({ "cwd": cwd, "mcpServers": [] })).await
+    devin.request(&app, "session/new", json!({ "cwd": cwd, "mcpServers": code_map::for_devin(&app) })).await
 }
 
 #[tauri::command]
@@ -288,7 +289,7 @@ async fn load_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_,
     if let Some(id) = own(&session) {
         return claude.load(&app, id).await;
     }
-    let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": [], "additionalDirectories": folders });
+    let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": code_map::for_devin(&app), "additionalDirectories": folders });
     devin.request(&app, "session/load", params).await
 }
 
@@ -398,10 +399,11 @@ fn main() {
         .manage(terminal::Terminals::default())
         .manage(notify::Alarm::default())
         .manage(dictation::Dictation::default())
+        .manage(code_map::CodeMap::default())
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_folders, claude_mode_changed,
+            code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, sign_in_connector, kill_task,

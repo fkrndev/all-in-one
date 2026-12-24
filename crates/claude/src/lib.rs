@@ -29,6 +29,8 @@ pub struct Options {
     pub mode: Option<String>,
     /// Pakai login langganan pengguna, bukan kunci API yang mungkin ada di lingkungan.
     pub own_login: bool,
+    /// Argumen CLI tambahan dari aplikasi.
+    pub extra: Vec<OsString>,
 }
 
 /// Kunci dan token di lingkungan. Claude mendahulukannya di atas login langganan, dan pemakaiannya ditagih terpisah.
@@ -69,6 +71,7 @@ impl Options {
         for folder in &self.folders {
             pair("--add-dir", folder);
         }
+        args.extend(self.extra.iter().cloned());
         args
     }
 }

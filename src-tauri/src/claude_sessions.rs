@@ -96,6 +96,7 @@ impl Sessions {
             effort: choice("effort"),
             mode: choice("mode"),
             own_login,
+            extra: crate::code_map::for_claude(app),
         };
         let claude = match start(app, &store, &options).await {
             // Pesan pertama yang gagal, misalnya karena belum login, bisa membuat Claude tidak menyimpan sesinya.

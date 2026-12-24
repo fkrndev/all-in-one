@@ -36,6 +36,16 @@ Klik nama agent di bawah kotak pesan, lalu pilih yang lain. Percakapannya tetap 
 - Di repositori git, kondisi file dicatat setiap kali berganti agent (`refs/all-in-one/`, di luar cabang mana pun) dan bisa dikembalikan
   lewat **Restore files**.
 
+## Peta kode
+
+Setiap sesi membawa [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) (MIT), supaya agent bisa mencari di indeks
+proyek daripada membaca file satu per satu. Agent sendiri yang memutuskan kapan memakainya, dan indeksnya baru dibuat saat itu.
+
+- Menyala sejak awal; sakelarnya di **More → Settings → Code map**.
+- Programnya diunduh sekali dari rilis GitHub-nya (47 MB, 352 MB di disk) dan dicocokkan dengan checksum yang dikunci di
+  `src-tauri/src/code_map.rs`. Pemasang resminya tidak dijalankan, jadi pengaturan agent lain di komputer tidak berubah.
+- Program dan indeksnya ada di `%LOCALAPPDATA%\local.duet.app`. Saat mengindeks, RAM-nya dibatasi 1 GB.
+
 ## Dikte
 
 Tombol mikrofon di kotak pesan (atau `Ctrl+M`) mengubah ucapan jadi teks, yang bisa diperbaiki dulu sebelum dikirim. Pengenalnya

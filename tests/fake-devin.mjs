@@ -71,6 +71,7 @@ async function turn(id, whole) {
   await sleep(150);
   if (text.includes('QUOTA')) throw new Error('Quota exhausted.');
   if (text.includes('SHOWNOTE')) say('agent_message_chunk', `Note: ${note || 'none'}\n\n`);
+  if (text.includes('SERVERS')) say('agent_message_chunk', `Servers: ${s.servers.map((x) => `${x.name} ${x.env.map((e) => e.name).join('+')}`).join() || 'none'}.\n\n`);
   if (text.includes('WORK')) {
     plan(0);
     await tool(randomUUID(), { title: 'Edit file', kind: 'edit', content: diff(`${s.cwd}\\src\\app.js`, 'let a = 1;\nlet b = 2;\n', 'let a = 10;\nlet b = 2;\n') });
@@ -134,9 +135,9 @@ async function turn(id, whole) {
 const handlers = {
   initialize: () => ({ protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'fake' } }),
   // Seperti Devin asli, sesi kosong hilang kalau prosesnya mati.
-  'session/new': ({ cwd }) => {
+  'session/new': ({ cwd, mcpServers = [] }) => {
     const id = `fake-${randomUUID().slice(0, 8)}`, o = { mode: 'accept-edits', model: 'adaptive', thought_level: 'medium', speed: 'standard' };
-    empty.set(id, { cwd, title: '', o, log: [], at: new Date().toISOString() });
+    empty.set(id, { cwd, title: '', o, log: [], at: new Date().toISOString(), servers: mcpServers });
     send({ method: 'session/update', params: { sessionId: id, update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact', description: 'Force conversation compaction' }, { name: 'plan', description: 'Switch to Plan mode' }] } } });
     return { sessionId: id, configOptions: options(o) };
   },
@@ -144,10 +145,11 @@ const handlers = {
     const all = Object.entries(db), at = Number(cursor ?? 0);
     return { sessions: all.slice(at, at + 2).map(([sessionId, s]) => ({ sessionId, cwd: s.cwd, additionalDirectories: s.dirs ?? [], title: s.title, updatedAt: s.at, _meta: { 'cognition.ai/hasUserMessages': true } })), ...(at + 2 < all.length ? { nextCursor: String(at + 2) } : {}) };
   },
-  'session/load': ({ sessionId, additionalDirectories }) => {
+  'session/load': ({ sessionId, additionalDirectories, mcpServers = [] }) => {
     const s = db[sessionId];
     if (!s) throw new Error('Session not found');
     s.dirs = additionalDirectories ?? [];
+    s.servers = mcpServers;
     for (const u of s.log) update(sessionId, u, false);
     tellSteps(sessionId);
     return { configOptions: options(s.o) };

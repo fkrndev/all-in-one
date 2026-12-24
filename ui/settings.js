@@ -6,7 +6,7 @@ import { LANGUAGES } from './dictation.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, continues, setContinues, zoom, setZoom, language, setLanguage }) {
+export function settings({ get, set, preview, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -32,6 +32,14 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
   const spoken = el('select', { ariaLabel: 'Dictation language' }, ...LANGUAGES.map(([value, name]) => el('option', { value, textContent: name, selected: value === language() })));
   spoken.onchange = () => setLanguage(spoken.value);
 
+  const mapSwitch = toggle('Code map', () => codeMap().on, setCodeMap);
+  const mapItem = item('Code map', '', mapSwitch), about = mapItem.querySelector('p');
+  watchCodeMap(() => {
+    const { on, status, error } = codeMap(), what = 'Agents look things up in an index of your project instead of reading file after file. They decide when it is worth it. Everything stays on this computer.';
+    mapSwitch.ariaChecked = String(on);
+    about.textContent = !on ? what : { downloading: `${what} Downloading it once (47 MB, 352 MB on disk)…`, failed: `It could not be installed: ${error} Turn it off and on to try again.` }[status] ?? `${what} Applies to sessions you open from now on.`;
+  });
+
   function sync() { urgent.disabled = done.disabled = volume.disabled = !get('sound'); }
   sync();
 
@@ -44,6 +52,7 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
     option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session.', 'toast'),
     el('h3', { textContent: 'General' }),
     item('Continue when background commands finish', 'Tells Devin the result so it can continue on its own. Each time uses one turn. Claude always does this.', toggle('Continue when background commands finish', continues, setContinues)),
+    mapItem,
     item('Dictation language', 'Speak with the microphone button or Ctrl+M. Google Chrome turns your voice into text online.', spoken),
     item('Interface size', 'You can also use Ctrl + and Ctrl −.', size));
 }

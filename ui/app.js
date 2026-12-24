@@ -48,6 +48,8 @@ function language() { return store.get('dictation-language', 'id-ID'); }
 /** Agent untuk sesi baru: yang terakhir dipilih. */
 const chosen = () => agents[store.get('agent', 'devin')] ?? agents.devin;
 
+/** Peta kode untuk agent: { on, status, error }. */
+let codeMap = { on: true, status: 'missing' }, paintCodeMap = () => {};
 let focused = true;
 const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
@@ -79,7 +81,7 @@ const mic = dictation({
 const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, create: startIn, rename, remove: confirmRemove });
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
-  continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); },
+  continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, codeMap: () => codeMap, openSettings: () => openSettings(),
   saved: (s) => same(s, startOptions(s.cwd, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.cwd, agentOf(s))]: keepable(s) }), handOff, kill,
 });
 const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1 });
@@ -326,10 +328,27 @@ function openPage(kind) {
   }, () => openPage(kind));
 }
 
+function mapped(next) {
+  const usable = (x) => x.on && x.status === 'ready', changed = usable(codeMap) !== usable(next);
+  codeMap = next;
+  paintCodeMap();
+  refresh();
+  // Sesi yang masih kosong dibuat lagi supaya langsung ikut; yang sudah berjalan tidak diganggu.
+  const s = current;
+  if (changed && s?.empty && s.ready && !s.busy && !s.reading && !s.folders.length && scroll.contains(s.log)) guard(async () => { current = null; await remove(s); await startIn(s.cwd, agentOf(s)); });
+}
+async function setCodeMap(on) {
+  store.set('code-map', on);
+  // Sakelarnya langsung berubah; jawabannya menyusul.
+  codeMap = { ...codeMap, on };
+  mapped(await invoke('code_map', { on }));
+}
+
 function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
+    codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -1022,6 +1041,8 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { const s = sessions.get(payload); if (s) select(s); });
 
+await listen('code-map', ({ payload }) => mapped(payload));
+
 await listen('terminal-exit', ({ payload: [id, code] }) => shells.ended(id, code));
 
 await listen('tauri://drag-drop', ({ payload }) => { if (current) box.addPaths(payload.paths); });
@@ -1119,6 +1140,8 @@ document.addEventListener('click', (e) => {
 // ---- Mulai ----
 
 focused = await appWindow.isFocused();
+// Sebelum sesi pertama dibuat, supaya sesi itu sudah membawanya.
+codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 setZoom(zoom);
 toggleSidebar(store.get('no-sidebar', false));
 panel(store.get('panel', 'environment'));
