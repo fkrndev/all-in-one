@@ -60,7 +60,7 @@ export function crossing({ sessions, find, updates, allow, unasked, deliver, sug
       const others = sessions().filter((s) => s !== from).sort((x, y) => (y.updatedAt ?? '').localeCompare(x.updatedAt ?? ''));
       if (tool === 'list') {
         const q = String(a.search ?? '').toLowerCase(), found = others.filter((s) => `${s.title} ${s.home}`.toLowerCase().includes(q));
-        return say(found.length ? `${found.slice(0, 40).map(line).join('\n')}${found.length > 40 ? `\n(${found.length - 40} more; search to narrow it down)` : ''}\n\nThis session is “${from.title}”, id ${markOf(from)}.` : 'No other sessions match.');
+        return say(found.length ? `${found.length} other ${found.length === 1 ? 'session' : 'sessions'}${q ? ' match' : ''}:\n${found.slice(0, 40).map(line).join('\n')}${found.length > 40 ? `\n(${found.length - 40} more; search to narrow it down)` : ''}\n\nThis session is “${from.title}”, id ${markOf(from)}.` : 'No other sessions match.');
       }
       if (tool === 'suggest') {
         const task = Object.fromEntries(['title', 'why', 'message'].map((k) => [k, String(a[k] ?? '').trim()]));

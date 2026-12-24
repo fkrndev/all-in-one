@@ -2,173 +2,187 @@
 
 # all-in-one
 
-Menggabungkan semua AI agent CLI di satu platform. Tujuannya: kita bisa pindah ke AI lain semau kita, **di sesi yang sama**.
-Contohnya, satu sesi dikerjakan Devin, lalu saat kuota Devin habis, Claude yang melanjutkan.
+All your AI agent CLIs in one place. The goal: switch to another AI whenever you want, **in the same session**.
+For example, Devin works on a session, and when Devin's quota runs out, Claude continues it.
 
-Aplikasinya bernama **All in One Code**: aplikasi desktop Windows yang ringan (Tauri 2 + Rust, tampilan HTML/CSS/JS tanpa framework).
+The app is called **All in One Code**: a lightweight Windows desktop app (Tauri 2 + Rust, with a plain HTML/CSS/JS interface).
 
-## Status
+## What works
 
 | | |
 |---|---|
-| Devin CLI | Sudah bisa dipakai |
-| Claude Code CLI | Sudah tersambung sebagai sesi sendiri |
-| Pindah agent di tengah sesi | Sudah bisa |
+| Devin CLI | Yes |
+| Claude Code CLI | Yes |
+| Switching agents in the middle of a session | Yes |
 
-Yang sudah ada untuk Devin: sesi dari semua folder, izin dan pertanyaan dari agent, daftar tugas, pesan susulan dan antrean,
-tugas latar yang dilanjutkan otomatis, pilihan model dengan harga, terminal, diff git, pratinjau file, skill, konektor MCP,
-serta alarm dan notifikasi Windows saat agent butuh kamu.
+Both agents get the same interface: sessions from all your folders, permission cards (you can edit a command before it runs),
+questions, plans, subagents with their steps, background tasks, model and effort pickers, usage, a terminal, git, file
+editing, skills, MCP connectors, plugins, and Windows notifications with an alarm when an agent needs you.
 
-Kemampuan khusus Devin juga didukung: subagent beserta langkahnya, mengubah perintah sebelum diizinkan, fork dan revert dari
-pesan mana pun, pertanyaan sampingan lewat `/btw`, folder kerja tambahan, serta pemakaian token dan biaya. Yang belum: membuka
-sesi Devin Cloud.
+A few things exist for only one agent, because the other CLI does not offer them:
 
-Untuk Claude: percakapan, izin (perintahnya bisa diubah), pertanyaan, rencana, subagent, tugas latar, model dan effort, pemakaian,
-serta konektor MCP. Setiap agent memakai skill, alat, aturan, dan mode izinnya sendiri.
+- **Claude only:** suggestions for your next message, and the 5-hour and weekly limits. Hover over the ring below the message box to see them.
+- **Devin only:** handing a task off to Devin Cloud, and sharing a session with your Devin team. Opening cloud sessions is not supported.
 
-## Pindah agent di sesi yang sama
+## Switching agents in the same session
 
-Klik nama agent di bawah kotak pesan, lalu pilih yang lain. Percakapannya tetap satu:
+Click the agent's name below the message box and pick the other one. It stays one conversation:
 
-- Agent yang baru menerima catatan serah terima: pesanmu, jawaban akhir, daftar tugas, dan file yang berubah. Kalau ia pernah bekerja
-  di sesi itu, ia hanya diberi tahu yang terjadi selama ia pergi. Percakapan lengkapnya tersedia sebagai file kalau ia butuh detail.
-- Catatannya disusun aplikasi, jadi tetap bisa dibuat saat kuota agent sebelumnya habis. Dalam keadaan itu aplikasi menawarkan pindah,
-  tidak pernah pindah sendiri.
-- Skill, alat, dan mode izin tidak ikut pindah, dan hanya satu agent yang bekerja pada satu waktu.
-- Di repositori git, kondisi file dicatat setiap kali berganti agent (`refs/all-in-one/`, di luar cabang mana pun) dan bisa dikembalikan
-  lewat **Restore files**.
+- The new agent gets a handover note with your messages, the final answers, the task list and the changed files. If it worked in
+  this session before, it is only told what happened while it was away. The full conversation is available as a file if it needs details.
+- The app writes the note itself, so it also works when the previous agent has run out of quota. The app then offers to switch; it
+  never switches on its own.
+- Skills, tools and permission modes do not carry over, and only one agent works at a time.
+- In a git repository, the state of your files is recorded at every switch (under `refs/all-in-one/`, outside any branch). **Restore files** brings it back.
 
-## Devin dan Claude saling membantu
+## Devin and Claude helping each other
 
-Minta saja di percakapan, misalnya "tanya Devin soal ini" atau "suruh Claude mengerjakan bagian tes". Agent yang diminta bekerja sebagai
-subagent di folder yang sama: langkahnya terlihat di **Background tasks**, izinnya ditanyakan di percakapan itu juga, dan hasilnya
-kembali ke agent yang meminta. Pemakaiannya memotong kuota agent yang membantu, jadi aplikasi minta persetujuan sekali per sesi.
-Agent pembantu tidak bisa memanggil yang lain lagi.
+Just ask, for example "ask Devin about this" or "let Claude do the tests". The other agent works as a subagent in the same folder: you can
+follow its steps under **Background tasks**, its permission questions appear in the same conversation, and its result goes back to
+the agent that asked. It uses its own quota, so the app asks you once per session. A helper cannot call further helpers.
 
-## Sesi dari Claude Desktop
+## Sessions that know about each other
 
-Sesi lokal Claude Code dari Claude Desktop dan terminal ikut muncul di sidebar. Membukanya hanya membaca; saat kamu mengirim pesan,
-percakapannya berlanjut di sini sebagai **salinan**, jadi yang asli tidak berubah. Yang asli hanya terhapus kalau kamu memilih
-**Delete original**. Bisa juga langsung dipindah ke Devin.
-Perlu [Node.js](https://nodejs.org). Aplikasi mengunduh [Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)
-milik Anthropic satu kali (2 MB, versinya dipatok dan dicocokkan dengan checksum); SDK itu punya ketentuan sendiri dan tidak
-disertakan di repo ini. Bisa dimatikan di Settings.
+- Ask "which session worked on the login?" or "tell the API session that the schema changed". An agent can list your other sessions, read
+  them, and send them messages. Reading a session from another project and sending messages need your approval the first time.
+- When an agent notices something worth doing outside the current task, it can show a **suggested task** card. You start it in its own
+  session, start it in a worktree, have it done right there, or dismiss it.
+- Messages between sessions stop after a few rounds without you, so two agents cannot keep each other busy forever.
 
-Sesi bisa **disematkan** dan **diarsipkan** lewat menu "⋯". Urutan folder dan arsipnya ada di tombol di sebelah filter agent.
+## Going back, branching off, and side questions
 
-## Dua sesi berdampingan
+- **Duplicate** in a session's "⋯" menu continues in a copy, and the original stays as it is. **Fork** below any message branches off from that point.
+  Both work on the same files, so undo file changes you do not want before you go back. Sessions shared by two agents cannot be forked yet.
+- **Revert** removes a message and everything after it, and puts the files back.
+- **Side chat** (`Ctrl+;` or `/btw`) answers a question about the conversation without interrupting the work. `/recap` summarizes the session there.
 
-**Open side by side** di menu "⋯" sebuah sesi, atau Ctrl+klik di sidebar. Devin dan Claude bisa bekerja bersamaan di layar yang sama,
-masing-masing dengan kotak pesan dan izinnya sendiri. **More → View** mengatur seberapa banyak langkah agent yang ditampilkan:
-Summary, Normal, atau Verbose.
+## Code review
 
-## Banyak sesi, antrean, dan menunggu sesuatu
+Press **Review** in the Changes panel, or type `/code-review`. A fresh session of Devin or Claude, which has not seen your conversation, looks
+for real problems in the changes you are viewing. The findings appear as a card and at the right lines of the diff. Send them to be
+fixed one at a time or all at once, or dismiss them.
 
-- Beberapa sesi Devin dan Claude bisa bekerja sekaligus; yang sedang bekerja ditandai cahaya di sekeliling barisnya di sidebar.
-- Saat agent bekerja, **Enter** menyisipkan pesan ke pekerjaan yang berjalan, dan **Ctrl+Enter** menaruhnya di antrean. Pesan yang
-  mengantre bisa dikirim paksa dengan **Send now**.
-- Minta agent menjalankan penunggu sebagai perintah latar yang berhenti saat keadaannya berubah. Begitu berhenti, agent melanjutkan
-  sendiri, termasuk Devin.
+## Working with git
 
-## Perubahan setiap giliran
+- **Changes panel:** a diff with line numbers, syntax colors and highlighted edits. Click `branch → working tree` to choose what to compare:
+  uncommitted work, everything since the main branch, another branch, or one commit. Mark files as reviewed; the mark disappears when a file changes again.
+- **Comments:** hover over a line, write a comment, and send them all to the agent at once.
+- **Commit, push and pull requests** from the same panel, with the state of the checks. Pull requests need the [GitHub CLI](https://cli.github.com).
+- **Auto-fix**, in the pull request's "⋯" menu: while the app is open, it looks at the pull request every minute. When a check fails, a conflict
+  appears, or someone who can push to the repository comments, the agent fixes it, commits, and pushes to the same branch. Comments from anyone else are ignored.
+  It stops after five tries that do not help.
+- **Merge when ready** turns on GitHub's own auto-merge. Sessions can also be archived when their pull request is done (off by default, in Settings).
+- **Worktree:** choose it below the message box, and the session works in a copy of the project on a new branch (`<project>.worktrees`). A copy that
+  still holds work is never deleted automatically.
 
-Setiap kali agent selesai, kartunya menyebut file yang berubah, termasuk oleh perintah terminal. **Undo** mengembalikan filenya saja
-dan bisa dibatalkan lagi dengan **Redo**; kalau filenya sudah kamu ubah sesudah itu, aplikasi bertanya dulu. Perlu folder git, dan
-cabang serta riwayat git-mu tidak disentuh.
+Every time an agent finishes, a card lists the files it changed, including changes made by terminal commands. **Undo** puts only the files back, and
+**Redo** reverses that. If you changed a file since, the app asks first. This needs a git folder; your branches and history are not touched.
 
-## Panel Changes
+## Preview
 
-Diff dengan nomor baris, warna kode, dan sorotan bagian yang berubah. Klik `cabang → working tree` untuk memilih pembandingnya: yang
-belum di-commit, semua sejak cabang utama, cabang lain, atau satu commit. Lingkaran di setiap file menandai yang sudah kamu tinjau;
-tandanya gugur sendiri kalau isinya berubah lagi.
+The Preview panel shows the same page to you and to the agent, which can open it, look at it, click and type. It runs Microsoft Edge without
+a window, with its own profile. Sites other than `localhost` need your approval, once per site.
 
-## Hemat RAM
+- **Dev server:** the panel starts your project's server and opens the page. The command comes from `.claude/launch.json` (the format Claude Code
+  Desktop uses) or from `package.json`. When an agent wants to start it, you approve each command once.
+- **Point at an element:** press the target button and click something on the page. A picture, its HTML and its location go into your message.
+- **Checking its own work:** in projects with a dev server, agents are asked to look at the page after changing it. Turn this off in Settings, or
+  with `"autoVerify": false` in `launch.json`.
 
-Hanya bagian akhir percakapan yang digambar; yang lama dimuat saat kamu menggulir ke atas. Sesi yang tidak dilihat dilepas dari layar,
-dan proses Claude yang menganggur lebih dari 10 menit ditutup sampai kamu mengirim pesan lagi. Ingatan agent tidak terpengaruh, karena
-konteksnya disimpan Devin dan Claude sendiri.
+## Many sessions at once
 
-## Konektor dan plugin
+- Several Devin and Claude sessions can work at the same time. A light travels around the row of each session that is working.
+- While an agent works, **Enter** adds your message to the running work, and **Ctrl+Enter** queues it. **Send now** pushes a queued message in.
+- **Open side by side** in a session's "⋯" menu, or Ctrl+click in the sidebar, shows two sessions next to each other.
+- Ask an agent to wait for something with a background command that ends when the situation changes. When it ends, the agent continues by itself.
+- **Scheduled** sends a saved message to an agent once, hourly, daily, on weekdays, weekly, or when you press **Run now**. You can also ask for it in
+  a conversation; the agent proposes, and you check and save. The app has to be open. A missed run can happen once when it opens again.
 
-- **Connectors → Add connector:** GitHub, Gmail, Google Drive, Google Sheets, database (PostgreSQL, MySQL, SQLite), atau alamat MCP lain,
-  untuk Devin, Claude, atau keduanya. Token dan kata sandi diteruskan ke CLI agent dan tidak disimpan aplikasi ini.
-- **More → Plugins:** katalog plugin Claude, atau plugin Devin dari GitHub. Plugin bisa menjalankan perintah di komputermu, jadi
-  pasang hanya yang kamu percaya.
+## Panels
 
-## Menyunting file
+Drag the side panel's bar to move the panel to the left, right or bottom. Drag its edge to resize it, and drag tabs to reorder them. Drag a tab
+out of the window, or choose **Open this tab in its own window**, to put it on another screen. Close that window and the tab returns, with unsaved edits.
 
-Buka file di panel kanan (tombol **+**, lalu File), lalu tekan ikon pensil. **Ctrl+S** menyimpan. Kalau agent mengubah file yang
-sama, aplikasi tidak menimpanya: kamu memilih memuat isi terbaru atau tetap memakai punyamu. File yang bukan teks UTF-8 atau lebih
-dari 1 MB hanya bisa dilihat.
+Right-click a file name anywhere to open it in VS Code or another installed editor, attach it to your message, show it in Explorer, or copy
+its path. `Ctrl+/` lists all keyboard shortcuts.
 
-## Tugas terjadwal
+To edit a file, open it in the side panel, press the pencil, and save with **Ctrl+S**. If an agent changed the same file in the meantime, nothing
+is overwritten: you choose which version to keep. Files that are not UTF-8 text, or are larger than 1 MB, can only be viewed.
 
-Menu **Scheduled** menyimpan pesan yang dikirim sendiri ke Devin atau Claude: sekali pada tanggal tertentu, setiap jam, hari, hari
-kerja, atau minggu, atau hanya saat kamu menekan **Run now**. Bisa juga diminta di percakapan, misalnya "besok jam 9 cek error":
-agent mengusulkan, lalu kamu memeriksa dan menyimpannya di formulir. Di sesi bermode Bypass, jadwalnya
-langsung tersimpan dan kamu diberi tahu di percakapan. Setiap kali berjalan, tugasnya mendapat sesi baru di folder yang dipilih. Aplikasinya harus terbuka;
-kalau waktunya terlewat, tugasnya bisa dijalankan satu kali saat aplikasi dibuka lagi. Mode Bypass tidak tersedia untuk tugas
-terjadwal, dan kalau agent butuh izin, alarmnya berbunyi dan tugasnya menunggu.
+## Permissions, hooks, connectors and plugins
 
-## Bekerja dengan git
+- **More → Permissions:** what an agent may always do, must always ask, or may never do.
+- **More → Hooks:** commands an agent runs by itself at certain moments, such as formatting files after each change.
+- **Connectors → Add connector:** GitHub, Gmail, Google Drive, Google Sheets, a database (PostgreSQL, MySQL, SQLite), or any other MCP address,
+  for Devin, Claude, or both. Tokens and passwords are passed to the agent's CLI and are not stored by this app.
+- **More → Plugins:** Claude's plugin catalog, or Devin plugins from GitHub. Plugins can run commands on your computer, so only install what you trust.
 
-- **Komentar di diff:** arahkan mouse ke baris di panel Changes, tulis komentarnya, lalu kirim semuanya sekaligus ke agent.
-- **Commit, push, dan pull request** dari panel yang sama, dengan status pemeriksaannya. Pull request perlu [GitHub CLI](https://cli.github.com).
-- **Worktree:** pilih di bawah kotak pesan supaya sesinya bekerja di salinan proyek pada cabang baru (`<proyek>.worktrees`). Salinan yang
-  masih menyimpan pekerjaan tidak pernah dihapus otomatis.
+These pages change the agents' own settings files, so the settings also apply outside this app.
 
-## Pratinjau browser
+## Dictation and call transcripts
 
-Panel Preview menampilkan halaman yang sama untukmu dan agent: agent bisa membuka, melihat, mengklik, dan mengetik di sana. Mesinnya
-Microsoft Edge tanpa jendela dengan profil sendiri. Situs selain `localhost` ditanyakan dulu, sekali per situs.
+The microphone button (or `Ctrl+M`) turns speech into text that you can correct before sending. **+ → Write down a call** does the same for Google Meet,
+Zoom, or anything else that plays on your computer, and keeps what you say apart from what the others say.
 
-## Peta kode
+Both use the [Web Speech API](https://developer.mozilla.org/docs/Web/API/Web_Speech_API) of the Google Chrome you have installed, running without
+a window and with its own profile. **The sound is sent to Google** while they are on. During a call that includes everything your computer plays, so ask the
+others first. No account or API key is needed. Google does not publish a usage limit, so this can change at any time. Transcripts are saved in
+`%LOCALAPPDATA%\local.duet.app\transcripts`.
 
-Setiap sesi membawa [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) (MIT), supaya agent bisa mencari di indeks
-proyek daripada membaca file satu per satu. Agent sendiri yang memutuskan kapan memakainya, dan indeksnya baru dibuat saat itu.
+## Sessions from Claude Desktop
 
-- Menyala sejak awal; sakelarnya di **More → Settings → Code map**.
-- Programnya diunduh sekali dari rilis GitHub-nya (47 MB, 352 MB di disk) dan dicocokkan dengan checksum yang dikunci di
-  `src-tauri/src/code_map.rs`. Pemasang resminya tidak dijalankan, jadi pengaturan agent lain di komputer tidak berubah.
-- Program dan indeksnya ada di `%LOCALAPPDATA%\local.duet.app`. Saat mengindeks, RAM-nya dibatasi 1 GB.
+Local Claude Code sessions from Claude Desktop and the terminal appear in the sidebar. Opening one only reads it. When you send a message, the
+conversation continues here as a **copy**, so the original does not change. The original is only deleted if you choose **Delete original**.
 
-## Dikte
+This needs [Node.js](https://nodejs.org). The app downloads Anthropic's [Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk) once
+(2 MB, with a pinned version and checksum). The SDK has its own terms and is not part of this repository. You can turn this off in Settings.
 
-Tombol mikrofon di kotak pesan (atau `Ctrl+M`) mengubah ucapan jadi teks, yang bisa diperbaiki dulu sebelum dikirim. Pengenalnya
-[Web Speech API](https://developer.mozilla.org/docs/Web/API/Web_Speech_API) milik Google Chrome yang terpasang, dijalankan tanpa
-jendela dengan profil sendiri. **Suaranya dikirim ke Google** selama tombolnya merah; mikrofon mati sendiri setelah 30 detik hening.
-Tidak perlu akun atau kunci API. Google tidak mengumumkan batas pemakaiannya, jadi bisa berubah sewaktu-waktu.
+## Code map
 
-## Menjalankan
+Every session comes with [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) (MIT), so agents can look things up in an index of your
+project instead of reading file after file. The agent decides when to use it, and the index is only built then.
 
-Perlu [Rust](https://rustup.rs), [Tauri CLI 2](https://tauri.app), dan setidaknya salah satu dari
-[Devin CLI](https://docs.devin.ai/cli) atau [Claude Code CLI](https://code.claude.com/docs).
+- On by default; the switch is in **Settings → Code map**.
+- It is downloaded once from its GitHub releases (47 MB, 352 MB on disk) and checked against the checksum in `src-tauri/src/code_map.rs`. Its own installer is
+  not run, so the settings of other agents on your computer do not change.
+- The program and its indexes live in `%LOCALAPPDATA%\local.duet.app`. Indexing uses at most 1 GB of memory.
+
+## Memory use
+
+Only the last part of a conversation is drawn; older parts load as you scroll up. Sessions you are not looking at are released from the screen, and a
+Claude process that has been idle for 10 minutes is closed until your next message. This does not affect what the agents remember, because Devin and
+Claude keep their own context.
+
+## Running it
+
+You need [Rust](https://rustup.rs), [Tauri CLI 2](https://tauri.app), and at least one of
+[Devin CLI](https://docs.devin.ai/cli) and [Claude Code CLI](https://code.claude.com/docs).
 
 ```powershell
 cargo tauri build --no-bundle
-.\target\release\all-in-one-code.exe D:\proyek
+.\target\release\all-in-one-code.exe D:\project
 ```
 
-All in One Code menjalankan CLI asli yang terpasang di komputer dan memakai login CLI itu sendiri. Tombol **Sign in** hanya menjalankan
-perintah login resminya di panel terminal; aplikasi ini tidak membaca atau menyimpan kredensial apa pun.
-Lokasi CLI yang lain bisa diatur lewat `AIO_DEVIN` dan `AIO_CLAUDE`. Dikte perlu [Google Chrome](https://www.google.com/chrome/).
+All in One Code runs the original CLIs installed on your computer and uses their own sign-in. The **Sign in** button only runs the official
+sign-in command in the terminal panel; this app does not read or store any credentials. Settings shows the version of each CLI and can run its official update.
+Set `AIO_DEVIN` and `AIO_CLAUDE` if a CLI is installed somewhere else. Dictation needs [Google Chrome](https://www.google.com/chrome/).
 
-Proyek ini tidak berafiliasi dengan Cognition maupun Anthropic.
+This project is not affiliated with Cognition or Anthropic.
 
-## Suara
+## Sounds
 
-Suara alarm berasal dari [Pixabay](https://pixabay.com/sound-effects/). Pembuat dan ketentuannya ada di
-[ui/sounds/CREDITS.md](ui/sounds/CREDITS.md); suara itu tidak ikut lisensi kode di repo ini.
+The alarm sounds come from [Pixabay](https://pixabay.com/sound-effects/). Their creators and terms are listed in
+[ui/sounds/CREDITS.md](ui/sounds/CREDITS.md); the sounds are not covered by the license of the code in this repository.
 
-## Isi
+## Layout
 
-- `crates/acp` – pengendali agent lewat [Agent Client Protocol](https://agentclientprotocol.com), tanpa tampilan
-- `crates/claude` – pengendali Claude Code lewat mode `stream-json` resminya, beserta catatan percakapan milik aplikasi
-- `src-tauri` – jendela, git, pratinjau, server MCP bawaan (`relay.rs`), terminal, notifikasi, sesi gabungan (`combined.rs`, `handoff.rs`, `snapshot.rs`), dan perintah yang dipanggil tampilan
-- `ui` – tampilan; yang berbeda antar-agent ada di `ui/agents.js`, dan `ui/vendor` berisi xterm.js (MIT)
-- `tests` – termasuk `fake-devin.cmd` dan `fake-claude.cmd`, CLI tiruan untuk mencoba All in One Code tanpa memakai kuota
+- `crates/acp` – drives an agent through the [Agent Client Protocol](https://agentclientprotocol.com), without any interface
+- `crates/claude` – drives Claude Code through its official `stream-json` mode, and keeps the app's own record of the conversation
+- `src-tauri` – the window, git, preview, built-in MCP servers (`relay.rs`), terminal, notifications, combined sessions (`combined.rs`, `handoff.rs`, `snapshot.rs`), and the commands the interface calls
+- `ui` – the interface; what differs between agents is in `ui/agents.js`, and `ui/vendor` holds xterm.js (MIT)
+- `tests` – includes `fake-devin.cmd` and `fake-claude.cmd`, stand-ins that let you try the app without using any quota
 
-## Tes
+## Tests
 
 ```powershell
 cargo test
