@@ -15,7 +15,7 @@ import { track, end, report, describe } from './tasks.js';
 import { ownerOf, trackAgent } from './subagents.js';
 import { sideChat } from './sidechat.js';
 import { usageView, isReport } from './usage.js';
-import { agents, agentOf } from './agents.js';
+import { agents, agentOf, otherThan, outOfQuota } from './agents.js';
 import { contextOf, sessionOf, limitText, connectorsOf, accountOf } from './claude.js';
 import { alarm, asksUser } from './alarm.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
@@ -46,7 +46,7 @@ const folder = () => current?.cwd ?? store.get('folder', null);
 const chosen = () => agents[store.get('agent', 'devin')] ?? agents.devin;
 
 let focused = true;
-const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && present(), fork, revert, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
+const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
 // All in One Code yang terbuka tapi tidak disentuh selama ini dianggap ditinggal pergi.
 const AWAY = 60_000;
@@ -105,14 +105,21 @@ const unused = {
 };
 
 async function loadList() {
+  // Sesi gabungan dulu, supaya sesi agent di dalamnya tidak muncul dua kali.
+  const inside = new Set();
+  for (const info of await invoke('list_links')) {
+    for (const id of Object.values(info.parts)) inside.add(id);
+    Object.assign(session(info.parts[info.active], info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.folders ?? [], link: info });
+  }
   // Kegagalan satu agent tidak boleh menyembunyikan sesi agent yang lain.
   const claude = invoke('list_claude_sessions').then((list) => {
-    for (const info of list) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
+    for (const info of list) if (!inside.has(info.sessionId)) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
     refresh();
   });
   const stale = unused.all();
   const devin = invoke('list_sessions').then(async (list) => {
     for (const info of list) {
+      if (inside.has(info.sessionId)) continue;
       const used = info._meta?.['cognition.ai/hasUserMessages'] !== false;
       if (used) Object.assign(session(info.sessionId, info.cwd), { title: info.title ?? '', updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
       else if (stale.includes(info.sessionId) && !sessions.has(info.sessionId)) await invoke('delete_session', { session: info.sessionId });
@@ -123,7 +130,7 @@ async function loadList() {
 }
 
 async function remove(s) {
-  await invoke('delete_session', { session: s.id });
+  if (s.link) await invoke('delete_link', { link: s.link.id }); else await invoke('delete_session', { session: s.id });
   sessions.delete(s.id);
   commands.delete(s.id);
   unused.remove(s.id);
@@ -177,10 +184,45 @@ function prepare(s) {
   return s.loading;
 }
 
+/** Memasang sesi agent yang sekarang aktif di dalam sesi gabungan. */
+function adopt(s, { link, session: id, configOptions }) {
+  if (id !== s.id) {
+    sessions.delete(s.id);
+    trail.list = trail.list.map((x) => (x === s.id ? id : x));
+    s.id = id;
+    sessions.set(id, s);
+  }
+  clearTimeout(s.timer);
+  Object.assign(s, { link, options: configOptions ?? [], steps: [], usage: null, window: null, limit: null, approved: null, finished: [], side: null, ready: true });
+}
+
+/** Pilihan awal untuk agent yang baru bergabung. Izin tidak pernah ikut dari agent sebelumnya. */
+async function settle(s, created) {
+  if (created) {
+    await applyOptions(s, startOptions(s.cwd, agentOf(s)));
+    if (agentOf(s).extras && s.folders.length) await setFolders(s, s.folders, [], true);
+  }
+  const mode = s.options.find((o) => o.id === 'mode');
+  if (/^bypass/.test(mode?.currentValue)) await setOption(s, 'mode', agentOf(s).startMode);
+}
+
 async function load(s) {
   talk.reset(s);
   s.tasks.clear();
   s.agents.clear();
+  if (s.link) {
+    s.steps = [];
+    const all = await invoke('load_link', { link: s.link.id });
+    // Langkah revert biasanya datang sebelum jawabannya, jadi jangan sampai terhapus.
+    const steps = s.steps;
+    adopt(s, all);
+    s.steps = steps;
+    for (const u of all.updates) receive(s, u);
+    for (const task of [...s.tasks.values(), ...s.agents.values()]) if (task.end === null) end(task);
+    if (all.created) await settle(s, true);
+    talk.mark(s);
+    return;
+  }
   const loaded = await invoke('load_session', { session: s.id, cwd: s.cwd, folders: s.folders });
   Object.assign(s, { ready: true, options: loaded.configOptions ?? s.options });
 }
@@ -197,7 +239,7 @@ async function renew(s) {
   unused.add(s.id);
   await applyOptions(s, wanted);
   s.ready = true;
-  if (s.folders.length) await setFolders(s, s.folders, []);
+  if (s.folders.length) await setFolders(s, s.folders, [], true);
 }
 
 const choices = (o) => o.options.flatMap((c) => c.options ?? [c]);
@@ -281,12 +323,12 @@ function openSettings() {
 
 async function rename(s) {
   const title = await askText('Rename session', s.title);
-  if (title && title !== s.title) guard(async () => { await invoke('rename_session', { session: s.id, title }); s.title = title; refresh(); });
+  if (title && title !== s.title) guard(async () => { await (s.link ? invoke('update_link', { link: s.link.id, title }) : invoke('rename_session', { session: s.id, title })); s.title = title; refresh(); });
 }
 
 async function confirmRemove(s) {
   if (s.busy) return guard(() => { throw `Stop ${agentOf(s).name} before deleting this session.`; });
-  if (!await confirmAction('Delete this session?', `“${s.title}” will be deleted${agentOf(s).extras ? ' from Devin' : ''}. This can't be undone.`, 'Delete')) return;
+  if (!await confirmAction('Delete this session?', `“${s.title}” will be deleted${s.link ? ' from Devin and Claude' : agentOf(s).extras ? ' from Devin' : ''}. This can't be undone.`, 'Delete')) return;
   guard(async () => {
     await remove(s);
     if (s === current) { current = null; await startIn(s.cwd); }
@@ -333,6 +375,18 @@ function drawAccount(agent) {
   $('account-plan').textContent = `· ${[agent.name, x.plan].filter(Boolean).join(' ')}`;
   $('account').title = x.email;
 }
+async function signOut(agent) {
+  if ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) return guard(() => { throw `Wait until ${agent.name} is done.`; });
+  const x = accounts.get(agent.id);
+  if (!await confirmAction(`Sign out of ${agent.name}?`, `${x.email || x.name} is signed out of the ${agent.name} command line on this computer, so other apps and terminals that use it are signed out too. Your sessions stay here.`, 'Sign out')) return;
+  signing++;
+  guard(async () => {
+    await invoke('sign_out', { agent: agent.id });
+    await invoke('restart_agent', { agent: agent.id });
+    accounts.delete(agent.id);
+    refresh();
+  });
+}
 /** Menjalankan login resmi CLI-nya di panel terminal, lalu menunggu sampai akunnya terbaca. */
 let signing = 0;
 async function signIn(agent) {
@@ -352,11 +406,14 @@ async function signIn(agent) {
 }
 $('account').onclick = () => {
   menu($('account'), [{ label: 'Settings', icon: 'gear', run: openSettings },
-    ...Object.values(agents).map((agent) => {
+    '-', ...Object.values(agents).map((agent) => {
       const x = accounts.get(agent.id);
-      return { label: x?.signedIn ? `Switch ${agent.name} account…` : `Sign in to ${agent.name}…`, hint: x?.signedIn ? `Now using ${x.email || x.name}` : 'Opens the official sign-in in your browser', run: () => signIn(agent) };
-    }),
-    { label: 'Open Devin account', run: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) }]);
+      if (!x?.signedIn) return { label: agent.name, detail: x?.name === agent.name ? 'Checking…' : 'Not signed in', note: 'Sign in…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) };
+      return { label: agent.name, detail: [x.name, x.plan].filter(Boolean).join(' · '), hint: x.email, sub: () => [
+        { label: 'Switch account…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) },
+        ...(agent === agents.devin ? [{ label: 'Open account page', run: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) }] : []),
+        { label: 'Sign out', danger: true, run: () => signOut(agent) }] };
+    })]);
 };
 
 let planned = false;
@@ -393,8 +450,8 @@ function draw() {
   drawAccount(s ? agentOf(s) : chosen());
   document.body.style.setProperty('--agent', JSON.stringify((s ? agentOf(s) : chosen()).name));
   $('agent-name').textContent = (s ? agentOf(s) : chosen()).name;
-  $('agent').disabled = Boolean(s && !s.empty);
-  $('agent').title = s && !s.empty ? 'The agent of this session' : 'Choose the agent for this session';
+  $('agent').disabled = Boolean(s?.busy || s?.loading);
+  $('agent').title = s && !s.empty ? 'Switch agent in this session' : 'Choose the agent for this session';
   side.draw([...sessions.values()], s);
   env.draw(s);
   shells.sync();
@@ -569,12 +626,17 @@ async function deliver(s, message) {
   let reason = null, failed = null;
   try {
     // Pesan yang dikirim saat Devin bekerja digabungkan Devin ke giliran yang sedang berjalan.
-    reason = (await invoke('prompt', { session: s.id, blocks: message.blocks, side: false })).stopReason;
+    reason = (await invoke('prompt', { session: s.id, blocks: message.blocks, side: false, link: s.link?.id ?? null })).stopReason;
+    if (s.link) s.link.pending = false;
   } catch (error) {
     failed = String(error);
     s.auto = false;
     if (/auth login/.test(failed)) { const agent = agentOf(s); accounts.delete(agent.id); talk.offer(s, `${agent.name} needs you to sign in.`, 'Sign in', () => signIn(agent)); }
     talk.note(s, String(error), 'error');
+    if (outOfQuota(failed)) {
+      const other = otherThan(agentOf(s)), images = message.images?.length ? '\n[The user attached an image that could not be passed on. Ask for it if you need it.]' : '';
+      talk.offer(s, `${agentOf(s).name} is out of quota.`, `Continue with ${other.name}`, () => switchAgent(s, other, message.auto ? null : (message.text || 'See the attachment.') + images));
+    }
   }
   s.running--;
   if (s.busy) return;
@@ -592,11 +654,69 @@ async function deliver(s, message) {
 function tellUser(s, reason, failed) {
   const name = s.title || 'Session';
   if (reason === 'cancelled') return;
-  if (failed) bell.needsUser(s, `${agentOf(s).name} stopped with an error`, failed);
+  if (failed && outOfQuota(failed)) bell.needsUser(s, `${agentOf(s).name} is out of quota`, `Open to continue with ${otherThan(agentOf(s)).name}`);
+  else if (failed) bell.needsUser(s, `${agentOf(s).name} stopped with an error`, failed);
   else if (STOP[reason]) bell.needsUser(s, name, STOP[reason]);
   else if (asksUser(s.lastText)) bell.needsUser(s, `${agentOf(s).name} is asking you`, s.lastText.trim().split(/\n\s*\n/).pop());
   else bell.finished(s, `${agentOf(s).name} finished`, name);
 }
+
+// ---- Pindah agent ----
+
+/** Agent lain melanjutkan sesi ini. `unfinished`: pesan yang belum sempat dikerjakan agent sebelumnya. */
+function switchAgent(s, agent, unfinished = null) {
+  const from = agentOf(s);
+  if (agent === from) return;
+  return guard(async () => {
+    if (s.busy || s.loading || s.reading) throw `Wait until ${from.name} is done, or stop it first.`;
+    const working = [...s.tasks.values(), ...s.agents.values()].filter((t) => t.end === null);
+    if (working.length) {
+      if (!await confirmAction(`Stop what ${from.name} runs in the background?`, `Only one agent works on the files at a time, so ${working.length === 1 ? `“${working[0].command}” stops` : `${working.length} background tasks stop`} before ${agent.name} takes over.`, 'Stop and switch')) return;
+      for (const task of working) { await kill(s, task); if (task.end === null) return; }
+    }
+    // Selama pindah tidak boleh ada pesan yang masuk ke agent yang lama.
+    s.reading = true;
+    s.running++;
+    talk.begin(s);
+    talk.doing(s, `Handing over to ${agent.name}`);
+    refresh();
+    try {
+      const made = await invoke('switch_agent', { session: s.id, link: s.link?.id ?? null, to: agent.id, about: { cwd: s.cwd, title: s.title, folders: s.folders }, unfinished });
+      adopt(s, made);
+      talk.finish(s);
+      talk.switched(s, made.divider);
+      await settle(s, made.created);
+    } finally {
+      s.reading = false;
+      s.running--;
+      talk.finish(s);
+      refresh();
+    }
+    if (unfinished) { const text = `Continue where ${from.name} stopped.`; deliver(s, { text, blocks: [{ type: 'text', text }] }); }
+  });
+}
+
+/** Mengembalikan file proyek ke saat agent berganti. Percakapannya tetap. */
+function restore(s, point) {
+  return guard(async () => {
+    if (s.busy) throw `Stop ${agentOf(s).name} before restoring files.`;
+    const files = await invoke('preview_restore', { link: s.link.id, point });
+    if (!files.length) throw 'The files are already the same as they were at that moment.';
+    const WHAT = { delete: 'Delete', restore: 'Restore', recreate: 'Bring back' };
+    const yes = await confirmAction('Restore the files to this moment?', [
+      'The files in this project go back to how they were when the agent changed. Your own edits since then go back too. The conversation stays.',
+      el('div', { className: 'plan-list' }, el('small', { textContent: 'Files' }), ...files.map((f) => el('div', {}, el('span', { textContent: WHAT[f.kind] }), el('code', { textContent: f.path, title: f.path })))),
+    ], 'Restore');
+    if (!yes) return;
+    const undo = await invoke('restore_files', { link: s.link.id, point });
+    talk.offer(s, `${files.length} ${files.length === 1 ? 'file was' : 'files were'} restored.`, 'Undo', () => restore(s, undo));
+    changes.soon();
+    dock.reload();
+  });
+}
+
+/** Perintah yang diartikan Devin sendiri tidak boleh didahului catatan serah terima. */
+function settled(s) { if (s.link?.pending) throw `Send ${agentOf(s).name} a message first, so it knows what happened before.`; }
 
 // ---- Kemampuan khusus Devin ----
 
@@ -610,8 +730,9 @@ function subview(cwd) {
 }
 
 /** Menjalankan perintah Devin yang dijawab langsung tanpa model, tanpa menampilkannya di percakapan. */
-async function quiet(s, text) {
-  if (s.busy || s.capture) throw `Wait until ${agentOf(s).name} is done.`;
+async function quiet(s, text, fresh = false) {
+  // Sesi agent yang baru dibuat pasti belum bekerja, walau pesan pertamanya sudah menunggu.
+  if ((s.busy && !fresh) || s.capture) throw `Wait until ${agentOf(s).name} is done.`;
   s.capture = { text: '', meta: {} };
   try {
     await invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: false });
@@ -622,13 +743,14 @@ async function quiet(s, text) {
 }
 
 /** Devin mengubah folder lewat perintahnya sendiri; Claude hanya saat prosesnya dimulai. */
-async function setFolders(s, folders, before = s.folders) {
+async function setFolders(s, folders, before = s.folders, fresh = false) {
   if (!agentOf(s).extras) await invoke('claude_folders', { session: s.id, folders });
   else {
-    for (const path of folders.filter((x) => !before.includes(x))) { const { text } = await quiet(s, `/add-dir ${path}`); if (!/^Added/.test(text)) throw text || 'The folder could not be added.'; }
+    for (const path of folders.filter((x) => !before.includes(x))) { const { text } = await quiet(s, `/add-dir ${path}`, fresh); if (!/^Added/.test(text)) throw text || 'The folder could not be added.'; }
     for (const path of before.filter((x) => !folders.includes(x))) await quiet(s, `/undo-add-dir ${path}`);
   }
   s.folders = folders;
+  if (s.link) await invoke('update_link', { link: s.link.id, folders });
   refresh();
 }
 
@@ -658,6 +780,7 @@ async function listConnectors() {
 
 function fork(s, stepId) {
   return guard(async () => {
+    if (s.link) throw 'A session shared by two agents cannot be forked yet.';
     if (!stepId) throw 'There is nothing to fork yet.';
     if (s.busy) throw `Wait until ${agentOf(s).name} is done.`;
     const { forkedSessionId } = await extra(s, 'revert/forkFromStep', { stepId });
@@ -702,6 +825,7 @@ function runEdited(s, command) {
 }
 
 async function handOff(s) {
+  if (s.link?.pending) return guard(() => settled(s));
   if (!await confirmAction('Hand off to Devin Cloud?', 'Devin uploads this conversation and your current git branch, then continues the task in a cloud session you can open from any browser. Cloud sessions use your Devin quota.', 'Hand off', false)) return;
   deliver(s, { text: '/handoff', blocks: [{ type: 'text', text: '/handoff' }] });
 }
@@ -741,7 +865,10 @@ await listen('update', ({ payload: { sessionId, update: u, _meta: about } }) => 
   if (u.sessionUpdate === 'available_commands_update') { commands.set(sessionId, u.availableCommands); return; }
   const s = sessions.get(sessionId);
   // Sesi yang baru dibuat atau baru dihapus; yang penting sudah ada di jawaban `new_session`.
-  if (!s) return;
+  if (s) receive(s, u, about);
+});
+
+function receive(s, u, about) {
   if (about?.['cognition.ai/chain'] === 'side') {
     if (s.side && u.sessionUpdate !== 'usage_update') { draw1(s.side, u); sidePage.receive(); }
     return;
@@ -785,12 +912,16 @@ await listen('update', ({ payload: { sessionId, update: u, _meta: about } }) => 
       break;
     case 'plan': return talk.plan(s, u.entries);
     case 'config_option_update': s.options = u.configOptions; break;
-    case 'session_info_update': if (!u.title) return; s.title = u.title; break;
+    case 'agent_switch':
+      // Yang masih berjalan milik agent sebelumnya sudah dihentikan saat pindah.
+      for (const task of [...s.tasks.values(), ...s.agents.values()]) if (task.end === null) end(task);
+      return talk.switched(s, u);
+    case 'session_info_update': if (!u.title || s.link) return; s.title = u.title; break;
     case 'usage_update': if (u._meta?.['cognition.ai/subagent_context']) return; s.usage = u; break;
     default: return;
   }
   refresh();
-});
+}
 
 await listen('permission', ({ payload: { id, params } }) => {
   const s = sessions.get(params.sessionId);
@@ -839,7 +970,16 @@ function claudeNotice(s, name, params) {
 
 await listen('notice', ({ payload: { name, params } }) => {
   if (name.startsWith('claude/')) { const s = sessions.get(params.sessionId); if (s) claudeNotice(s, name.slice(7), params); return; }
-  if (name === 'revert/stepsUpdated') { const s = sessions.get(params.sessionId); if (s) { s.steps = params.steps; talk.mark(s); } return; }
+  if (name === 'revert/stepsUpdated') {
+    const s = sessions.get(params.sessionId);
+    if (!s) return;
+    // Di sesi gabungan, revert hanya boleh sampai titik agent ini mengambil alih.
+    const from = s.link ? params.steps.findIndex((x) => x.summary?.startsWith(`<handoff id="${s.link.handoff.id}"`)) : -1;
+    const steps = !s.link ? params.steps : from < 0 ? [] : params.steps.slice(from + 1);
+    s.steps = steps;
+    talk.mark(s);
+    return;
+  }
   if (name === 'mcp/serversChanged') { clearTimeout(reading); reading = setTimeout(() => env.loadConnectors().then(() => env.draw(current)), 600); return; }
   if (params?.serverName && name !== 'mcp/authorizationPending') env.needsSignIn(params.serverName, name === 'mcp/authorizationRequired');
 });
@@ -902,7 +1042,7 @@ const folders = (anchor) => menu(anchor, [
   ...store.get('recent', []).map((x) => ({ label: folderName(x), hint: x, icon: 'folder', checked: x === folder(), run: () => startIn(x) })),
   ...(store.get('recent', []).length ? ['-'] : []), { label: 'Open folder…', icon: 'plus', run: pickFolder }]);
 
-const transcript = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');
+const transcript = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.switched') ? `---\n\n${n.querySelector('span').innerText}` : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: openSettings }, '-',
@@ -913,7 +1053,7 @@ $('new').onclick = () => startIn(folder());
 $('search').onclick = search;
 $('projects').onclick = () => folders($('projects'));
 $('folder').onclick = () => folders($('folder'));
-$('agent').onclick = () => menu($('agent'), Object.values(agents).map((x) => ({ label: x.name, checked: x === (current ? agentOf(current) : chosen()), run: () => { store.set('agent', x.id); startIn(folder(), x); } })));
+$('agent').onclick = () => menu($('agent'), Object.values(agents).map((x) => ({ label: x.name, checked: x === (current ? agentOf(current) : chosen()), run: () => { if (current && !current.empty) return switchAgent(current, x); store.set('agent', x.id); startIn(folder(), x); } })));
 $('skills').onclick = () => openPage('skills');
 $('connectors').onclick = () => openPage('connectors');
 $('more').onclick = () => more($('more'));
@@ -930,6 +1070,7 @@ $('share').onclick = () => {
   menu($('share'), [
     { label: 'Copy transcript', icon: 'copy', run: () => navigator.clipboard.writeText(transcript(s)) },
     ...(!agentOf(s).extras ? [] : [{ label: 'Share with your Devin team…', icon: 'share', run: async () => {
+      if (s.link?.pending) return guard(() => settled(s));
       if (await confirmAction('Share this session?', 'Devin uploads the conversation and people in your Devin team can open it.', 'Share')) deliver(s, { text: '/share', blocks: [{ type: 'text', text: '/share' }] });
     } }])]);
 };

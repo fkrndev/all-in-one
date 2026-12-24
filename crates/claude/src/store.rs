@@ -56,9 +56,15 @@ impl Store {
     }
 
     pub fn append(&self, id: &str, update: &Value) -> Outcome<()> {
-        let line = json!({ "at": now(), "update": update });
+        self.append_all(id, std::slice::from_ref(update))
+    }
+
+    /// Beberapa bagian sekaligus dalam satu tulisan, supaya tidak tersimpan separuh.
+    pub fn append_all(&self, id: &str, updates: &[Value]) -> Outcome<()> {
+        let at = now();
+        let lines: String = updates.iter().map(|update| format!("{}\n", json!({ "at": at, "update": update }))).collect();
         let mut file = OpenOptions::new().create(true).append(true).open(self.file(id, "jsonl")?).map_err(text)?;
-        file.write_all(format!("{line}\n").as_bytes()).map_err(text)
+        file.write_all(lines.as_bytes()).map_err(text)
     }
 
     /// Semua bagian percakapan, dari yang terlama. Baris terakhir bisa terpotong kalau komputer mati mendadak.

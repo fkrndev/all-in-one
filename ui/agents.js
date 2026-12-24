@@ -30,4 +30,11 @@ export const agents = {
   },
 };
 
+/** Semua agent yang pernah mengerjakan sesi ini. */
+export const agentsOf = (s) => (s.link ? Object.values(agents).filter((a) => s.link.parts[a.id]) : [agentOf(s)]);
+export const otherThan = (agent) => (agent === agents.devin ? agents.claude : agents.devin);
+
+/** Galat karena kuota habis, bukan karena terlalu cepat atau masalah lain yang bisa dicoba lagi. */
+export const outOfQuota = (text) => /quota[^.\n]*(exhausted|exceeded|used up|reached)|exhausted[^.\n]*quota|(session|weekly|usage|5-hour|opus|sonnet|subscription) limit|purchase on-demand usage/i.test(text);
+
 export const agentOf = (s) => (s?.id?.startsWith('claude:') ? agents.claude : agents.devin);

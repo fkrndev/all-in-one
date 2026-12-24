@@ -101,9 +101,9 @@ impl Sessions {
         Ok(shown.collect())
     }
 
-    pub async fn create(&self, app: &AppHandle, cwd: &str) -> Answer {
+    pub async fn create(&self, app: &AppHandle, cwd: &str, title: &str, folders: Vec<String>) -> Answer {
         let id = uuid::Uuid::new_v4().to_string();
-        let about = json!({ "cwd": cwd, "title": "", "folders": [], "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false });
+        let about = json!({ "cwd": cwd, "title": title, "folders": folders, "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false });
         self.store(app)?.describe(&id, about.clone())?;
         match self.ensure(app, &id).await {
             Ok(claude) => Ok(json!({ "sessionId": format!("{PREFIX}{id}"), "configOptions": options(&about, &claude.hello) })),
@@ -122,6 +122,20 @@ impl Sessions {
         }
         let claude = self.ensure(app, id).await?;
         Ok(json!({ "configOptions": options(&store.about(id)?, &claude.hello) }))
+    }
+
+    pub fn history(&self, app: &AppHandle, id: &str) -> Result<Vec<Value>, String> {
+        self.store(app)?.read(id)
+    }
+
+    /// Untuk sesi gabungan: riwayatnya dikembalikan, bukan dikirim ke tampilan.
+    pub async fn reopen(&self, app: &AppHandle, id: &str, list: Vec<String>) -> Result<(Vec<Value>, Value), String> {
+        if folders(&self.store(app)?.about(id)?) != list {
+            self.set_folders(app, id, list).await?;
+        }
+        let claude = self.ensure(app, id).await?;
+        let about = self.store(app)?.about(id)?;
+        Ok((self.history(app, id)?, json!({ "configOptions": options(&about, &claude.hello) })))
     }
 
     pub async fn prompt(&self, app: &AppHandle, id: &str, blocks: &[Value]) -> Answer {
@@ -206,7 +220,7 @@ impl Sessions {
         self.ensure(app, id).await?.client.control(request).await
     }
 
-    async fn close(&self, id: &str) {
+    pub async fn close(&self, id: &str) {
         let claude = self.running.lock().await.remove(id);
         if let Some(claude) = claude {
             claude.stop().await;

@@ -1,13 +1,19 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Berlaku juga untuk build percobaan, supaya tidak ada jendela terminal yang ikut terbuka.
+#![windows_subsystem = "windows"]
 
 mod claude_sessions;
+mod combined;
+mod handoff;
 mod notify;
+mod snapshot;
 mod terminal;
 mod workspace;
 
 use acp::{Agent, Client, Event};
 use claude_sessions::{Reply, Sessions, own};
+use combined::Combined;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
@@ -17,8 +23,19 @@ use tokio::sync::Mutex;
 
 type Answer = Result<Value, String>;
 
+/// Riwayat yang sedang dibaca untuk sesi gabungan, jadi tidak dikirim ke tampilan.
+type Captures = Arc<std::sync::Mutex<HashMap<String, Vec<Value>>>>;
+
 #[derive(Default)]
-struct Devin(Mutex<Option<Arc<Agent>>>);
+struct Devin(Mutex<Option<Arc<Agent>>>, Captures);
+
+/// Bagian percakapan, bukan daftar perintah, pilihan, atau pemakaian.
+fn is_conversation(params: &Value) -> bool {
+    matches!(
+        params["update"]["sessionUpdate"].as_str(),
+        Some("user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan")
+    )
+}
 
 impl Devin {
     /// Sambungan yang hidup; Devin dijalankan kalau belum ada atau sudah berhenti.
@@ -27,11 +44,23 @@ impl Devin {
         if let Some(agent) = slot.as_ref().filter(|agent| !agent.client.is_closed()) {
             return Ok(agent.client.clone());
         }
-        let app = app.clone();
+        let (app, captures) = (app.clone(), self.1.clone());
         // `in-process`: Devin berhenti bersama aplikasi, tanpa daemon yang tertinggal.
         let agent = Agent::start(&program(), &["acp", "--process-model", "in-process"], move |event| {
             let _ = match event {
-                Event::Update(params) => app.emit("update", params),
+                Event::Update(mut params) => {
+                    let mut captures = captures.lock().unwrap();
+                    match params["sessionId"].as_str().and_then(|id| captures.get_mut(id)) {
+                        Some(history) if is_conversation(&params) => {
+                            // Obrolan samping bukan bagian percakapan utama.
+                            if params["_meta"]["cognition.ai/chain"] != "side" {
+                                history.push(params["update"].take());
+                            }
+                            Ok(())
+                        }
+                        _ => app.emit("update", params),
+                    }
+                }
                 Event::Permission { id, params } => app.emit("permission", json!({ "id": id, "params": params })),
                 Event::Question { id, params } => app.emit("question", json!({ "id": id, "params": params })),
                 // Hanya yang dipakai tampilan; sisanya cukup sering dan tidak berguna di sini.
@@ -49,6 +78,15 @@ impl Devin {
     async fn running(&self) -> Result<Client, String> {
         let slot = self.0.lock().await;
         slot.as_ref().map(|agent| agent.client.clone()).ok_or_else(|| "Devin is not running".to_owned())
+    }
+
+    /// Riwayat satu sesi beserta jawaban `session/load`. Sesinya sekaligus siap dipakai.
+    async fn replay(&self, app: &AppHandle, session: &str, cwd: &Value, folders: &Value) -> Result<(Vec<Value>, Value), String> {
+        self.1.lock().unwrap().insert(session.to_owned(), Vec::new());
+        let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": [], "additionalDirectories": folders });
+        let answer = self.request(app, "session/load", params).await;
+        let history = self.1.lock().unwrap().remove(session).unwrap_or_default();
+        Ok((history, answer?))
     }
 
     async fn request(&self, app: &AppHandle, method: &str, params: Value) -> Answer {
@@ -130,6 +168,13 @@ async fn list_claude_sessions(app: AppHandle, claude: State<'_, Sessions>) -> An
 fn sign_in_command(agent: String) -> String {
     let program = if agent == "claude" { claude_sessions::program() } else { program() };
     format!("& '{}' auth login", program.display().to_string().replace('\'', "''"))
+}
+
+/// Logout lewat perintah resmi CLI-nya. Sesi yang tersimpan tidak ikut terhapus.
+#[tauri::command]
+async fn sign_out(agent: String) -> Result<(), String> {
+    let program = if agent == "claude" { claude_sessions::program() } else { program() };
+    run(program, &["auth", "logout"], 30).await.map(drop)
 }
 
 /// Menghentikan proses agent supaya akun yang baru dipakai saat ia dijalankan lagi.
@@ -224,7 +269,7 @@ async fn kill_task(app: AppHandle, devin: State<'_, Devin>, session: String, tas
 #[tauri::command]
 async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, cwd: String, agent: String) -> Answer {
     if agent == "claude" {
-        return claude.create(&app, &cwd).await;
+        return claude.create(&app, &cwd, "", Vec::new()).await;
     }
     devin.request(&app, "session/new", json!({ "cwd": cwd, "mcpServers": [] })).await
 }
@@ -280,15 +325,31 @@ async fn devin_extra(app: AppHandle, devin: State<'_, Devin>, session: String, n
 
 /// Selesai saat giliran Devin selesai. `side` berarti obrolan samping yang tidak masuk percakapan utama.
 #[tauri::command]
-async fn prompt(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, blocks: Vec<Value>, side: bool) -> Answer {
-    if let Some(id) = own(&session) {
-        return claude.prompt(&app, id, &blocks).await;
+async fn prompt(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, combined: State<'_, Combined>, session: String, blocks: Vec<Value>, side: bool, link: Option<String>) -> Answer {
+    let note = match &link {
+        Some(link) => combined.note(&app, link)?,
+        None => None,
+    };
+    let mut blocks = blocks;
+    if let Some((_, text)) = &note {
+        blocks.insert(0, json!({ "type": "text", "text": format!("{text}\n\n") }));
+    }
+    let answer = ask(&app, &devin, &claude, &session, blocks, side).await;
+    if let (Some(link), Some((id, _))) = (&link, &note) {
+        combined.delivered(&app, link, id, answer.is_ok())?;
+    }
+    answer
+}
+
+async fn ask(app: &AppHandle, devin: &Devin, claude: &Sessions, session: &str, blocks: Vec<Value>, side: bool) -> Answer {
+    if let Some(id) = own(session) {
+        return claude.prompt(app, id, &blocks).await;
     }
     let mut params = json!({ "sessionId": session, "prompt": blocks });
     if side {
         params["_meta"] = json!({ "cognition.ai/chain": "side" });
     }
-    devin.request(&app, "session/prompt", params).await
+    devin.request(app, "session/prompt", params).await
 }
 
 #[tauri::command]
@@ -324,11 +385,13 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .manage(Devin::default())
         .manage(Sessions::default())
+        .manage(Combined::default())
         .manage(terminal::Terminals::default())
         .manage(notify::Alarm::default())
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
-            list_claude_sessions, claude_account, sign_in_command, restart_agent, claude_control, claude_folders, claude_mode_changed,
+            combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
+            list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, sign_in_connector, kill_task,

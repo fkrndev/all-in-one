@@ -11,7 +11,7 @@ Aplikasinya bernama **All in One Code**: aplikasi desktop Windows yang ringan (T
 |---|---|
 | Devin CLI | Sudah bisa dipakai |
 | Claude Code CLI | Sudah tersambung sebagai sesi sendiri |
-| Pindah agent di tengah sesi | Berikutnya |
+| Pindah agent di tengah sesi | Sudah bisa; baru diuji dengan CLI tiruan |
 
 Yang sudah ada untuk Devin: sesi dari semua folder, izin dan pertanyaan dari agent, daftar tugas, pesan susulan dan antrean,
 tugas latar yang dilanjutkan otomatis, pilihan model dengan harga, terminal, diff git, pratinjau file, skill, konektor MCP,
@@ -23,6 +23,18 @@ sesi Devin Cloud.
 
 Untuk Claude: percakapan, izin (perintahnya bisa diubah), pertanyaan, rencana, subagent, tugas latar, model dan effort, pemakaian,
 serta konektor MCP. Setiap agent memakai skill, alat, aturan, dan mode izinnya sendiri.
+
+## Pindah agent di sesi yang sama
+
+Klik nama agent di bawah kotak pesan, lalu pilih yang lain. Percakapannya tetap satu:
+
+- Agent yang baru menerima catatan serah terima: pesanmu, jawaban akhir, daftar tugas, dan file yang berubah. Kalau ia pernah bekerja
+  di sesi itu, ia hanya diberi tahu yang terjadi selama ia pergi. Percakapan lengkapnya tersedia sebagai file kalau ia butuh detail.
+- Catatannya disusun aplikasi, jadi tetap bisa dibuat saat kuota agent sebelumnya habis. Dalam keadaan itu aplikasi menawarkan pindah,
+  tidak pernah pindah sendiri.
+- Skill, alat, dan mode izin tidak ikut pindah, dan hanya satu agent yang bekerja pada satu waktu.
+- Di repositori git, kondisi file dicatat setiap kali berganti agent (`refs/all-in-one/`, di luar cabang mana pun) dan bisa dikembalikan
+  lewat **Restore files**.
 
 ## Menjalankan
 
@@ -49,7 +61,7 @@ Suara alarm berasal dari [Pixabay](https://pixabay.com/sound-effects/). Pembuat 
 
 - `crates/acp` – pengendali agent lewat [Agent Client Protocol](https://agentclientprotocol.com), tanpa tampilan
 - `crates/claude` – pengendali Claude Code lewat mode `stream-json` resminya, beserta catatan percakapan milik aplikasi
-- `src-tauri` – jendela, terminal, notifikasi, dan perintah yang dipanggil tampilan
+- `src-tauri` – jendela, terminal, notifikasi, sesi gabungan (`combined.rs`, `handoff.rs`, `snapshot.rs`), dan perintah yang dipanggil tampilan
 - `ui` – tampilan; yang berbeda antar-agent ada di `ui/agents.js`, dan `ui/vendor` berisi xterm.js (MIT)
 - `tests` – termasuk `fake-devin.cmd` dan `fake-claude.cmd`, CLI tiruan untuk mencoba All in One Code tanpa memakai kuota
 

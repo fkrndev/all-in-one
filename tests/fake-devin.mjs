@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 
 const args = process.argv.slice(2).join(' ');
 if (args === 'auth status') { console.log('User:\n  Name:              Tes Akun\n  Email:             tes@example.com\n\nAccount:\n  Tier:              Devin Pro'); process.exit(); }
@@ -19,6 +20,8 @@ const db = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 const save = () => writeFileSync(file, JSON.stringify(db));
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Memisahkan catatan serah terima dari pesan pengguna. */
+const split = (whole) => { const [, note = '', text = whole] = whole.match(/^(<handoff id=[^]*?<\/handoff>)\s*([^]*)$/) ?? []; return { note, text }; };
 const pending = new Map(), turns = new Map(), empty = new Map(), shells = new Map(), agents = new Map();
 
 const pick = (list) => list.map(([value, name]) => ({ value, name }));
@@ -53,7 +56,8 @@ async function run(id, command) {
   update(id, { sessionUpdate: 'tool_call_update', toolCallId, status: allowed ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: allowed ? `ran ${command}` : 'Denied' } }] });
 }
 
-async function turn(id, text) {
+async function turn(id, whole) {
+  const { note, text } = split(whole);
   const state = turns.get(id), s = db[id];
   const say = (sessionUpdate, t) => update(id, { sessionUpdate, content: { type: 'text', text: t } });
   const tool = async (toolCallId, call, done = {}) => {
@@ -65,7 +69,8 @@ async function turn(id, text) {
   say('agent_thought_chunk', 'Thinking about it.');
   update(id, { sessionUpdate: 'usage_update', used: 52000, size: 262144 }, false);
   await sleep(150);
-  if (text.includes('QUOTA')) throw new Error('Your daily usage quota has been exhausted.');
+  if (text.includes('QUOTA')) throw new Error('Quota exhausted.');
+  if (text.includes('SHOWNOTE')) say('agent_message_chunk', `Note: ${note || 'none'}\n\n`);
   if (text.includes('WORK')) {
     plan(0);
     await tool(randomUUID(), { title: 'Edit file', kind: 'edit', content: diff(`${s.cwd}\\src\\app.js`, 'let a = 1;\nlet b = 2;\n', 'let a = 10;\nlet b = 2;\n') });
@@ -77,6 +82,8 @@ async function turn(id, text) {
     const outcome = await new Promise((r) => { const key = randomUUID(); pending.set(key, r); send({ id: key, method: 'session/request_permission', params: { sessionId: id, toolCall: { toolCallId: call, _meta: { 'cognition.ai/editableCommand': command } }, options: [
       { optionId: 'allow_once', name: 'Allow', kind: 'allow_once' }, { optionId: 'allow_session', name: 'Yes, allow `ping` commands (this session)', kind: 'allow_always' }, { optionId: 'switch_bypass', name: 'Yes, switch to bypass mode', kind: 'allow_always' }, { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' }] } }); });
     const allowed = outcome.optionId?.startsWith('allow');
+    // Perintah sungguhan, tanpa meminta jendelanya disembunyikan: aplikasinya yang harus menjamin itu.
+    if (allowed) spawnSync('cmd.exe', ['/c', 'ping -n 2 127.0.0.1'], { stdio: 'ignore' });
     await sleep(700);
     update(id, { sessionUpdate: 'tool_call_update', toolCallId: call, status: allowed ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: allowed ? 'Reply from 127.0.0.1' : 'Denied' } }] });
     if (allowed) plan(3);

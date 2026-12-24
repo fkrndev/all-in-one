@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os';
 const args = process.argv.slice(2), option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const file = process.env.FAKE_CLAUDE_STATE ?? `${tmpdir()}/fake-claude.json`, known = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 if (args[0] === 'auth') {
-  if (args[1] === 'login') { known.account = 'baru@example.com'; writeFileSync(file, JSON.stringify(known)); console.log('Login successful.'); }
+  if (args[1] === 'logout') { known.account = null; writeFileSync(file, JSON.stringify(known)); }
+  else if (args[1] === 'login') { known.account = 'baru@example.com'; writeFileSync(file, JSON.stringify(known)); console.log('Login successful.'); }
+  else if (known.account === null) { console.log(JSON.stringify({ loggedIn: false, authMethod: 'none' })); process.exit(1); }
   else console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: known.account ?? 'tes@example.com', subscriptionType: 'pro' }));
   process.exit();
 }
@@ -25,7 +27,7 @@ const send = (m) => process.stdout.write(`${JSON.stringify({ ...m, session_id: s
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const waiting = new Map();
 const request = (body) => new Promise((resolve) => { const id = randomUUID(); waiting.set(id, resolve); process.stdout.write(`${JSON.stringify({ type: 'control_request', request_id: id, request: body })}\n`); });
-let turn = null;
+let turn = null, shownNote = '';
 
 const usage = { input_tokens: 3000, cache_read_input_tokens: 20000, cache_creation_input_tokens: 0, output_tokens: 100 };
 const assistant = (content, parent = null, id = randomUUID()) => send({ type: 'assistant', parent_tool_use_id: parent, message: { id, role: 'assistant', content, usage } });
@@ -97,7 +99,7 @@ async function answer(text) {
   }
   for (let i = 0; text.includes('SLOW') && i < 100 && !turn.stopped; i++) { await say(`${i} `); await sleep(80); }
   if (turn.stopped) return end({ subtype: 'error_during_execution', is_error: true, errors: [] });
-  await say(`**Claude echo:** ${text}`, 'Thinking about it.');
+  await say(`**Claude echo:** ${text}${shownNote}`, 'Thinking about it.');
   end();
 }
 
@@ -125,7 +127,9 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   }
   const text = m.message.content.map((c) => c.text ?? `[${c.type}]`).join(' ');
   // STATE melaporkan pengaturan yang benar-benar dipakai proses ini.
-  const seen = text.includes('STATE') ? `${text} ${JSON.stringify(state)}` : text;
+  const [, note = '', plain = text] = text.match(/^(<handoff id=[^]*?<\/handoff>)\s*([^]*)$/) ?? [];
+  shownNote = /SHOWNOTE|^Continue where/.test(plain) ? ` Note: ${note || 'none'}` : '';
+  const seen = plain.includes('STATE') ? `${plain} ${JSON.stringify(state)}` : plain;
   if (turn) { turn.extra = true; await say(`also: ${text}`); return; }
   turn = { stopped: false };
   await answer(seen);

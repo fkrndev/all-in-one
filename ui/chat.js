@@ -2,7 +2,7 @@
 import { el, markdown, diffView } from './render.js';
 import { icon } from './icons.js';
 import { menu } from './ui.js';
-import { agentOf } from './agents.js';
+import { agents, agentOf } from './agents.js';
 import { describe, isAuto, isBackground } from './tasks.js';
 import { questionCard } from './questions.js';
 import { category, summarize, counts, step, activity, elapsed } from './summary.js';
@@ -11,7 +11,7 @@ const DONE = new Set(['completed', 'failed', 'stopped']);
 
 const plain = (text) => text.replace(/\s+/g, ' ').trim();
 
-export function chat({ scroll, isCurrent, watched, answered, fork, revert }) {
+export function chat({ scroll, isCurrent, watched, answered, fork, revert, restore }) {
   function reset(s) {
     s.log ??= el('div', { className: 'log' });
     Object.assign(s, { block: null, group: null, plan: null, status: null, tools: new Map(), asks: new Map(), marker: null, said: new Map() });
@@ -39,6 +39,14 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert }) {
   /** Keterangan dengan satu tombol, misalnya untuk login. */
   const offer = (s, text, label, run) => { split(s); add(s, el('div', { className: 'offer' }, el('span', { textContent: text }), el('button', { type: 'button', textContent: label, onclick: run }))); };
 
+  /** Batas antara dua agent di sesi yang sama. */
+  function switched(s, { from, to, point }) {
+    split(s);
+    s.plan = null;
+    add(s, el('div', { className: 'switched', role: 'separator' }, el('span', { textContent: `${agents[from].name} → ${agents[to].name}` }),
+      ...(point ? [el('button', { type: 'button', textContent: 'Restore files', title: `Put the project files back to how they were when ${agents[to].name} took over`, onclick: () => restore(s, point) })] : [])));
+  }
+
   // ---- Pesan ----
 
   const picture = (image) => el('img', { src: `data:${image.mimeType};base64,${image.data}`, alt: 'Attached image' });
@@ -51,7 +59,12 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert }) {
       const start = plain(x.summary ?? '').replace(/(\.\.\.|…)$/, ''), bubble = bubbles.findLast((b) => !b.dataset.step && start && plain(s.said.get(b) ?? '').startsWith(start));
       if (bubble) bubble.dataset.step = x.stepId;
     }
-    for (const b of bubbles) b.parentNode.querySelector('.step-actions').hidden = !steps.has(b.dataset.step);
+    for (const b of bubbles) {
+      const actions = b.parentNode.querySelector('.step-actions');
+      actions.hidden = !steps.has(b.dataset.step);
+      // Cabangnya hanya akan berisi bagian milik satu agent.
+      actions.firstChild.hidden = Boolean(s.link);
+    }
   }
 
   function user(s, { text = '', images = [], files = [], id = null }) {
@@ -249,5 +262,5 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert }) {
     s.block = null;
   }
 
-  return { reset, note, offer, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
+  return { reset, note, offer, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
 }
