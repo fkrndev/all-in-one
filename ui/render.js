@@ -120,8 +120,22 @@ const spans = (text) => inline(text).map((s) => {
   return el(s.kind, {}, ...spans(s.text));
 });
 
-export function markdown(text) {
-  return parse(text).map((b) => {
+export const markdown = (text) => draw(parse(text));
+
+const blocksOf = new WeakMap();
+const same = (a, b) => a.type === b.type && a.text === b.text && a.lang === b.lang && (a.text !== undefined || JSON.stringify(a) === JSON.stringify(b));
+/** Untuk jawaban yang masih mengalir: blok yang sudah tetap dibiarkan, dan hanya ujungnya yang digambar ulang. */
+export function markdownInto(node, text) {
+  const now = parse(text), before = blocksOf.get(node) ?? [];
+  let keep = 0;
+  while (keep < now.length && keep < before.length && same(now[keep], before[keep])) keep++;
+  while (node.childNodes.length > keep) node.lastChild.remove();
+  node.append(...draw(now.slice(keep)));
+  blocksOf.set(node, now);
+}
+
+function draw(blocks) {
+  return blocks.map((b) => {
     switch (b.type) {
       case 'code': return el('div', { className: 'code' }, el('button', { className: 'copy', textContent: 'Copy' }), el('pre', {}, el('code', {}, ...(b.lang && b.text.length < MAX ? paint(tokens(b.text, b.lang)) : [b.text]))));
       case 'heading': return el('h3', {}, ...spans(b.text));

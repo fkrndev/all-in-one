@@ -1,8 +1,10 @@
 // Panel perubahan git: diff, komentar per baris untuk agent, commit, push, dan pull request.
-import { el, diffView } from './render.js';
+import { el } from './render.js';
+import { diffTable } from './diff.js';
 import { icon } from './icons.js';
 import { langOf } from './highlight.js';
-import { form } from './ui.js';
+import { form, menu } from './ui.js';
+import { folderName } from './sidebar.js';
 
 const { invoke } = window.__TAURI__.core;
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -18,8 +20,8 @@ export function checkText(checks) {
   return parts.length ? `Checks: ${parts.join(', ')}` : 'No checks';
 }
 
-export function changesPanel({ panel, visible, folder, title, agent, busy, send, guard, open: openUrl, found: report }) {
-  const open = new Set(), comments = new Map(), pulls = new Map();
+export function changesPanel({ panel, visible, folder, title, agent, busy, send, guard, openFile, mention, found: report }) {
+  const opened = new Set(), shut = new Set(), seen = new Map(), drawn = new Map(), comments = new Map(), pulls = new Map();
   let timer = null, watch = null, turn = 0, writing = false, late = false, state = null;
   const mine = () => { const k = folder()?.toLowerCase(); if (!comments.has(k)) comments.set(k, []); return comments.get(k); };
 
@@ -35,13 +37,21 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     if (!visible()) return;
     state = found ? await invoke('git_state', { cwd }).catch(() => null) : null;
     const top = panel.scrollTop;
-    const rows = found ? await Promise.all(found.files.map((f) => row(found.root, f))) : [];
+    let view = null;
+    const side = kept();
+    if (found) try { view = await invoke('compare', { cwd, base: side.kind === 'base' ? side.name : null, commit: side.kind === 'commit' ? side.name : null }); } catch (error) { failure = String(error); }
     if (now !== turn) return;
-    const empty = failure ?? (found ? 'No uncommitted changes.' : 'This folder is not a git repository.');
+    const rows = (view?.files ?? []).map((f, i) => row(view, f, i));
+    // Ditunggu sebentar supaya panelnya tidak berkedip kosong, tapi file yang lambat tidak menahan yang lain.
+    await Promise.race([Promise.all(rows.map((x) => x.ready)), new Promise((done) => setTimeout(done, 400))]);
+    if (now !== turn) return;
+    const empty = failure ?? (found ? (side.kind === 'work' ? 'No uncommitted changes.' : 'Nothing is different.') : 'This folder is not a git repository.');
+    const jump = el('button', { type: 'button', className: 'tool-button', title: 'Files', ariaLabel: 'Files', disabled: rows.length < 2 }, icon('list')), sum = (key) => (view?.files ?? []).reduce((n, f) => n + (f[key] ?? 0), 0);
+    jump.onclick = () => menu(jump, rows.map(({ node }) => ({ label: node.dataset.path, run: () => { node.open = true; node.scrollIntoView({ block: 'start' }); } })));
     panel.replaceChildren(
-      el('div', { className: 'panel-title' }, el('strong', { textContent: found?.branch ? `Changes on ${found.branch}` : 'Changes' })),
+      el('div', { className: 'panel-title' }, ...(found ? [picker(found.branch), el('span', { className: 'space' }), ...(rows.length ? [el('small', { textContent: plural(rows.length, 'file') }), el('span', { className: 'plus', textContent: `+${sum('added')}` }), el('span', { className: 'minus', textContent: `−${sum('removed')}` })] : []), jump] : [el('strong', { textContent: 'Changes' })])),
       ...(found ? [actions(cwd, found), pull(cwd)] : []),
-      ...(rows.length ? rows : [el('p', { className: 'note', textContent: empty })]), bar);
+      ...(rows.length ? rows.map((x) => x.node) : [el('p', { className: 'note', textContent: empty })]), bar);
     drawBar();
     panel.scrollTop = top;
     if (found) lookUp(cwd);
@@ -140,33 +150,66 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     field.focus();
   }
 
-  function diff(path, versions) {
-    const view = diffView(versions.before, versions.after, (line, node) => {
-      const add = el('button', { type: 'button', className: 'add-comment', title: 'Comment on this line', ariaLabel: `Comment on line ${line.at}`, onclick: () => comment(path, line, node) }, icon('plus'));
-      node.prepend(add);
-      const here = mine().filter((c) => c.path === path && c.line === line.at && c.kind === line.kind);
-      return here.map((c) => el('button', { type: 'button', className: 'line-comment', title: 'Edit this comment', textContent: c.text, onclick: (e) => comment(path, line, e.currentTarget, c) }));
-    }, langOf(path));
-    return view;
+  // ---- File dan diff-nya ----
+
+  function table(path, versions) {
+    return diffTable(versions.before, versions.after, langOf(path), (line, node) => {
+      const at = line.now ?? line.old, spot = { ...line, at };
+      node.append(el('button', { type: 'button', className: 'add-comment', title: 'Comment on this line', ariaLabel: `Comment on line ${at}`, onclick: () => comment(path, spot, node) }, icon('plus')));
+      const here = mine().filter((c) => c.path === path && c.line === at && c.kind === line.kind);
+      return here.map((c) => el('button', { type: 'button', className: 'line-comment', title: 'Edit this comment', textContent: c.text, onclick: (e) => comment(path, spot, e.currentTarget, c) }));
+    });
   }
 
-  async function row(root, file) {
-    const body = el('div'), node = el('details', { className: 'change' },
-      el('summary', { title: file.old ? `${file.old} → ${file.path}` : file.path }, el('span', { className: `kind ${file.kind}`, textContent: file.kind }), file.path), body);
+  /** Terbuka sendiri kalau tidak terlalu besar, kecuali pengguna menutupnya atau sudah meninjaunya. */
+  const wide = (file, i) => i < 12 && file.kind !== 'deleted' && (file.added ?? 0) + (file.removed ?? 0) <= 600;
+
+  function row(view, file, i) {
+    const { root, from, to } = view, key = `${root}/${file.path}`, sign = JSON.stringify([from, to, file.stamp, file.kind, file.added, file.removed]), notes = () => JSON.stringify(mine().filter((c) => c.path === file.path));
+    const body = el('div', { className: 'change-body' }), parts = file.path.split('/'), done = seen.get(key) === sign, full = `${root}/${file.path}`.replaceAll('/', '\\');
+    const act = (name, label, run) => el('button', { type: 'button', className: 'tool-button', title: label, ariaLabel: label, onclick: (e) => { e.preventDefault(); run(e.currentTarget); } }, icon(name));
+    const check = el('button', { type: 'button', className: 'seen', title: done ? 'Reviewed. Click to undo' : 'Mark as reviewed', ariaLabel: `Reviewed ${file.path}`, ariaPressed: String(done), onclick: (e) => { e.preventDefault(); if (done) seen.delete(key); else { seen.set(key, sign); shut.add(key); opened.delete(key); } refresh(); } }, ...(done ? [icon('check')] : []));
+    const more = act('more', 'More', () => menu(more, [
+      { label: 'Copy path', run: () => navigator.clipboard.writeText(file.path) }, { label: 'Mention in chat', run: () => mention(file.path) }, ...(file.kind === 'deleted' ? [] : [{ label: 'Show in Explorer', run: () => guard(() => invoke('reveal', { path: full })) }])]));
+    const node = el('details', { className: `change ${done ? 'done' : ''}` },
+      el('summary', { title: file.old ? `${file.old} → ${file.path}` : file.path }, icon('right'), el('strong', { textContent: parts.at(-1) }), el('small', { className: 'dir', textContent: file.old ? `from ${file.old}` : parts.slice(0, -1).join('/') }), ...(file.kind === 'modified' ? [] : [el('span', { className: `kind ${file.kind}`, textContent: file.kind })]), el('span', { className: 'space' }),
+        ...(file.added ? [el('span', { className: 'plus', textContent: `+${file.added}` })] : []), ...(file.removed ? [el('span', { className: 'minus', textContent: `−${file.removed}` })] : []), check, ...(file.kind === 'deleted' ? [] : [act('outward', 'Open file', () => openFile(full))]), more), body);
+    // Diff yang isinya sama dipakai lagi, supaya lipatan yang sudah dibuka tidak menutup setiap kali agent bekerja.
     const fill = async () => {
+      const same = `${sign}${notes()}`, old = drawn.get(key);
+      if (old?.same === same) return body.replaceChildren(old.view);
       try {
-        const versions = await invoke('file_versions', { root, path: file.path, old: file.old });
-        body.replaceChildren(versions ? diff(file.path, versions) : el('p', { className: 'note', textContent: 'Binary file, or too large to show.' }));
+        const versions = await invoke('file_versions', { root, path: file.path, old: file.old, from, to });
+        const made = versions ? table(file.path, versions) : el('p', { className: 'note', textContent: 'Binary file, or too large to show.' });
+        drawn.set(key, { same, view: made });
+        body.replaceChildren(made);
       } catch (error) { body.replaceChildren(el('p', { className: 'note error', textContent: String(error) })); }
     };
-    const key = `${root}/${file.path}`;
-    if (open.has(key)) { await fill(); node.open = true; }
-    let first = node.open;
-    node.ontoggle = () => {
-      if (first) { first = false; return; }
-      if (node.open) { open.add(key); fill(); } else open.delete(key);
-    };
-    return node;
+    const start = !shut.has(key) && !done && (opened.has(key) || wide(file, i));
+    const ready = start ? fill() : null;
+    node.open = start;
+    node.ontoggle = () => { if (node.open) { shut.delete(key); opened.add(key); if (!body.firstChild) fill(); } else { opened.delete(key); shut.add(key); } };
+    node.dataset.path = file.path;
+    return { node, ready };
+  }
+
+  // ---- Pembanding ----
+
+  const versus = new Map(), kept = () => versus.get(folder()?.toLowerCase()) ?? { kind: 'work' };
+  const choose = (next) => { versus.set(folder().toLowerCase(), next); drawn.clear(); panel.scrollTop = 0; return refresh(); };
+  const bare = (name) => name.replace(/^origin\//, '');
+  function picker(branch) {
+    const now = kept(), words = now.kind === 'commit' ? ['commit', now.title] : [now.kind === 'base' ? bare(now.name) : branch || 'HEAD', 'working tree'];
+    const b = el('button', { type: 'button', className: 'versus', title: 'Choose what to compare' }, el('small', { textContent: folderName(folder()) }), el('strong', { textContent: words[0] }), el('small', { textContent: now.kind === 'commit' ? '' : '→' }), el('strong', { textContent: words[1] }), icon('down'));
+    b.onclick = () => guard(async () => {
+      const { base, branches, commits } = await invoke('compare_choices', { cwd: folder() });
+      menu(b, [
+        ...(base ? [{ label: 'All changes', note: `vs ${bare(base)}`, checked: now.kind === 'base' && now.name === base, hint: 'Everything since this branch left it, committed or not', run: () => choose({ kind: 'base', name: base }) }] : []),
+        { label: 'Uncommitted changes', checked: now.kind === 'work', run: () => choose({ kind: 'work' }) }, '-',
+        ...(branches.length ? [{ label: 'Compare against', note: now.kind === 'base' ? now.name : '', sub: () => branches.map((name) => ({ label: name, checked: now.name === name, run: () => choose({ kind: 'base', name }) })) }] : []),
+        ...(commits.length ? [{ label: 'Commits', note: String(commits.length), sub: () => commits.map((c) => ({ label: c.title, note: c.id.slice(0, 7), checked: now.name === c.id, run: () => choose({ kind: 'commit', name: c.id, title: c.title }) })) }] : [])]);
+    });
+    return b;
   }
 
   return { refresh, soon() { clearTimeout(timer); timer = setTimeout(refresh, 400); } };

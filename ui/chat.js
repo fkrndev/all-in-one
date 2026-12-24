@@ -1,5 +1,5 @@
 // Menggambar percakapan satu sesi. Semua fungsi menerima sesi `s` dengan `s.log` sebagai wadahnya.
-import { el, markdown, diffView } from './render.js';
+import { el, markdown, markdownInto, diffView } from './render.js';
 import { icon } from './icons.js';
 import { langOf } from './highlight.js';
 import { menu } from './ui.js';
@@ -16,7 +16,7 @@ const plain = (text) => text.replace(/\s+/g, ' ').trim();
 export function chat({ scroller, expanded = () => false, watched, answered, fork, revert, restore }) {
   function reset(s) {
     s.log ??= el('div', { className: 'log' });
-    Object.assign(s, { block: null, group: null, plan: null, status: null, tools: new Map(), asks: new Map(), marker: null, said: new Map() });
+    Object.assign(s, { block: null, group: null, plan: null, status: null, tools: new Map(), asks: new Map(), marker: null, said: new WeakMap() });
     s.log.replaceChildren();
   }
 
@@ -130,9 +130,12 @@ export function chat({ scroller, expanded = () => false, watched, answered, fork
     block.queued = true;
     // Paling sering satu kali gambar per 50 ms, berapa pun cepatnya potongan datang.
     setTimeout(() => {
+      const from = performance.now();
       block.queued = false;
-      edit(s, () => (kind === 'thought' ? (block.body.textContent = block.text) : block.body.replaceChildren(...markdown(block.text))));
-    }, 50);
+      edit(s, () => (kind === 'thought' ? (block.body.textContent = block.text) : markdownInto(block.body, block.text)));
+      // Kalau menggambarnya mulai berat, jedanya diperpanjang supaya animasi dan ketikan tetap lancar.
+      block.pause = Math.min(400, Math.max(50, (performance.now() - from) * 8));
+    }, block.pause ?? 50);
   }
 
   // ---- Langkah alat ----

@@ -9,7 +9,7 @@ export function taskView({ kill }) {
 
   const state = (t) => (t.end === null ? (t.stopping ? 'Stopping…' : 'Running') : t.code ? 'Failed' : 'Finished');
   const length = (t) => { const s = el('span', { textContent: elapsed((t.end ?? Date.now()) - t.start) }); if (t.end === null) s.dataset.start = t.start; return s; };
-  const output = (s, t) => (s.tools.get(t.call)?.data.content ?? []).filter((c) => c.content?.type === 'text').map((c) => c.content.text).join('\n').replace(/^\n+|\n+$/g, '');
+  const output = (s, t) => ((s.tools.get(t.call)?.data ?? s.kept?.get(t.call))?.content ?? []).filter((c) => c.content?.type === 'text').map((c) => c.content.text).join('\n').replace(/^\n+|\n+$/g, '');
   const stop = (s, t) => el('button', { className: 'stop', title: 'Stop', ariaLabel: `Stop ${t.command}`, disabled: t.stopping, onclick: (e) => { e.stopPropagation(); kill(s, t); } }, el('i'));
 
   const head = (s, t, ...facts) => [

@@ -3,6 +3,7 @@ import { icon } from './icons.js';
 import { menu, askText, confirmAction, searchDialog } from './ui.js';
 import { sidebar, folderName, markOf } from './sidebar.js';
 import { split } from './split.js';
+import { KINDS, markIn, merge, past } from './past.js';
 import { turnStore, turnView, reader, fromTools } from './turns.js';
 import { schedule, when, TOOLS as SCHEDULE_TOOLS } from './schedule.js';
 import { chat } from './chat.js';
@@ -17,6 +18,7 @@ import { terminals } from './terminal.js';
 import { sidePanel } from './side.js';
 import { taskView } from './taskview.js';
 import { track, end, report, describe } from './tasks.js';
+import { category } from './summary.js';
 import { ownerOf, trackAgent } from './subagents.js';
 import { sideChat } from './sidechat.js';
 import { usageView, isReport } from './usage.js';
@@ -108,7 +110,7 @@ const env = environment({ node: $('environment'), guard, listConnectors, addFold
 });
 const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1, plan });
 const sidePage = sideChat({ talk, view: subview, send: (s, text) => invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true }) });
-const changes = changesPanel({ panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
+const changes = changesPanel({ openFile: (path) => dock.openFile(path), mention: (path) => { if (current) box.insert(`${mention(path)} `); }, panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
   send: (text) => { const s = current; if (!s) return; guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }); }, found: (git) => { env.setGit(git); env.draw(current); } });
 function suggestions() { return store.get('suggestions', true); }
 function teamwork() { return store.get('teamwork', true); }
@@ -189,7 +191,7 @@ const shells = terminals({
 function session(id, cwd) {
   let s = sessions.get(id);
   if (!s) {
-    s = { id, cwd, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, get home() { return apart(this.cwd)?.home ?? this.cwd; }, get branch() { return apart(this.cwd)?.branch ?? null; }, apart: false, empty: false, unread: false, queue: [], tasks: new Map(), agents: new Map(), folders: [], steps: [], side: null, capture: null, approved: null, auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null };
+    s = { id, cwd, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, get home() { return apart(this.cwd)?.home ?? this.cwd; }, get branch() { return apart(this.cwd)?.branch ?? null; }, apart: false, empty: false, unread: false, queue: [], tasks: new Map(), agents: new Map(), folders: [], steps: [], side: null, capture: null, approved: null, auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null, past: null, kept: new Map(), outputs: new Set(), hidden: 0, seenAt: Date.now() };
     talk.reset(s);
     sessions.set(id, s);
   }
@@ -304,19 +306,23 @@ async function create(cwd, agent) {
   return s;
 }
 
+let starting = false;
 /** Sesi baru di `cwd`; sesi kosong yang sudah terbuka di folder itu dipakai lagi. */
 function startIn(cwd, agent = chosen()) {
   if (!cwd) return pickFolder();
   if (current?.empty && current.cwd === cwd && agentOf(current) === agent) { if (!scroll.contains(current.log)) show(current); return input.focus(); }
+  // Kotak pesannya tetap bisa diketik selama sesi berikutnya disiapkan.
+  starting = Boolean(current);
   return guard(async () => {
     await leave();
     store.set('folder', cwd);
     store.set('recent', [cwd, ...store.get('recent', []).filter((x) => x !== cwd)].slice(0, 8));
     side.reveal(cwd);
     show(null, 'Starting a session…');
-    const s = await create(cwd, agent);
+    let s;
+    try { s = await create(cwd, agent); } finally { starting = false; refresh(); }
     // Pengguna bisa saja sudah membuka sesi lain sementara ini dibuat.
-    if (current) await remove(s); else show(s);
+    if (current) await remove(s); else { show(s); if (eager) { eager = false; submit(); } }
   }, () => startIn(cwd, agent));
 }
 
@@ -327,8 +333,8 @@ async function pickFolder() {
 
 /** Menyiapkan sesi yang belum tersambung ke Devin; aman dipanggil berkali-kali. */
 function prepare(s) {
-  if (s.ready) return;
-  s.loading ??= (s.empty ? renew(s) : load(s).then(() => replayTurns(s))).finally(() => { s.loading = null; });
+  if (s.ready) return unfold(s);
+  s.loading ??= (s.empty ? renew(s) : load(s).then(() => { if (s.outside) talk.note(s, 'This session comes from Claude Desktop or a terminal. When you send a message, it continues here as a copy; the original stays as it is.'); })).finally(() => { s.loading = null; });
   return s.loading;
 }
 
@@ -359,10 +365,138 @@ async function settle(s, created) {
   if (/^bypass/.test(mode?.currentValue)) await setOption(s, 'mode', agentOf(s).startMode);
 }
 
+// ---- Riwayat panjang ----
+
+/** Giliran yang digambar saat sesi dibuka, yang ditambahkan setiap kali menggulir ke atas, dan batas sebelum dirapikan. */
+const SHOWN = 12, MORE = 12, MOST = 40;
+
+/** Yang tetap perlu diketahui tentang bagian yang tidak digambar: tugas latar dan file yang dihasilkan. */
+function note(s, u) {
+  if (u.sessionUpdate === 'agent_switch') { for (const task of [...s.tasks.values(), ...s.agents.values()]) if (task.end === null) end(task); return; }
+  if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return;
+  const data = merge(s.kept, u);
+  track(s.tasks, { ...data, ...u }, false);
+  remember(s, data);
+}
+function remember(s, data) {
+  if (data.status !== 'completed' || !['created', 'edited'].includes(category(data))) return;
+  const path = data.content?.find((c) => c.type === 'diff')?.path ?? data.locations?.[0]?.path;
+  if (path) { s.outputs.delete(path); s.outputs.add(path); }
+}
+/** Hanya keluaran tugas latar yang masih bisa dibuka dari luar percakapan. */
+function forgetTools(s) {
+  const calls = new Set([...s.tasks.values()].map((t) => t.call));
+  for (const id of s.kept.keys()) if (!calls.has(id)) s.kept.delete(id);
+}
+
+function paintOne(s, u, known) {
+  if (u.sessionUpdate === 'user_message_chunk') {
+    // Dua pesan berturut-turut tanpa jawaban di antaranya tetap dua gelembung.
+    if (known.mark !== markIn(u)) s.block = null;
+    known.mark = markIn(u);
+    talk.stream(s, 'user', u.content, u._meta?.['cognition.ai/clientMessageId'] ?? null);
+  } else if (u.sessionUpdate === 'agent_switch') talk.switched(s, u);
+  else if (u.sessionUpdate !== 'tool_call_update' || known.has(u.toolCallId)) { if (u.toolCallId) known.add(u.toolCallId); draw1(s, u); }
+}
+
+/** Menggambar giliran `from` sampai sebelum `to` di luar layar, dan mengembalikan simpulnya. */
+async function paintTurns(s, from, to) {
+  const list = await s.past.read(from, to), box = el('div', { className: 'log' }), known = new Set();
+  // Fungsi gambarnya selalu menambah di ujung `s.log`, jadi ujungnya dipinjam sebentar. Tidak ada jeda di antaranya.
+  const keep = Object.fromEntries(['log', 'block', 'group', 'plan', 'status', 'marker', 'tools', 'loading', 'lastText'].map((k) => [k, s[k]]));
+  Object.assign(s, { log: box, block: null, group: null, plan: null, status: null, marker: null, tools: new Map(), loading: true });
+  try { for (const u of list) paintOne(s, u, known); talk.finish(s); } finally { Object.assign(s, keep); }
+  // Teksnya menyusul paling lambat 50 ms, dan tingginya harus sudah pasti sebelum disisipkan.
+  await new Promise((r) => setTimeout(r, 70));
+  return [...box.children];
+}
+
+/** Menggambar giliran terakhir setelah riwayatnya lengkap. */
+async function openPast(s) {
+  s.filling = false;
+  s.past ??= past();
+  forgetTools(s);
+  s.past.seal();
+  s.hidden = Math.max(0, s.past.count - SHOWN);
+  const nodes = await paintTurns(s, s.hidden ? s.hidden + 1 : 0, Infinity);
+  dress(s, nodes, s.hidden);
+  s.log.prepend(...nodes);
+  talk.mark(s);
+  s.block = s.group = null;
+}
+
+/** Giliran yang lebih lama, saat pengguna menggulir mendekati atas. Posisi bacanya tidak bergeser. */
+async function older(s) {
+  if (!s?.hidden || s.digging || s.loading) return;
+  s.digging = true;
+  try {
+    const from = Math.max(0, s.hidden - MORE), nodes = await paintTurns(s, from ? from + 1 : 0, s.hidden + 1);
+    dress(s, nodes, from);
+    const box = scrollerOf(s), tall = box?.scrollHeight ?? 0;
+    if (box) box.style.overflowAnchor = 'none';
+    s.log.prepend(...nodes);
+    s.hidden = from;
+    if (box) { box.scrollTop += box.scrollHeight - tall; requestAnimationFrame(() => { box.style.overflowAnchor = ''; }); }
+    talk.mark(s);
+  } finally { s.digging = false; }
+  const box = scrollerOf(s);
+  if (box && s.hidden && box.scrollTop < 300) return older(s);
+}
+
+/** Melepas giliran lama dari layar begitu terlalu banyak, asal pengguna sedang di bawah. */
+function trim(s, most = MOST, keep = SHOWN) {
+  const box = scrollerOf(s), count = messagesIn(s) - s.hidden;
+  if (!s.past || s.busy || s.digging || count <= most || (box && box.scrollHeight - box.scrollTop - box.clientHeight > 200)) return;
+  s.past.seal();
+  const cut = [...s.log.querySelectorAll('.message')][count - keep];
+  while (s.log.firstChild && s.log.firstChild !== cut) s.log.firstChild.remove();
+  s.hidden += count - keep;
+  for (const [id, t] of s.tools) if (!s.log.contains(t.node)) { s.tools.delete(id); s.kept.set(id, t.data); remember(s, t.data); }
+  forgetTools(s);
+}
+
+/** Sesi yang tidak terlihat dan tidak bekerja: gambarnya dilepas, dan digambar lagi dari catatan saat dibuka. */
+const WARM = 2;
+const resting = (s) => s.ready && !s.busy && !s.empty && !s.asks.size && !s.queue.length && !s.loading && !s.digging && !s.helperOf && !s.helper && ![...s.tasks.values(), ...s.agents.values()].some((t) => t.end === null);
+function release() {
+  const idle = [...sessions.values()].filter((s) => !scrollerOf(s) && !s.asleep && s.past && s.log.firstChild && resting(s)).sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0));
+  for (const s of idle.slice(WARM)) {
+    s.past.seal();
+    for (const { data } of s.tools.values()) remember(s, data);
+    for (const [id, t] of s.tools) s.kept.set(id, t.data);
+    forgetTools(s);
+    const { outputs, kept, hidden } = s;
+    talk.reset(s);
+    Object.assign(s, { outputs, kept, hidden, folded: true });
+  }
+}
+async function unfold(s) {
+  if (!s.folded) return;
+  s.folded = false;
+  s.loading = openPast(s).finally(() => { s.loading = null; });
+  await s.loading;
+}
+
+/** Setiap sesi Claude punya prosesnya sendiri, ratusan MB. Yang lama menganggur ditutup; pesan berikutnya membukanya lagi. */
+const REST = store.get('rest', 10 * 60_000);
+setInterval(() => {
+  release();
+  for (const s of sessions.values()) {
+    if (agentOf(s) !== agents.claude || s.asleep || !resting(s) || Date.now() - Math.max(s.usedAt ?? 0, s.seenAt ?? 0) < REST) continue;
+    s.asleep = true;
+    invoke('claude_sleep', { session: s.id }).catch(() => {});
+  }
+}, Math.min(60_000, REST));
+
 async function load(s) {
   talk.reset(s);
   s.tasks.clear();
   s.agents.clear();
+  Object.assign(s, { past: past(), kept: new Map(), outputs: new Set(), hidden: 0, folded: false, filling: true, seenAt: Date.now() });
+  try { await fetchPast(s); } finally { await openPast(s); }
+}
+
+async function fetchPast(s) {
   if (s.link) {
     s.steps = [];
     const all = await invoke('load_link', { link: s.link.id });
@@ -379,7 +513,6 @@ async function load(s) {
   if (s.outside) await invoke('open_outside', { session: s.id, cwd: s.cwd, title: s.title });
   const loaded = await invoke('load_session', { session: s.id, cwd: s.cwd, folders: s.folders, helper: Boolean(s.helperOf) });
   Object.assign(s, { ready: true, options: loaded.configOptions ?? s.options });
-  if (s.outside) talk.note(s, 'This session comes from Claude Desktop or a terminal. When you send a message, it continues here as a copy; the original stays as it is.');
 }
 
 /** Devin tidak menyimpan sesi kosong, jadi setelah Devin mati sesinya dibuat lagi dengan pilihan yang sama. */
@@ -413,6 +546,7 @@ async function setOption(s, option, value) {
 }
 
 async function leave() {
+  eager = false;
   const s = current;
   current = null;
   if (s?.empty) await remove(s).catch(() => {});
@@ -440,6 +574,7 @@ const pane = split({
   node: $('beside'), stop: (s) => stop(s), swap: () => select(second), close: () => closeBeside(),
   send: (s, text) => guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }),
 });
+for (const box of [scroll, pane.scroll]) box.addEventListener('scroll', () => { if (box.scrollTop < 500) older(box === scroll ? (scroll.contains(current?.log) ? current : null) : second); }, { passive: true });
 const scrollerOf = (s) => (s === current ? scroll : s === second ? pane.scroll : null);
 function openBeside(s) {
   if (s === current || s === second) return s === second && pane.focus();
@@ -463,9 +598,11 @@ async function select(s, remember = true) {
   if (s !== current) await leave();
   if (remember && trail.list[trail.at] !== s.id) { trail.list.splice(trail.at + 1, Infinity, s.id); trail.at = trail.list.length - 1; }
   s.unread = false;
+  s.seenAt = Date.now();
   side.reveal(s.home);
   show(s);
-  if (!s.ready) await guard(() => prepare(s), () => select(s));
+  if (!s.ready || s.folded) await guard(() => prepare(s), () => select(s));
+  setTimeout(release, 3000);
   if (s.ready && agentOf(s) === agents.claude && !limits.length) invoke('claude_control', { session: s.id, request: { subtype: 'get_usage' } }).then((r) => setLimits(null, limitsOf(r))).catch(() => {});
   scroll.scrollTop = scroll.scrollHeight;
   refresh();
@@ -741,7 +878,8 @@ function draw() {
   $('share').disabled = !s || s.empty;
   $('back').disabled = reachable(-1) < 0;
   $('forward').disabled = reachable(1) < 0;
-  input.disabled = $('attach').disabled = $('dictate').disabled = !s;
+  input.disabled = !s && !starting;
+  $('attach').disabled = $('dictate').disabled = !s;
   input.placeholder = s?.busy ? 'Ctrl+Enter to queue' : 'Describe a task or ask a question';
   $('folder-name').textContent = folder() ? folderName(folder()) : 'Choose folder';
   $('folder').title = folder() ?? '';
@@ -896,10 +1034,13 @@ async function branchOff(s) {
   return next;
 }
 
+let eager = false;
 async function submit(queue = false) {
   let s = current;
   // Kalimatnya belum selesai: tombol kirim menutup diktenya dulu, supaya hasilnya bisa diperiksa.
   if (mic.active()) return mic.stop();
+  // Enter ditekan saat sesinya masih disiapkan: dikirim begitu siap.
+  if (!s && !box.isEmpty()) { eager = true; return; }
   if (!s || box.isEmpty() || s.reading) return;
   s.reading = true;
   try {
@@ -940,7 +1081,7 @@ function announce(s, task) {
       talk.note(s, `Paused after ${AUTO_LIMIT} automatic turns. Send a message to continue.`);
       return;
     }
-    const output = (t) => (t.kind === 'agent' ? t.summary : (s.tools.get(t.call)?.data.content ?? []).map((c) => c.content?.text ?? '').join('\n'));
+    const output = (t) => (t.kind === 'agent' ? t.summary : ((s.tools.get(t.call)?.data ?? s.kept?.get(t.call))?.content ?? []).map((c) => c.content?.text ?? '').join('\n'));
     const text = report(list.map((t) => ({ kind: t.kind, id: t.id, command: t.command, code: t.code, output: output(t) })));
     deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] });
   }, 1500);
@@ -975,7 +1116,7 @@ function showHint(s) {
   s.hint = null;
   if (text) talk.suggest(s, text, (x) => { box.clear(); box.insert(x); });
 }
-const messagesIn = (s) => s.log.querySelectorAll('.message').length;
+const messagesIn = (s) => (s.hidden ?? 0) + s.log.querySelectorAll('.message').length;
 const stepOf = (message) => message?.querySelector('.user')?.dataset.step;
 
 /** Memotret proyek sebelum agent bekerja. Proyek yang lambat dipotret tidak boleh menahan pesannya. */
@@ -998,15 +1139,22 @@ function closeTurn(s) {
     const record = { n, at, files: end ? end.files : fromTools(tools, s.cwd), ...(end ? { from: turn.from, to: end.to } : {}) };
     if (!sessions.has(s.id)) return;
     turnsOf.put(markOf(s), record);
+    s.past?.seal();
     talk.after(s, last, ...(record.files.length ? [turnLook.card(s, record)] : []), ...(answer ? [turnLook.foot(s, answer, at, () => stepOf(message))] : []));
   })().catch(() => {});
 }
-/** Setelah riwayat dimuat ulang: kartu yang tercatat, dan tombol di bawah setiap jawaban. */
-function replayTurns(s) {
+/** Untuk giliran yang digambar dari riwayat: kartu yang tercatat, dan tombol di bawah setiap jawaban. `nodes` ikut bertambah. */
+function dress(s, nodes, offset) {
+  const box = el('div');
+  box.append(...nodes);
+  dressIn(s, box, offset);
+  nodes.splice(0, Infinity, ...box.children);
+}
+function dressIn(s, box, offset) {
   const records = new Map(turnsOf.of(markOf(s)).map((t) => [t.n, t])), parts = [];
-  for (const node of s.log.children) { if (node.matches('.message')) parts.push([node]); else parts.at(-1)?.push(node); }
+  for (const node of box.children) { if (node.matches('.message')) parts.push([node]); else parts.at(-1)?.push(node); }
   parts.forEach((nodes, i) => {
-    const record = records.get(i + 1), answer = nodes.findLast((x) => x.matches('.agent')), last = nodes.findLast((x) => !x.matches('.note, .offer, .switched')) ?? nodes[0];
+    const record = records.get(offset + i + 1), answer = nodes.findLast((x) => x.matches('.agent')), last = nodes.findLast((x) => !x.matches('.note, .offer, .switched')) ?? nodes[0];
     last.after(...(record?.files.length ? [turnLook.card(s, record)] : []), ...(answer ? [turnLook.foot(s, answer, record?.at, () => stepOf(nodes[0]))] : []));
   });
 }
@@ -1019,6 +1167,10 @@ async function deliver(s, message) {
   s.updatedAt = new Date().toISOString();
   s.outside = false;
   if (marked('archived', s)) setMark('archived', s, false);
+  s.past ??= past();
+  s.usedAt = s.seenAt = Date.now();
+  s.asleep = false;
+  for (const block of message.blocks) if (block.type === 'text' || block.type === 'image') s.past.add({ sessionUpdate: 'user_message_chunk', content: block, _meta: { mark: message.mark ??= crypto.randomUUID() } });
   if (message.auto) talk.note(s, describe(message.text)); else talk.user(s, message);
   talk.begin(s);
   { const box = scrollerOf(s); if (box) box.scrollTop = box.scrollHeight; }
@@ -1055,6 +1207,8 @@ async function deliver(s, message) {
   if (s === current) { changes.soon(); dock.reload(); }
   // Antrean ditahan kalau giliran ini dihentikan atau gagal, supaya pengguna yang memutuskan.
   if (s.queue.length && !failed && reason !== 'cancelled') { deliver(s, s.queue.shift()); return { reason, failed }; }
+  s.usedAt = Date.now();
+  setTimeout(() => trim(s), 600);
   s.unread = !scrollerOf(s);
   tellUser(s, reason, failed);
   refresh();
@@ -1312,6 +1466,12 @@ function receive(s, u, about) {
     if (a) { draw1(a.view, u); if (u.sessionUpdate === 'tool_call_update' && u.status === 'completed') { refresh(); if (s === current && !s.loading) { changes.soon(); dock.reload(); } } }
     return;
   }
+  if (KINDS.has(u.sessionUpdate)) {
+    s.past ??= past();
+    s.past.add(u);
+    // Riwayat dicatat dulu; yang digambar hanya giliran terakhirnya, sesudah semuanya datang.
+    if (s.filling) return note(s, u);
+  }
   switch (u.sessionUpdate) {
     // Devin hanya mengirim pesan pengguna saat sesi lama dimuat, bukan untuk pesan baru.
     case 'user_message_chunk': return talk.stream(s, 'user', u.content, u._meta?.['cognition.ai/clientMessageId']);
@@ -1413,6 +1573,8 @@ await listen('closed', ({ payload }) => {
   for (const s of sessions.values()) {
     // Claude memakai satu proses per sesi; Devin satu untuk semuanya.
     if (payload ? s.id !== payload : !agentOf(s).extras) continue;
+    // Prosesnya sengaja ditutup karena menganggur; percakapannya tetap siap dipakai.
+    if (s.asleep) continue;
     s.ready = false;
     for (const task of [...s.tasks.values(), ...s.agents.values()]) end(task);
     for (const answer of [...s.asks.values()]) answer(null);
@@ -1470,7 +1632,8 @@ const folders = (anchor) => menu(anchor, [
   ...store.get('recent', []).map((x) => ({ label: folderName(x), hint: x, icon: 'folder', checked: x === folder(), run: () => startIn(x) })),
   ...(store.get('recent', []).length ? ['-'] : []), { label: 'Open folder…', icon: 'plus', run: pickFolder }]);
 
-const transcript = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.switched') ? `---\n\n${n.querySelector('span').innerText}` : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');
+const transcript = async (s) => { while (s.hidden) await older(s); return written(s); };
+const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.switched') ? `---\n\n${n.querySelector('span').innerText}` : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: openSettings }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
@@ -1500,7 +1663,7 @@ $('title-menu').onclick = () => { const s = current; menu($('title-menu'), actio
 $('share').onclick = () => {
   const s = current;
   menu($('share'), [
-    { label: 'Copy transcript', icon: 'copy', run: () => navigator.clipboard.writeText(transcript(s)) },
+    { label: 'Copy transcript', icon: 'copy', run: async () => navigator.clipboard.writeText(await transcript(s)) },
     ...(!agentOf(s).extras ? [] : [{ label: 'Share with your Devin team…', icon: 'share', run: async () => {
       if (s.link?.pending) return guard(() => settled(s));
       if (await confirmAction('Share this session?', 'Devin uploads the conversation and people in your Devin team can open it.', 'Share')) deliver(s, { text: '/share', blocks: [{ type: 'text', text: '/share' }] });

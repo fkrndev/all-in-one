@@ -88,17 +88,127 @@ fn parse_status(status: &str) -> Vec<Value> {
     files
 }
 
-/// Isi file di commit terakhir dan di folder kerja. `null` berarti biner atau terlalu besar.
+/// Tree kosong bawaan git: pembanding untuk commit yang pertama.
+const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// ID commit dari sebuah nama. Nama yang aneh tidak pernah dibaca git sebagai pilihan perintah.
+async fn commit_of(cwd: &Path, name: &str) -> Result<String, String> {
+    let id = git(cwd, &["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{name}^{{commit}}")]).await.map_err(|_| format!("“{name}” is not in this repository."))?;
+    Ok(String::from_utf8_lossy(&id).trim().to_owned())
+}
+
+/// Pembanding untuk "semua perubahan": cabang utama di server kalau ada, supaya commit yang belum dikirim ikut terlihat.
+async fn main_branch(cwd: &Path) -> Option<String> {
+    let remote = git(cwd, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).await.ok().map(|b| String::from_utf8_lossy(&b).trim().to_owned());
+    for name in remote.into_iter().chain(["origin/main", "origin/master", "main", "master"].map(str::to_owned)) {
+        if commit_of(cwd, &name).await.is_ok() {
+            return Some(name);
+        }
+    }
+    None
+}
+
+/// Pilihan pembanding di panel perubahan: cabang utama, cabang lain, dan commit yang belum ada di cabang utama.
 #[tauri::command]
-pub async fn file_versions(root: PathBuf, path: String, old: Option<String>) -> Result<Value, String> {
+pub async fn compare_choices(cwd: PathBuf) -> Result<Value, String> {
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    let base = main_branch(&cwd).await;
+    let branches = text(git(&cwd, &["for-each-ref", "--sort=-committerdate", "--count=60", "--format=%(refname:short)", "refs/heads", "refs/remotes"]).await.unwrap_or_default());
+    let range = base.as_ref().map_or_else(|| "HEAD".to_owned(), |base| format!("{base}..HEAD"));
+    let commits = text(git(&cwd, &["log", "-z", "--max-count=50", "--format=%H%x1f%s%x1f%ct", &range, "--"]).await.unwrap_or_default());
+    let commits: Vec<_> = commits
+        .split('\0')
+        .filter_map(|row| {
+            let mut parts = row.split('\x1f');
+            Some(json!({ "id": parts.next().filter(|id| !id.is_empty())?, "title": parts.next()?, "at": parts.next()?.trim().parse::<u64>().ok()? * 1000 }))
+        })
+        .collect();
+    Ok(json!({ "base": base, "branches": branches.lines().filter(|b| !b.ends_with("/HEAD") && *b != "origin").collect::<Vec<_>>(), "commits": commits }))
+}
+
+/// Perubahan terhadap pembanding: sejak bercabang dari `base` sampai isi folder sekarang, atau isi satu `commit`.
+#[tauri::command]
+pub async fn compare(cwd: PathBuf, base: Option<String>, commit: Option<String>) -> Result<Value, String> {
+    let root = git(&cwd, &["rev-parse", "--show-toplevel"]).await?;
+    let root = PathBuf::from(String::from_utf8_lossy(&root).trim());
+    let (from, to) = match (&base, &commit) {
+        (_, Some(commit)) => {
+            let id = commit_of(&root, commit).await?;
+            (commit_of(&root, &format!("{id}^")).await.unwrap_or_else(|_| EMPTY.to_owned()), Some(id))
+        }
+        (Some(base), None) => {
+            let id = commit_of(&root, base).await?;
+            let meet = git(&root, &["merge-base", &id, "HEAD"]).await.map(|m| String::from_utf8_lossy(&m).trim().to_owned()).unwrap_or(id);
+            (meet, None)
+        }
+        (None, None) => (commit_of(&root, "HEAD").await.unwrap_or_else(|_| EMPTY.to_owned()), None),
+    };
+    let ask = |kind: &'static str| {
+        let mut args = vec!["diff", kind, "-z", "-M", from.as_str()];
+        args.extend(to.as_deref());
+        args.push("--");
+        let root = root.clone();
+        async move { git(&root, &args).await }
+    };
+    let names = String::from_utf8_lossy(&ask("--name-status").await?).into_owned();
+    let numbers = parse_numbers(&String::from_utf8_lossy(&ask("--numstat").await?));
+    let mut files = Vec::new();
+    let mut parts = names.split('\0').filter(|part| !part.is_empty());
+    while let (Some(code), Some(path)) = (parts.next(), parts.next()) {
+        let moved = code.starts_with(['R', 'C']);
+        let (old, path) = if moved { (Some(path), parts.next().unwrap_or(path)) } else { (None, path) };
+        let kind = match code.as_bytes()[0] { b'A' => "new", b'D' => "deleted", b'R' => "renamed", _ => "modified" };
+        let (added, removed) = numbers.get(path).copied().unwrap_or_default();
+        files.push(json!({ "path": path, "old": old, "kind": kind, "added": added, "removed": removed }));
+    }
+    if to.is_none() {
+        // File yang belum dikenal git tidak muncul di `git diff`.
+        let new = git(&root, &["ls-files", "-o", "-z", "--exclude-standard"]).await.unwrap_or_default();
+        for path in String::from_utf8_lossy(&new).split('\0').filter(|path| !path.is_empty()).take(2000) {
+            let added = read_text(root.join(path)).ok().flatten().map(|text| text.lines().count());
+            files.push(json!({ "path": path, "old": null, "kind": "new", "added": added, "removed": added.map(|_| 0) }));
+        }
+        for file in &mut files {
+            // Penanda isi, supaya diff yang tidak berubah tidak digambar ulang dan tanda "sudah ditinjau" tahu kapan gugur.
+            let meta = file["path"].as_str().and_then(|path| std::fs::metadata(root.join(path)).ok());
+            let time = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_millis() as u64);
+            file["stamp"] = format!("{time}-{}", meta.map_or(0, |m| m.len())).into();
+        }
+    }
+    files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    Ok(json!({ "root": root, "from": from, "to": to, "files": files }))
+}
+
+/// `git diff --numstat -z`: berkas biner ditulis "-", dan yang dipindah menaruh kedua namanya sesudahnya.
+fn parse_numbers(text: &str) -> std::collections::HashMap<String, (Option<u64>, Option<u64>)> {
+    let mut out = std::collections::HashMap::new();
+    let mut parts = text.split('\0');
+    while let Some(row) = parts.next() {
+        let mut row = row.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(path)) = (row.next(), row.next(), row.next()) else { continue };
+        let path = if path.is_empty() { parts.next(); parts.next().unwrap_or_default() } else { path };
+        out.insert(path.to_owned(), (added.parse().ok(), removed.parse().ok()));
+    }
+    out
+}
+
+/// Isi file di `from` (biasanya commit terakhir) dan di `to`, atau di folder kerja. `null` berarti biner atau terlalu besar.
+#[tauri::command]
+pub async fn file_versions(root: PathBuf, path: String, old: Option<String>, from: Option<String>, to: Option<String>) -> Result<Value, String> {
     let file = inside(&root, &path)?;
-    let before = git(&root, &["show", &format!("HEAD:{}", old.as_ref().unwrap_or(&path))]).await.unwrap_or_default();
+    for id in from.iter().chain(&to) {
+        if !id.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(format!("Invalid commit: {id}"));
+        }
+    }
+    let before = git(&root, &["show", &format!("{}:{}", from.as_deref().unwrap_or("HEAD"), old.as_ref().unwrap_or(&path))]).await.unwrap_or_default();
     let after = match std::fs::metadata(&file) {
+        _ if to.is_some() => git(&root, &["show", &format!("{}:{path}", to.as_deref().unwrap_or_default())]).await.unwrap_or_default(),
         Ok(meta) if meta.len() > MAX_TEXT => return Ok(Value::Null),
         Ok(meta) if meta.is_file() => std::fs::read(&file).map_err(|e| e.to_string())?,
         _ => Vec::new(),
     };
-    if before.len() as u64 > MAX_TEXT || before.contains(&0) || after.contains(&0) {
+    if before.len().max(after.len()) as u64 > MAX_TEXT || before.contains(&0) || after.contains(&0) {
         return Ok(Value::Null);
     }
     Ok(json!({ "before": String::from_utf8_lossy(&before), "after": String::from_utf8_lossy(&after) }))
@@ -274,6 +384,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn changes_can_be_compared_with_a_branch_or_one_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let save = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+        let commit = async |title: &str| {
+            git(&root, &["add", "."]).await.unwrap();
+            git(&root, &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", title]).await.unwrap();
+        };
+        git(&root, &["init", "-q", "-b", "main"]).await.unwrap();
+        save("a b.txt", "1\n2\n3\n4\n5\n");
+        commit("awal").await;
+        git(&root, &["switch", "-qc", "fitur"]).await.unwrap();
+        git(&root, &["mv", "a b.txt", "pindah.txt"]).await.unwrap();
+        save("baru.txt", "x\n");
+        commit("kedua | bagian").await;
+        save("baru.txt", "x\ny\n");
+        save("belum.txt", "z\n");
+
+        let choices = compare_choices(root.clone()).await.unwrap();
+        assert_eq!((&choices["base"], choices["branches"].as_array().unwrap().len(), &choices["commits"][0]["title"], choices["commits"].as_array().unwrap().len()), (&json!("main"), 2, &json!("kedua | bagian"), 1));
+        let brief = |found: &Value| found["files"].as_array().unwrap().iter().map(|f| format!("{} {} {} {}", f["kind"].as_str().unwrap(), f["path"].as_str().unwrap(), f["added"], f["removed"])).collect::<Vec<_>>();
+        let all = compare(root.clone(), Some("main".into()), None).await.unwrap();
+        assert_eq!(brief(&all), ["new baru.txt 2 0", "new belum.txt 1 0", "renamed pindah.txt 0 0"]);
+        assert!(all["to"].is_null() && all["files"][2]["old"] == "a b.txt" && all["files"][0]["stamp"].is_string());
+        assert_eq!(brief(&compare(root.clone(), None, None).await.unwrap()), ["modified baru.txt 1 0", "new belum.txt 1 0"]);
+        let one = compare(root.clone(), None, choices["commits"][0]["id"].as_str().map(str::to_owned)).await.unwrap();
+        assert_eq!(brief(&one), ["new baru.txt 1 0", "renamed pindah.txt 0 0"]);
+        let id = |key: &str| one[key].as_str().map(str::to_owned);
+        assert_eq!(file_versions(root.clone(), "baru.txt".into(), None, id("from"), id("to")).await.unwrap()["after"].as_str().unwrap().trim(), "x");
+        assert_eq!(brief(&compare(root.clone(), None, Some("main".into())).await.unwrap()), ["new a b.txt 5 0"]);
+        assert!(compare(root.clone(), Some("--output=x".into()), None).await.is_err() && !root.join("x").exists());
+        assert!(file_versions(root, "baru.txt".into(), None, Some("HEAD --x".into()), None).await.is_err());
+    }
+
+    #[tokio::test]
     async fn a_real_repository_reports_its_changes() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
@@ -295,10 +440,10 @@ mod tests {
         assert_eq!(found["branch"], "main");
         let paths: Vec<_> = found["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
         assert_eq!(paths, ["a.txt", "bin"]);
-        let diff = file_versions(root.clone(), "a.txt".into(), None).await.unwrap();
+        let diff = file_versions(root.clone(), "a.txt".into(), None, None, None).await.unwrap();
         assert_eq!(diff["before"].as_str().unwrap().trim(), "one");
         assert_eq!(diff["after"], "two\n");
-        assert_eq!(file_versions(root.clone(), "bin".into(), None).await.unwrap(), Value::Null);
+        assert_eq!(file_versions(root.clone(), "bin".into(), None, None, None).await.unwrap(), Value::Null);
         let mut files = list_files(root).await.unwrap();
         files.sort();
         assert_eq!(files, [".gitignore", "a.txt", "bin"]);

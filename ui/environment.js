@@ -40,7 +40,8 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
 
   /** File yang dibuat atau diubah Devin di sesi ini, yang terbaru di atas. */
   function outputs(s) {
-    const files = new Set();
+    // Yang sudah tidak digambar lagi tetap dihitung.
+    const files = new Set(s.outputs ?? []);
     const views = [...s.agents.values()].map((a) => a.view);
     for (const { data } of [s, ...views].flatMap((v) => [...v.tools.values()])) {
       if (data.status !== 'completed' || !['created', 'edited'].includes(category(data))) continue;

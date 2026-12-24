@@ -68,6 +68,18 @@ Setiap kali agent selesai, kartunya menyebut file yang berubah, termasuk oleh pe
 dan bisa dibatalkan lagi dengan **Redo**; kalau filenya sudah kamu ubah sesudah itu, aplikasi bertanya dulu. Perlu folder git, dan
 cabang serta riwayat git-mu tidak disentuh.
 
+## Panel Changes
+
+Diff dengan nomor baris, warna kode, dan sorotan bagian yang berubah. Klik `cabang → working tree` untuk memilih pembandingnya: yang
+belum di-commit, semua sejak cabang utama, cabang lain, atau satu commit. Lingkaran di setiap file menandai yang sudah kamu tinjau;
+tandanya gugur sendiri kalau isinya berubah lagi.
+
+## Hemat RAM
+
+Hanya bagian akhir percakapan yang digambar; yang lama dimuat saat kamu menggulir ke atas. Sesi yang tidak dilihat dilepas dari layar,
+dan proses Claude yang menganggur lebih dari 10 menit ditutup sampai kamu mengirim pesan lagi. Ingatan agent tidak terpengaruh, karena
+konteksnya disimpan Devin dan Claude sendiri.
+
 ## Konektor dan plugin
 
 - **Connectors → Add connector:** GitHub, Gmail, Google Drive, Google Sheets, database (PostgreSQL, MySQL, SQLite), atau alamat MCP lain,

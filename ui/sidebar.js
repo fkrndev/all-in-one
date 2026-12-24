@@ -34,7 +34,10 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
 
   const state = (s) => (s.asks.size ? 'asks' : s.busy ? 'busy' : s.unread ? 'unread' : '');
   const TITLE = { asks: 'Waiting for your permission', busy: 'Working', unread: 'Finished' };
-  const dot = (kind) => (kind ? [el('span', { className: `dot ${kind}`, title: TITLE[kind] })] : []);
+  // Yang sedang bekerja ditandai cahaya yang mengelilingi kotaknya, bukan titik.
+  const dot = (kind) => (kind && kind !== 'busy' ? [el('span', { className: `dot ${kind}`, title: TITLE[kind] })] : []);
+
+  const orbit = (on) => (on ? [el('i', { className: 'orbit', ariaHidden: 'true' }, el('b'))] : []);
 
   function toggle(key) {
     if (!opened.delete(key)) opened.add(key);
@@ -71,14 +74,14 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
       // Yang disematkan selalu terlihat; itulah gunanya.
       const pins = g === top, open = pins || archive || opened.has(g.key), rows = open ? (pins || full.has(g.key) ? g.list : g.list.slice(0, LIMIT)) : [];
       const worst = ['asks', 'busy', 'unread'].find((k) => g.list.some((s) => state(s) === k));
-      const head = pins ? el('div', { className: 'group' }, el('span', { className: 'name', title: 'Pinned', textContent: 'Pinned' })) : el('div', { className: 'group' },
+      const head = pins ? el('div', { className: 'group' }, el('span', { className: 'name', title: 'Pinned', textContent: 'Pinned' })) : el('div', { className: 'group', ariaBusy: String(!open && worst === 'busy') },
         el('button', { className: 'name', title: g.cwd, ariaExpanded: String(open), onclick: () => { toggle(g.key); redraw(); } }, el('span', { textContent: folderName(g.cwd) }), icon(open ? 'down' : 'right')),
         ...(open ? [] : dot(worst)),
-        el('button', { className: 'act', title: `New session in ${folderName(g.cwd)}`, ariaLabel: 'New session here', onclick: () => create(g.cwd) }, icon('plus')));
+        el('button', { className: 'act', title: `New session in ${folderName(g.cwd)}`, ariaLabel: 'New session here', onclick: () => create(g.cwd) }, icon('plus')), ...orbit(!open && worst === 'busy'));
       const list = el('ul', {}, ...rows.map((s) => {
         const more = el('button', { className: 'act', title: 'More', ariaLabel: 'More' }, icon('more'));
         more.onclick = () => menu(more, actions(s));
-        return el('li', { className: s === current ? 'current' : s === second ? 'beside' : '' }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(pins ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), el('small', { className: `who ${agentOf(s).id}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), agentOf(s).name), ...dot(state(s)), more);
+        return el('li', { className: s === current ? 'current' : s === second ? 'beside' : '', ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), el('small', { className: `who ${agentOf(s).id}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), agentOf(s).name), ...dot(state(s)), more, ...orbit(state(s) === 'busy'));
       }));
       if (rows.length < g.list.length && open) list.append(el('li', {}, el('button', { className: 'open dim', textContent: `Show ${g.list.length - rows.length} more`, onclick: () => { full.add(g.key); redraw(); } })));
       return el('section', {}, head, list);
