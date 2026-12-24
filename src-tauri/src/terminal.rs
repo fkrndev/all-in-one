@@ -1,5 +1,6 @@
 //! Terminal sungguhan (ConPTY di Windows) untuk panel terminal.
 
+use crate::place::Place;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -142,6 +143,13 @@ fn shell() -> CommandBuilder {
 pub fn open_terminal(app: AppHandle, terminals: State<'_, Terminals>, cwd: String, cols: u16, rows: u16, output: Channel<InvokeResponseBody>) -> Result<u32, String> {
     let on_data = move |bytes| { let _ = output.send(InvokeResponseBody::Raw(bytes)); };
     let on_exit = move |id, code| { let _ = app.emit("terminal-exit", (id, code)); };
+    let place = Place::of(&cwd);
+    if place.remote() {
+        let (program, args) = place.terminal(&cwd);
+        let mut command = CommandBuilder::new(program);
+        command.args(args);
+        return terminals.start(command, &std::env::temp_dir(), (cols, rows), on_data, on_exit);
+    }
     terminals.start(shell(), Path::new(&cwd), (cols, rows), on_data, on_exit)
 }
 

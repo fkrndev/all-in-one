@@ -168,11 +168,13 @@ pub async fn switch_agent(
     let news = &all[(returning.unwrap_or(0) as usize).min(all.len())..];
     let transcript = Combined::folder(&app)?.join(format!("{id}.md"));
     std::fs::write(&transcript, handoff::transcript(&all)).map_err(|e| format!("Could not save the transcript: {e}"))?;
+    let place = crate::place::Place::of(&cwd);
+    let reachable = crate::place::hand_over(&place, &transcript).await?;
     let mark = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
     let note = handoff::compose(
         &handoff::Note {
-            id: &mark, from, to: &to, cwd: &cwd.to_string_lossy(), returning: returning.is_some(),
-            unfinished: unfinished.is_some(), transcript: &transcript.to_string_lossy(),
+            id: &mark, from, to: &to, cwd: &place.inside(&cwd.to_string_lossy()), returning: returning.is_some(),
+            unfinished: unfinished.is_some(), transcript: &reachable,
         },
         news,
     );

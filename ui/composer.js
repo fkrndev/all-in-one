@@ -1,6 +1,7 @@
 // Kotak pesan: saran perintah `/` dan file `@`, serta lampiran.
 import { el } from './render.js';
 import { trigger, rank, mention, mentions, fileUri } from './match.js';
+import { inward } from './place.js';
 
 const { invoke } = window.__TAURI__.core;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
@@ -133,7 +134,7 @@ export function composer({ input, menu, chips, folder, folders, commands, change
     async read() {
       const text = input.value.trim(), taken = attachments;
       const known = text.includes('@') ? await listAll() : [];
-      const link = (path, name) => ({ type: 'resource_link', name, uri: fileUri(path) });
+      const link = (path, name) => ({ type: 'resource_link', name, uri: fileUri(inward(folder(), path)) });
       return {
         text, images: taken.filter((a) => a.data), files: taken.filter((a) => a.path).map((a) => a.name),
         blocks: [

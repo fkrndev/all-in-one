@@ -2,6 +2,7 @@
 //! Pengaturan MCP milik pengguna tidak disentuh.
 
 use crate::relay::{self, Relay};
+use crate::place::Place;
 use crate::team::Team;
 use crate::{agenda, code_map, crossing, preview};
 use serde_json::{Value, json};
@@ -14,7 +15,13 @@ type Entry = (&'static str, PathBuf, Vec<String>, Vec<(&'static str, String)>);
 
 /// `caller` adalah sesi yang meminta; `team` nama agent lain yang boleh dimintai bantuan.
 async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static str>) -> Vec<Entry> {
-    let mut out: Vec<Entry> = code_map::ready(app).map(|(program, environment)| (code_map::SERVER, program, Vec::new(), environment)).into_iter().collect();
+    let place = Place::of(cwd);
+    // These servers are this very program, which only Windows can start. WSL can ask Windows to; another computer cannot.
+    if matches!(place, Place::Ssh(_)) {
+        return Vec::new();
+    }
+    // The code map reads the project itself, and does not know Linux paths.
+    let mut out: Vec<Entry> = code_map::ready(app).filter(|_| !place.remote()).map(|(program, environment)| (code_map::SERVER, program, Vec::new(), environment)).into_iter().collect();
     let page = app.state::<preview::Preview>().usable().then_some(preview::SERVER);
     // Sesi pembantu tidak bisa memanggil agent lain, tidak mengusulkan jadwal, dan tidak tahu tentang sesi lain.
     let agenda = team.map(|_| agenda::SERVER);
@@ -22,6 +29,14 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     for kind in page.into_iter().chain(agenda).chain(crossing).chain(team.filter(|_| app.state::<Team>().on())) {
         if let Some((program, args, environment)) = app.state::<Relay>().entry(app, kind, cwd, caller).await {
             out.push((kind, program, args, environment));
+        }
+    }
+    if place.remote() {
+        for (_, program, _, environment) in &mut out {
+            *program = place.inside(&program.to_string_lossy()).into();
+            // WSL hands only the variables named here to a Windows program.
+            let names = environment.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(":");
+            environment.push(("WSLENV", names));
         }
     }
     out
@@ -61,5 +76,5 @@ pub async fn for_claude(app: &AppHandle, cwd: &str, caller: &str, helper: bool) 
     if std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, json!({ "mcpServers": servers }).to_string())).is_err() {
         return Vec::new();
     }
-    vec!["--mcp-config".into(), path.into(), "--allowedTools".into(), allowed.join(",").into()]
+    vec!["--mcp-config".into(), Place::of(cwd).inside(&path.to_string_lossy()).into(), "--allowedTools".into(), allowed.join(",").into()]
 }

@@ -3,6 +3,7 @@ import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu } from './ui.js';
 import { agents, agentOf, agentsOf } from './agents.js';
+import { placeOf } from './place.js';
 
 const LIMIT = 10;
 export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -75,7 +76,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
       const pins = g === top, open = pins || archive || opened.has(g.key), rows = open ? (pins || full.has(g.key) ? g.list : g.list.slice(0, LIMIT)) : [];
       const worst = ['asks', 'busy', 'unread'].find((k) => g.list.some((s) => state(s) === k));
       const head = pins ? el('div', { className: 'group' }, el('span', { className: 'name', title: 'Pinned', textContent: 'Pinned' })) : el('div', { className: 'group', ariaBusy: String(!open && worst === 'busy') },
-        el('button', { className: 'name', title: g.cwd, ariaExpanded: String(open), onclick: () => { toggle(g.key); redraw(); } }, el('span', { textContent: folderName(g.cwd) }), icon(open ? 'down' : 'right')),
+        el('button', { className: 'name', title: g.cwd, ariaExpanded: String(open), onclick: () => { toggle(g.key); redraw(); } }, el('span', { textContent: folderName(g.cwd) }), ...(placeOf(g.cwd) ? [el('small', { className: 'place', textContent: placeOf(g.cwd).name })] : []), icon(open ? 'down' : 'right')),
         ...(open ? [] : dot(worst)),
         el('button', { className: 'act', title: `New session in ${folderName(g.cwd)}`, ariaLabel: 'New session here', onclick: () => create(g.cwd) }, icon('plus')), ...orbit(!open && worst === 'busy'));
       const list = el('ul', {}, ...rows.map((s) => {

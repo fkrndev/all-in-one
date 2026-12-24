@@ -208,7 +208,7 @@ export async function page(kind, options) {
     } })));
     return node;
   }
-  const own = kind === 'skills' && !options.agent.extras, text = own ? '' : await invoke('devin_info', { kind });
+  const own = kind === 'skills' && !options.agent.extras, text = own ? '' : await invoke('devin_info', { kind, cwd: options.cwd ?? null });
   const rows = kind === 'skills' ? (own ? options.skills() : parseSkills(text)).map((x) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: x.name }), el('p', { textContent: x.detail })), el('button', { textContent: 'Use', onclick: () => options.useSkill(x.name) }))) : [];
   return frame(...(rows.length ? rows : [el('pre', { textContent: text })]));
 }

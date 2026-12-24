@@ -16,6 +16,7 @@ mod handoff;
 mod loopback;
 mod notify;
 mod outside;
+mod place;
 mod plugins;
 mod preview;
 mod relay;
@@ -30,6 +31,7 @@ mod workspace;
 use acp::{Agent, Client, Event};
 use claude_sessions::{Reply, Sessions, own};
 use combined::Combined;
+use place::Place;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -45,7 +47,13 @@ type Answer = Result<Value, String>;
 type Captures = Arc<std::sync::Mutex<HashMap<String, Vec<Value>>>>;
 
 #[derive(Default)]
-struct Devin(Mutex<Option<Arc<Agent>>>, Captures);
+struct Devin {
+    /// One process per place, by `Place::key`.
+    agents: Mutex<HashMap<String, Arc<Agent>>>,
+    captures: Captures,
+    /// Which place a session that is not on this computer lives in.
+    homes: std::sync::Mutex<HashMap<String, Place>>,
+}
 
 /// Bagian percakapan, bukan daftar perintah, pilihan, atau pemakaian.
 fn is_conversation(params: &Value) -> bool {
@@ -57,14 +65,25 @@ fn is_conversation(params: &Value) -> bool {
 
 impl Devin {
     /// Sambungan yang hidup; Devin dijalankan kalau belum ada atau sudah berhenti.
-    async fn client(&self, app: &AppHandle) -> Result<Client, String> {
-        let mut slot = self.0.lock().await;
-        if let Some(agent) = slot.as_ref().filter(|agent| !agent.client.is_closed()) {
+    async fn client(&self, app: &AppHandle, place: &Place) -> Result<Client, String> {
+        let key = place.key();
+        let mut agents = self.agents.lock().await;
+        if let Some(agent) = agents.get(&key).filter(|agent| !agent.client.is_closed()) {
             return Ok(agent.client.clone());
         }
-        let (app, captures) = (app.clone(), self.1.clone());
+        let (app, captures, label) = (app.clone(), self.captures.clone(), key.clone());
+        const ARGS: [&str; 3] = ["acp", "--process-model", "in-process"];
+        let command = if place.remote() {
+            let program = std::env::var("AIO_REMOTE_DEVIN").unwrap_or_else(|_| "devin".into());
+            place.needs(&program, "Devin CLI").await?;
+            place.command("/", &[&[program.as_str()][..], &ARGS].concat(), &[])
+        } else {
+            let mut command = tokio::process::Command::new(program());
+            command.args(ARGS);
+            command
+        };
         // `in-process`: Devin berhenti bersama aplikasi, tanpa daemon yang tertinggal.
-        let agent = Agent::start(&program(), &["acp", "--process-model", "in-process"], move |event| {
+        let agent = Agent::start(command, move |event| {
             let _ = match event {
                 Event::Update(mut params) => {
                     let mut captures = captures.lock().unwrap();
@@ -84,26 +103,43 @@ impl Devin {
                 // Hanya yang dipakai tampilan; sisanya cukup sering dan tidak berguna di sini.
                 Event::Notice { name, params } if name.starts_with("mcp/") || name.starts_with("revert/") => app.emit("notice", json!({ "name": name, "params": params })),
                 Event::Notice { .. } => Ok(()),
-                Event::Closed => app.emit("closed", ()),
+                Event::Closed => app.emit("closed", json!({ "devin": label })),
             };
         })
         .await?;
         let client = agent.client.clone();
-        *slot = Some(Arc::new(agent));
+        agents.insert(key, Arc::new(agent));
         Ok(client)
     }
 
-    async fn running(&self) -> Result<Client, String> {
-        let slot = self.0.lock().await;
-        slot.as_ref().map(|agent| agent.client.clone()).ok_or_else(|| "Devin is not running".to_owned())
+    async fn running(&self, session: &str) -> Result<Client, String> {
+        let key = self.home(session).key();
+        self.agents.lock().await.get(&key).map(|agent| agent.client.clone()).ok_or_else(|| "Devin is not running".to_owned())
+    }
+
+    fn home(&self, session: &str) -> Place {
+        self.homes.lock().unwrap().get(session).cloned().unwrap_or(Place::Here)
+    }
+
+    fn settle(&self, session: &str, place: &Place) {
+        if place.remote() {
+            self.homes.lock().unwrap().insert(session.to_owned(), place.clone());
+        }
+    }
+
+    async fn stop_all(&self) {
+        let all: Vec<_> = self.agents.lock().await.drain().map(|(_, agent)| agent).collect();
+        for agent in all {
+            agent.stop().await;
+        }
     }
 
     /// Riwayat satu sesi beserta jawaban `session/load`. Sesinya sekaligus siap dipakai.
     async fn replay(&self, app: &AppHandle, session: &str, cwd: &Value, folders: &Value) -> Result<(Vec<Value>, Value), String> {
-        self.1.lock().unwrap().insert(session.to_owned(), Vec::new());
+        self.captures.lock().unwrap().insert(session.to_owned(), Vec::new());
         let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers::for_devin(app, cwd.as_str().unwrap_or_default(), session, false).await, "additionalDirectories": folders });
         let answer = self.request(app, "session/load", params).await;
-        let history = self.1.lock().unwrap().remove(session).unwrap_or_default();
+        let history = self.captures.lock().unwrap().remove(session).unwrap_or_default();
         Ok((history, answer?))
     }
 
@@ -114,9 +150,30 @@ impl Devin {
         Ok(made)
     }
 
-    async fn request(&self, app: &AppHandle, method: &str, params: Value) -> Answer {
-        let client = self.client(app).await?;
-        client.request(method, params).await.map_err(|e| e.to_string())
+    /// The place follows from the folder, or from the session when no folder is named.
+    async fn request(&self, app: &AppHandle, method: &str, mut params: Value) -> Answer {
+        let session = params["sessionId"].as_str().map(str::to_owned);
+        let place = match params["cwd"].as_str() {
+            Some(cwd) => Place::of(cwd),
+            None => session.as_deref().map_or(Place::Here, |session| self.home(session)),
+        };
+        if place.remote() {
+            if let Some(cwd) = params["cwd"].as_str() {
+                params["cwd"] = place.inside(cwd).into();
+            }
+            for folder in params["additionalDirectories"].as_array_mut().into_iter().flatten() {
+                *folder = place.inside(folder.as_str().unwrap_or_default()).into();
+            }
+        }
+        let client = self.client(app, &place).await?;
+        if let Some(session) = &session {
+            self.settle(session, &place);
+        }
+        let answer = client.request(method, params).await.map_err(|e| e.to_string())?;
+        if let Some(session) = answer["sessionId"].as_str().or(answer["forkedSessionId"].as_str()) {
+            self.settle(session, &place);
+        }
+        Ok(answer)
     }
 }
 
@@ -167,12 +224,22 @@ fn open_url(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn list_sessions(app: AppHandle, devin: State<'_, Devin>) -> Result<Vec<Value>, String> {
+async fn list_sessions(app: AppHandle, devin: State<'_, Devin>, place: Option<String>) -> Result<Vec<Value>, String> {
+    // `place` is any folder there; its sessions come back with paths as the app knows them.
+    let place = place.map_or(Place::Here, Place::of);
     let (mut all, mut params) = (Vec::new(), json!({}));
+    let client = devin.client(&app, &place).await?;
     // Batas halaman hanya pengaman kalau kursornya berputar-putar.
     for _ in 0..40 {
-        let mut page = devin.request(&app, "session/list", params).await?;
-        if let Value::Array(sessions) = page["sessions"].take() {
+        let mut page = client.request("session/list", params).await.map_err(|e| e.to_string())?;
+        if let Value::Array(mut sessions) = page["sessions"].take() {
+            for session in sessions.iter_mut().filter(|_| place.remote()) {
+                devin.settle(session["sessionId"].as_str().unwrap_or_default(), &place);
+                session["cwd"] = json!(place.outside(session["cwd"].as_str().unwrap_or_default()));
+                for folder in session["additionalDirectories"].as_array_mut().into_iter().flatten() {
+                    *folder = json!(place.outside(folder.as_str().unwrap_or_default()));
+                }
+            }
             all.extend(sessions);
         }
         match page["nextCursor"].take() {
@@ -200,9 +267,19 @@ async fn list_claude_sessions(app: AppHandle, claude: State<'_, Sessions>) -> An
     claude.list(&app)
 }
 
+/// Tells which place a session known from an earlier run lives in, before anything is asked of it.
+#[tauri::command]
+fn session_home(devin: State<'_, Devin>, session: String, cwd: String) {
+    devin.settle(&session, &Place::of(cwd));
+}
+
 /// Perintah login resmi agent, untuk dijalankan pengguna di panel terminal. Aplikasi ini tidak ikut campur dalam login-nya.
 #[tauri::command]
-fn sign_in_command(agent: String) -> String {
+fn sign_in_command(agent: String, cwd: Option<String>) -> String {
+    // The terminal panel already runs in that place.
+    if cwd.is_some_and(|cwd| Place::of(cwd).remote()) {
+        return format!("{} auth login", if agent == "claude" { "claude" } else { "devin" });
+    }
     let program = if agent == "claude" { claude_sessions::program() } else { program() };
     format!("& '{}' auth login", program.display().to_string().replace('\'', "''"))
 }
@@ -234,8 +311,8 @@ async fn sign_out(agent: String) -> Result<(), String> {
 async fn restart_agent(devin: State<'_, Devin>, claude: State<'_, Sessions>, agent: String) -> Result<(), String> {
     if agent == "claude" {
         claude.close_all().await;
-    } else if let Some(agent) = devin.0.lock().await.take() {
-        agent.stop().await;
+    } else {
+        devin.stop_all().await;
     }
     Ok(())
 }
@@ -304,7 +381,18 @@ async fn run_clean(program: PathBuf, args: &[&str], seconds: u64, without: &[Str
 }
 
 #[tauri::command]
-async fn devin_info(kind: String) -> Result<String, String> {
+async fn devin_info(kind: String, cwd: Option<PathBuf>) -> Result<String, String> {
+    if let Some((cwd, place)) = cwd.map(|cwd| (cwd.clone(), Place::of(cwd))).filter(|(_, place)| place.remote()) {
+        let args = match kind.as_str() {
+            "account" => ["auth", "status"],
+            "connectors" => ["mcp", "list"],
+            "skills" | "plugins" | "rules" | "models" => [kind.as_str(), "list"],
+            _ => return Err(format!("Unknown: {kind}")),
+        };
+        let output = place.run(&cwd, &["devin", args[0], args[1]], &[("NO_COLOR", "1")], &[], 45).await?;
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+        return if output.code == 0 { Ok(text(&output.out)) } else { Err(text(&output.err)) };
+    }
     match kind.as_str() {
         "account" => cli(&["auth", "status"], 30).await,
         "connectors" => cli(&["mcp", "list"], 30).await,
@@ -418,7 +506,7 @@ async fn cancel(devin: State<'_, Devin>, claude: State<'_, Sessions>, session: S
     if let Some(id) = own(&session) {
         return claude.interrupt(id).await;
     }
-    devin.running().await?.notify("session/cancel", json!({ "sessionId": session }));
+    devin.running(&session).await?.notify("session/cancel", json!({ "sessionId": session }));
     Ok(())
 }
 
@@ -427,7 +515,7 @@ async fn answer_permission(devin: State<'_, Devin>, claude: State<'_, Sessions>,
     if let Some(own) = own(&session) {
         return claude.answer(own, id.as_str().unwrap_or_default(), Reply::Permission { option, command }).await;
     }
-    devin.running().await?.answer_permission(id, option);
+    devin.running(&session).await?.answer_permission(id, option);
     Ok(())
 }
 
@@ -436,7 +524,7 @@ async fn answer_question(devin: State<'_, Devin>, claude: State<'_, Sessions>, s
     if let Some(own) = own(&session) {
         return claude.answer(own, id.as_str().unwrap_or_default(), Reply::Question(answer)).await;
     }
-    devin.running().await?.answer_question(id, answer);
+    devin.running(&session).await?.answer_question(id, answer);
     Ok(())
 }
 
@@ -475,7 +563,7 @@ fn main() {
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_comments, git::pr_auto_merge, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             snapshot::turn_start, snapshot::turn_end, snapshot::turn_swap, snapshot::turn_forget, combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, editors::editors, editors::open_in_editor, editors::find_file, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, update_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
+            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, update_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::compare, workspace::compare_choices, workspace::read_image, workspace::read_text, workspace::save_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, plugins::list_plugins, plugins::preview_plugin, plugins::change_plugin, connectors::add_connector, connectors::remove_connector, connectors::sign_in_connector, kill_task,
@@ -492,9 +580,8 @@ fn main() {
                     app.state::<preview::Preview>().close().await;
                     app.state::<devserver::Servers>().stop_all().await;
                     app.state::<Sessions>().close_all().await;
-                    if let Some(agent) = app.state::<Devin>().0.lock().await.take() {
-                        agent.stop().await;
-                    }
+                    app.state::<Devin>().stop_all().await;
+                    place::close().await;
                 });
             }
         });

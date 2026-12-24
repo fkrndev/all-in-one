@@ -35,7 +35,20 @@ pub struct Options {
     pub at: Option<String>,
     /// Argumen CLI tambahan dari aplikasi.
     pub extra: Vec<OsString>,
+    /// Builds the command from its arguments when Claude runs somewhere else than on this computer.
+    pub remote: Option<Remote>,
 }
+
+#[derive(Clone)]
+pub struct Remote(pub Arc<dyn Fn(&[String]) -> Command + Send + Sync>);
+
+impl std::fmt::Debug for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Remote")
+    }
+}
+
+pub const CHECKPOINTING: (&str, &str) = ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "1");
 
 /// Kunci dan token di lingkungan. Claude mendahulukannya di atas login langganan, dan pemakaiannya ditagih terpisah.
 const KEYS: [&str; 3] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
@@ -266,10 +279,14 @@ impl Claude {
         on_event: impl Fn(Event) + Send + 'static,
         on_record: impl Fn(Value) + Send + 'static,
     ) -> Result<Self, String> {
-        let mut command = Command::new(&program);
+        let mut command = if let Some(Remote(build)) = &options.remote {
+            build(&options.arguments().iter().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>())
+        } else {
+            let mut command = Command::new(&program);
+            command.args(options.arguments()).current_dir(&options.cwd);
+            command
+        };
         command
-            .args(options.arguments())
-            .current_dir(&options.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -278,7 +295,7 @@ impl Claude {
             command.env_remove(name);
         }
         // Menyimpan isi file sebelum diubah, supaya satu pesan bisa dibatalkan beserta perubahannya.
-        command.env("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "1");
+        command.env(CHECKPOINTING.0, CHECKPOINTING.1);
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = command.spawn().map_err(|e| format!("Could not start Claude Code ({}): {e}", program.display()))?;

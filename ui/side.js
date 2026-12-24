@@ -6,6 +6,7 @@ import { editor, unsafe } from './editor.js';
 import { MAX, langOf, lines, paint as colored } from './highlight.js';
 import { folderName } from './sidebar.js';
 import { floating } from './windows.js';
+import { outward } from './place.js';
 import { docking } from './docking.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -87,6 +88,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
   // ---- File ----
 
   function openFile(path) {
+    path = outward(folder(), path);
     const full = /^([a-z]:|[\\/])/i.test(path) ? path : `${folder()}\\${path.replaceAll('/', '\\')}`;
     open(`file:${full.toLowerCase()}`, () => fileTab(full));
   }

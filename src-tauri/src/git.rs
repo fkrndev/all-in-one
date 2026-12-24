@@ -1,6 +1,7 @@
 //! Commit, push, dan pull request dari panel perubahan. Semuanya memakai `git` dan `gh` milik pengguna, dengan hook dan
 //! login-nya sendiri. Tidak pernah memaksa push, dan tidak pernah menimpa yang sudah di-stage di luar pilihan pengguna.
 
+use crate::place::Place;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -9,6 +10,17 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 async fn tool(program: &str, cwd: &Path, args: &[&str], input: Option<&str>, seconds: u64) -> Result<String, String> {
+    let place = Place::of(cwd);
+    if place.remote() {
+        let env = [("GIT_TERMINAL_PROMPT", "0"), ("GH_PROMPT_DISABLED", "1"), ("NO_COLOR", "1"), ("GIT_EDITOR", "true")];
+        let output = place.run(cwd, &[&[program][..], args].concat(), &env, input.unwrap_or_default().as_bytes(), seconds).await?;
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+        return match output.code {
+            0 => Ok(text(&output.out)),
+            127 => Err(format!("`{program}` is not installed on {}.", place.name())),
+            _ => Err(Some(text(&output.err)).filter(|e| !e.is_empty()).unwrap_or_else(|| text(&output.out))),
+        };
+    }
     // `AIO_GH` untuk lokasi lain, dan untuk tes.
     let path = Some(program).filter(|p| *p == "gh").and_then(|_| std::env::var_os("AIO_GH")).unwrap_or_else(|| program.into());
     let mut command = Command::new(path);
@@ -76,6 +88,9 @@ pub async fn git_commit(root: PathBuf, message: String, files: Vec<String>, bran
     if !paths.is_empty() {
         tool("git", &root, &["--literal-pathspecs", "add", "-A", named[0], named[1]], Some(&paths.join("\0")), 120).await?;
     }
+    if Place::of(&root).remote() {
+        return tool("git", &root, &["--literal-pathspecs", "commit", "--only", "-m", &message, named[0], named[1]], Some(&list), 600).await.map(drop);
+    }
     // Pesannya lewat berkas, karena masukannya sudah dipakai untuk daftar file.
     let note = std::env::temp_dir().join(format!("aio-commit-{}", uuid::Uuid::new_v4()));
     std::fs::write(&note, &message).map_err(|e| e.to_string())?;
@@ -86,9 +101,10 @@ pub async fn git_commit(root: PathBuf, message: String, files: Vec<String>, bran
 
 /// `git add` menolak nama yang tidak ada di mana pun, misalnya nama lama yang pemindahannya sudah di-stage.
 async fn existing(root: &Path, files: &[String]) -> Result<Vec<String>, String> {
-    let tracked = git(root, &["ls-files", "-z"]).await?;
+    // Elsewhere git names the new files too, instead of one question per file.
+    let tracked = git(root, if Place::of(root).remote() { &["ls-files", "-z", "-co", "--exclude-standard"] } else { &["ls-files", "-z"] }).await?;
     let tracked: std::collections::HashSet<_> = tracked.split('\0').collect();
-    Ok(files.iter().filter(|f| tracked.contains(f.as_str()) || root.join(f).symlink_metadata().is_ok()).cloned().collect())
+    Ok(files.iter().filter(|f| tracked.contains(f.as_str()) || !Place::of(root).remote() && root.join(f).symlink_metadata().is_ok()).cloned().collect())
 }
 
 #[tauri::command]
@@ -102,7 +118,8 @@ pub async fn git_push(cwd: PathBuf) -> Result<(), String> {
 /// Hasilnya folder kerja yang setara dengan `cwd`, akar salinannya, dan nama cabangnya.
 #[tauri::command]
 pub async fn worktree_add(cwd: PathBuf, name: String) -> Result<Value, String> {
-    let root = PathBuf::from(git(&cwd, &["rev-parse", "--show-toplevel"]).await.map_err(|_| "A worktree needs a git repository.")?);
+    let home = Place::of(&cwd);
+    let root = home.outside(&git(&cwd, &["rev-parse", "--show-toplevel"]).await.map_err(|_| "A worktree needs a git repository.")?);
     git(&cwd, &["rev-parse", "--verify", "HEAD"]).await.map_err(|_| "Commit something first; a worktree starts from your latest commit.")?;
     let inner = git(&cwd, &["rev-parse", "--show-prefix"]).await?;
     let id = uuid::Uuid::new_v4().simple().to_string();
@@ -110,7 +127,7 @@ pub async fn worktree_add(cwd: PathBuf, name: String) -> Result<Value, String> {
     let folder = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let place = root.parent().ok_or("The project folder has no parent folder.")?.join(format!("{folder}.worktrees")).join(&slug);
     let branch = format!("aio/{slug}");
-    tool("git", &cwd, &["worktree", "add", "-b", &branch, &place.to_string_lossy(), "HEAD"], None, 300).await?;
+    tool("git", &cwd, &["worktree", "add", "-b", &branch, &home.inside(&place.to_string_lossy()), "HEAD"], None, 300).await?;
     let work = if inner.is_empty() { place.clone() } else { place.join(inner.trim_end_matches('/')) };
     let native = |p: &Path| p.to_string_lossy().replace('/', std::path::MAIN_SEPARATOR_STR);
     Ok(json!({ "path": native(&work), "root": native(&place), "branch": branch }))
@@ -147,7 +164,7 @@ pub async fn worktree_remove(home: PathBuf, root: PathBuf, branch: String) -> Re
     if state["dirty"] != 0 || state["commits"] != 0 {
         return Err(format!("The worktree still has work in it, so it was kept: {}", root.display()));
     }
-    git(&home, &["worktree", "remove", &root.to_string_lossy()]).await?;
+    git(&home, &["worktree", "remove", &Place::of(&root).inside(&root.to_string_lossy())]).await?;
     // Isinya sudah ada di cabang lain, jadi namanya saja yang dihapus.
     let _ = git(&home, &["branch", "-D", &branch]).await;
     if let Some(parent) = root.parent() {

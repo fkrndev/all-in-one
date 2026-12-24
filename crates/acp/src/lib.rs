@@ -3,7 +3,6 @@
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -227,13 +226,11 @@ pub struct Agent {
 impl Agent {
     /// Menjalankan CLI dan melakukan jabat tangan ACP.
     pub async fn start(
-        program: &Path,
-        args: &[&str],
+        mut command: Command,
         on_event: impl Fn(Event) + Send + 'static,
     ) -> Result<Self, String> {
-        let mut command = Command::new(program);
+        let program = command.as_std().get_program().to_string_lossy().into_owned();
         command
-            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -242,7 +239,7 @@ impl Agent {
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = command
             .spawn()
-            .map_err(|e| format!("Could not start {}: {e}", program.display()))?;
+            .map_err(|e| format!("Could not start {program}: {e}"))?;
         let stdout = child.stdout.take().expect("stdout is piped");
         let stdin = child.stdin.take().expect("stdin is piped");
         let agent = Agent {

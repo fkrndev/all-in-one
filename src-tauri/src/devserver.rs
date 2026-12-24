@@ -1,6 +1,7 @@
 //! Dev server proyek untuk panel Preview. Perintahnya dari `.claude/launch.json` (bentuk yang sama dengan Claude Code
 //! Desktop), atau dari `package.json` kalau berkas itu tidak ada. Alamatnya dibaca dari keluaran servernya sendiri.
 
+use crate::place::Place;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,9 +13,12 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
 const KEEP: usize = 400;
+const GROUP: &str = "aio-group:";
 
 struct Server {
     pid: u32,
+    /// The process group in WSL: ending `wsl.exe` alone would leave the server running.
+    group: Option<(Place, u32)>,
     info: Value,
     log: Vec<String>,
 }
@@ -121,6 +125,10 @@ impl Servers {
                 bytes.clear();
                 let mut all = this.all.lock().unwrap();
                 let Some(server) = all.get_mut(&id) else { return };
+                if let Some(group) = line.strip_prefix(GROUP).and_then(|n| n.trim().parse().ok()) {
+                    server.group = Some((Place::of(server.info["folder"].as_str().unwrap_or_default()), group));
+                    continue;
+                }
                 let fresh = server.info["url"].is_null().then(|| address(&line)).flatten();
                 server.log.push(line);
                 if server.log.len() > KEEP {
@@ -135,15 +143,18 @@ impl Servers {
     }
 
     pub async fn stop_all(&self) {
-        let pids: Vec<_> = self.all.lock().unwrap().drain().map(|(_, s)| s.pid).collect();
-        for pid in pids {
-            kill(pid).await;
+        let all: Vec<_> = self.all.lock().unwrap().drain().map(|(_, s)| (s.pid, s.group)).collect();
+        for (pid, group) in all {
+            kill(pid, group).await;
         }
     }
 }
 
 /// `npm run dev` menjalankan proses lain di bawahnya, jadi seluruh pohonnya yang dihentikan.
-async fn kill(pid: u32) {
+async fn kill(pid: u32, group: Option<(Place, u32)>) {
+    if let Some((place, group)) = group {
+        let _ = place.shell(&format!("kill -- -{group}"), &[], 10).await;
+    }
     let mut command = tokio::process::Command::new(if cfg!(windows) { "taskkill" } else { "kill" });
     if cfg!(windows) { command.args(["/T", "/F", "/PID", &pid.to_string()]) } else { command.arg(pid.to_string()) };
     #[cfg(windows)]
@@ -160,14 +171,25 @@ pub async fn start_dev_server(app: AppHandle, servers: State<'_, Servers>, cwd: 
     let Some(program) = wanted["command"].as_str() else { return Ok(json!({ "name": name, "url": wanted["url"], "folder": cwd })) };
     let args: Vec<_> = wanted["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned).or_else(|| a.is_number().then(|| a.to_string()))).collect();
     // `npm` dan kawan-kawannya di Windows adalah berkas .cmd, yang hanya dikenali lewat cmd.
-    let mut command = if cfg!(windows) {
+    let place = Place::of(&cwd);
+    let mut command = if place.remote() {
+        let inner = wanted["cwd"].as_str().map_or(cwd.clone(), |sub| cwd.join(sub));
+        let env: Vec<(String, String)> = wanted["env"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_owned))).collect();
+        let env: Vec<_> = [("NO_COLOR", "1"), ("BROWSER", "none")].into_iter().chain(env.iter().map(|(k, v)| (k.as_str(), v.as_str()))).filter(|(k, _)| k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).collect();
+        let start = format!("echo {GROUP}$$; exec \"$@\"");
+        let argv: Vec<_> = ["setsid", "sh", "-c", &start, "sh", program].into_iter().chain(args.iter().map(String::as_str)).collect();
+        place.command(&inner.to_string_lossy(), &argv, &env)
+    } else if cfg!(windows) {
         let mut c = tokio::process::Command::new("cmd");
         c.args(["/d", "/c", program]);
         c
     } else {
         tokio::process::Command::new(program)
     };
-    command.args(&args).current_dir(wanted["cwd"].as_str().map_or(cwd.clone(), |sub| cwd.join(sub))).env("NO_COLOR", "1").env("FORCE_COLOR", "0").env("BROWSER", "none");
+    if !place.remote() {
+        command.args(&args).current_dir(wanted["cwd"].as_str().map_or(cwd.clone(), |sub| cwd.join(sub)));
+    }
+    command.env("NO_COLOR", "1").env("FORCE_COLOR", "0").env("BROWSER", "none");
     for (key, value) in wanted["env"].as_object().into_iter().flatten() {
         command.env(key, value.as_str().map_or_else(|| value.to_string(), str::to_owned));
     }
@@ -177,7 +199,7 @@ pub async fn start_dev_server(app: AppHandle, servers: State<'_, Servers>, cwd: 
     let mut child = command.spawn().map_err(|e| format!("Could not start {program}: {e}"))?;
     let id = servers.next.fetch_add(1, Ordering::Relaxed) + 1;
     let info = json!({ "id": id, "name": name, "folder": cwd, "command": format!("{program} {}", args.join(" ")).trim(), "url": null, "code": null });
-    servers.all.lock().unwrap().insert(id, Server { pid: child.id().unwrap_or(0), info: info.clone(), log: Vec::new() });
+    servers.all.lock().unwrap().insert(id, Server { pid: child.id().unwrap_or(0), group: None, info: info.clone(), log: Vec::new() });
     if let Some(out) = child.stdout.take() {
         servers.hear(&app, id, out);
     }
@@ -218,9 +240,9 @@ pub async fn start_dev_server(app: AppHandle, servers: State<'_, Servers>, cwd: 
 
 #[tauri::command]
 pub async fn stop_dev_server(servers: State<'_, Servers>, id: u32) -> Result<(), String> {
-    let pid = servers.all.lock().unwrap().get(&id).map(|s| s.pid);
-    if let Some(pid) = pid {
-        kill(pid).await;
+    let found = servers.all.lock().unwrap().get(&id).map(|s| (s.pid, s.group.clone()));
+    if let Some((pid, group)) = found {
+        kill(pid, group).await;
     }
     Ok(())
 }

@@ -3,6 +3,7 @@
 
 use acp::Event;
 use claude::store::Store;
+use crate::place::Place;
 use claude::{Claude, Options};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -88,7 +89,9 @@ impl Sessions {
 
     /// Proses yang hidup untuk sesi ini; dijalankan lagi kalau belum ada atau sudah berhenti.
     async fn ensure(&self, app: &AppHandle, id: &str) -> Result<Arc<Claude>, String> {
-        let own_login = self.uses_own_login().await;
+        let place = Place::of(self.store(app)?.about(id)?["cwd"].as_str().unwrap_or_default());
+        // The sign-in of this computer says nothing about another one.
+        let own_login = place.remote() || self.uses_own_login().await;
         let mut running = self.running.lock().await;
         if let Some(claude) = running.get(id).filter(|c| !c.client.is_closed()) {
             return Ok(claude.clone());
@@ -107,8 +110,19 @@ impl Sessions {
             effort: choice("effort"),
             mode: choice("mode"),
             own_login,
+            remote: None,
             extra: crate::servers::for_claude(app, about["cwd"].as_str().unwrap_or_default(), &format!("{PREFIX}{id}"), about["helper"] == true).await,
         };
+        if place.remote() {
+            let program = std::env::var("AIO_REMOTE_CLAUDE").unwrap_or_else(|_| "claude".into());
+            place.needs(&program, "Claude Code").await?;
+            options.folders = options.folders.iter().map(|folder| place.inside(folder)).collect();
+            let (cwd, place) = (options.cwd.to_string_lossy().into_owned(), place.clone());
+            options.remote = Some(claude::Remote(Arc::new(move |args| {
+                let argv: Vec<_> = std::iter::once(program.as_str()).chain(args.iter().map(String::as_str)).collect();
+                place.command(&cwd, &argv, &[claude::CHECKPOINTING])
+            })));
+        }
         if self.suggest.load(Ordering::Relaxed) && about["helper"] != true {
             options.extra.push("--prompt-suggestions=true".into());
         }
@@ -382,6 +396,15 @@ impl Sessions {
         let mine = (about["own"] == true || native.is_none()).then_some(id);
         let cwd = about["cwd"].as_str().unwrap_or_default();
         let mut left = Value::Null;
+        let place = Place::of(cwd);
+        if place.remote() {
+            for copy in native.into_iter().chain(mine).filter(|copy| uuid::Uuid::parse_str(copy).is_ok()) {
+                if let Err(e) = place.shell(&format!("rm -f -- \"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}\"/projects/*/{copy}.jsonl"), &[], 30).await {
+                    left = e.into();
+                }
+            }
+            return Ok(json!({ "left": left }));
+        }
         for copy in native.into_iter().chain(mine) {
             if let Err(e) = crate::outside::erase(app, copy, cwd).await {
                 left = e.into();
@@ -556,7 +579,9 @@ fn path(uri: &str) -> String {
         bytes.push(code.unwrap_or(byte));
         rest = if code.is_some() { &tail[2..] } else { tail };
     }
-    String::from_utf8_lossy(&bytes).into_owned()
+    let path = String::from_utf8_lossy(&bytes).into_owned();
+    // Only Windows paths start with a drive; the others lost their first slash above.
+    if path.as_bytes().get(1) == Some(&b':') { path } else { format!("/{}", path.trim_start_matches('/')) }
 }
 
 /// Pilihan mode, model, dan effort, dalam bentuk yang sama dengan milik Devin.

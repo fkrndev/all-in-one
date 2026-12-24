@@ -1,6 +1,7 @@
 //! Titik aman: kondisi file proyek saat pindah agent, disimpan sebagai commit di luar cabang mana pun.
 //! Indeks, cabang, dan riwayat git pengguna tidak disentuh. File yang diabaikan git tidak ikut.
 
+use crate::place::Place;
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
@@ -27,7 +28,20 @@ impl Drop for Index {
     }
 }
 
+/// The temporary index of a project somewhere else lies in that place.
+fn far_index(index: &Index) -> String {
+    format!("/tmp/{}", index.0.file_name().unwrap_or_default().to_string_lossy())
+}
+
 async fn git(cwd: &Path, index: Option<&Index>, args: &[&str], input: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
+    let place = Place::of(cwd);
+    if place.remote() {
+        let file = index.map(far_index);
+        let mut env = vec![("GIT_AUTHOR_NAME", "All in One Code"), ("GIT_COMMITTER_NAME", "All in One Code"), ("GIT_AUTHOR_EMAIL", "all-in-one-code@localhost"), ("GIT_COMMITTER_EMAIL", "all-in-one-code@localhost")];
+        env.extend(file.as_deref().map(|file| ("GIT_INDEX_FILE", file)));
+        let output = place.run(cwd, &[&["git"][..], args].concat(), &env, &input.unwrap_or_default(), PATIENCE.as_secs()).await?;
+        return if output.code == 0 { Ok(output.out) } else { Err(String::from_utf8_lossy(&output.err).trim().to_owned()) };
+    }
     let mut command = Command::new("git");
     command.arg("-C").arg(cwd).args(args).kill_on_drop(true).stdout(Stdio::piped()).stderr(Stdio::piped());
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
@@ -55,12 +69,23 @@ fn line(bytes: Vec<u8>) -> String {
 pub async fn take(cwd: &Path, session: &str) -> Result<String, String> {
     let index = Index::new();
     // Disalin dari indeks asli supaya git tidak perlu membaca ulang semua file.
-    let real = cwd.join(line(git(cwd, None, &["rev-parse", "--git-path", "index"], None).await?));
-    if real.is_file() {
-        std::fs::copy(&real, &index.0).map_err(|e| e.to_string())?;
-    }
-    git(cwd, Some(&index), &["add", "-A", "--", "."], None).await?;
-    let tree = line(git(cwd, Some(&index), &["write-tree"], None).await?);
+    let place = Place::of(cwd);
+    let tree = if place.remote() {
+        let folder = crate::place::quote(&place.inside(&cwd.to_string_lossy()));
+        let script = format!("cd {folder} || exit 1; export GIT_INDEX_FILE={0}; trap 'rm -f {0} {0}.lock' EXIT; r=$(env -u GIT_INDEX_FILE git rev-parse --git-path index) || exit 1; [ -f \"$r\" ] && cp \"$r\" {0}; git add -A -- . && git write-tree", far_index(&index));
+        let output = place.shell(&script, &[], PATIENCE.as_secs()).await?;
+        if output.code != 0 {
+            return Err(String::from_utf8_lossy(&output.err).trim().to_owned());
+        }
+        line(output.out)
+    } else {
+        let real = cwd.join(line(git(cwd, None, &["rev-parse", "--git-path", "index"], None).await?));
+        if real.is_file() {
+            std::fs::copy(&real, &index.0).map_err(|e| e.to_string())?;
+        }
+        git(cwd, Some(&index), &["add", "-A", "--", "."], None).await?;
+        line(git(cwd, Some(&index), &["write-tree"], None).await?)
+    };
     let point = line(git(cwd, None, &["commit-tree", &tree, "-m", "All in One Code safe point"], None).await?);
     git(cwd, None, &["update-ref", &format!("refs/all-in-one/{session}/{point}"), &point], None).await?;
     Ok(point)
@@ -102,6 +127,22 @@ fn only_lf(data: &[u8]) -> bool {
 
 async fn put_back(cwd: &Path, point: &str, files: Vec<(&'static str, String)>) -> Result<(), String> {
     let (extra, missing): (Vec<_>, Vec<_>) = files.into_iter().partition(|(kind, _)| *kind == "delete");
+    let place = Place::of(cwd);
+    if place.remote() {
+        let folder = crate::place::quote(&place.inside(&cwd.to_string_lossy()));
+        let names = |list: &[(&str, String)]| list.iter().flat_map(|(_, path)| path.bytes().chain([0])).collect::<Vec<u8>>();
+        let index = Index::new();
+        let bring = format!("cd {folder} || exit 1; export GIT_INDEX_FILE={0}; trap 'rm -f {0} {0}.lock' EXIT; git read-tree {point} && git checkout-index -f -z --stdin", far_index(&index));
+        for (list, script) in [(&missing, bring), (&extra, format!("cd {folder} || exit 1; xargs -0 rm -f --"))] {
+            if !list.is_empty() {
+                let output = place.shell(&script, &names(list), PATIENCE.as_secs()).await?;
+                if output.code != 0 {
+                    return Err(String::from_utf8_lossy(&output.err).trim().to_owned());
+                }
+            }
+        }
+        return Ok(());
+    }
     if !missing.is_empty() {
         let index = Index::new();
         git(cwd, Some(&index), &["read-tree", point], None).await?;
@@ -145,6 +186,13 @@ fn room(session: &str) -> String {
 #[tauri::command]
 pub async fn turn_start(cwd: PathBuf, session: String) -> Option<String> {
     let new = git(&cwd, None, &["ls-files", "-o", "-z", "--exclude-standard"], None).await.ok()?;
+    if Place::of(&cwd).remote() {
+        let paths = String::from_utf8_lossy(&new).into_owned();
+        let paths: Vec<_> = paths.split('\0').filter(|path| !path.is_empty()).collect();
+        let stamps = if paths.is_empty() { Default::default() } else { crate::place::stamps(&cwd, &paths).await? };
+        let size: u64 = stamps.values().filter_map(|(stamp, _)| stamp.rsplit('-').next()?.parse::<u64>().ok()).sum();
+        return if size > MAX_NEW { None } else { take(&cwd, &room(&session)).await.ok() };
+    }
     let size: u64 = String::from_utf8_lossy(&new).split('\0').filter(|path| !path.is_empty()).filter_map(|path| std::fs::metadata(cwd.join(path)).ok()).map(|m| m.len()).sum();
     if size > MAX_NEW { None } else { take(&cwd, &room(&session)).await.ok() }
 }

@@ -85,7 +85,9 @@ async function turn(id, whole) {
   const plan = (n) => update(id, { sessionUpdate: 'plan', entries: ['Edit app.js', 'Create new.txt', 'Run ping'].map((content, i) => ({ content, status: i < n ? 'completed' : i === n ? 'in_progress' : 'pending' })) });
   // Git yang sedang membaca file yang sama membuat Windows menolak tulisan sesaat.
   const write = (path, text, left = 20) => { try { writeFileSync(path, text); } catch (e) { if (!left) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); write(path, text, left - 1); } };
-  const diff = (path, oldText, newText) => { write(path, newText); return [{ type: 'diff', path, oldText, newText }]; };
+  // In WSL the agent speaks of Linux paths, and this Windows program reaches the same files through the network name.
+  const linux = s.cwd.startsWith('/'), at = (name) => (linux ? `${s.cwd}/src/${name}` : `${s.cwd}\\src\\${name}`), here = (path) => (linux ? `\\\\wsl.localhost\\${process.env.AIO_TEST_DISTRO ?? 'Ubuntu-24.04'}${path.replaceAll('/', '\\')}` : path);
+  const diff = (path, oldText, newText) => { write(here(path), newText); return [{ type: 'diff', path, oldText, newText }]; };
   say('agent_thought_chunk', 'Thinking about it.');
   update(id, { sessionUpdate: 'usage_update', used: 52000, size: 262144 }, false);
   await sleep(150);
@@ -96,9 +98,9 @@ async function turn(id, whole) {
   if (text.includes('SERVERS')) say('agent_message_chunk', `Servers: ${s.servers.map((x) => `${x.name} ${x.env.map((e) => e.name).join('+')}`).join() || 'none'}.\n\n`);
   if (text.includes('WORK')) {
     plan(0);
-    await tool(randomUUID(), { title: 'Edit file', kind: 'edit', content: diff(`${s.cwd}\\src\\app.js`, 'let a = 1;\nlet b = 2;\n', 'let a = 10;\nlet b = 2;\n') });
+    await tool(randomUUID(), { title: 'Edit file', kind: 'edit', content: diff(at('app.js'), 'let a = 1;\nlet b = 2;\n', 'let a = 10;\nlet b = 2;\n') });
     plan(1);
-    await tool(randomUUID(), { title: 'Write file', kind: 'edit', content: diff(`${s.cwd}\\src\\new.txt`, undefined, 'one line\n') });
+    await tool(randomUUID(), { title: 'Write file', kind: 'edit', content: diff(at('new.txt'), undefined, 'one line\n') });
     plan(2);
     const call = randomUUID(), command = 'ping -n 5 127.0.0.1';
     update(id, { sessionUpdate: 'tool_call', toolCallId: call, title: 'Ran ping', kind: 'execute', rawInput: { command } });
@@ -118,7 +120,7 @@ async function turn(id, whole) {
     update(id, { sessionUpdate: 'tool_call_update', toolCallId, title: `Called ${name} from code-map`, status: outcome.optionId === 'allow_once' ? 'completed' : 'failed' });
   }
   if (text.includes('AUTH')) send({ method: '_cognition.ai/mcp/authorizationRequired', params: { serverName: 'example_server', authorizationUrl: 'https://example.com' } });
-  if (text.includes('MANY')) for (let i = 1; i <= 7; i++) await tool(randomUUID(), { title: 'Write file', kind: 'edit', content: diff(`${s.cwd}\\src\\file${i}.${i % 2 ? 'py' : 'md'}`, undefined, 'x\n') });
+  if (text.includes('MANY')) for (let i = 1; i <= 7; i++) await tool(randomUUID(), { title: 'Write file', kind: 'edit', content: diff(at(`file${i}.${i % 2 ? 'py' : 'md'}`), undefined, 'x\n') });
   // Bentuk pesannya mengikuti rekaman Devin 3000.17.16. sh1 selesai sendiri, sh2 jalan sampai dihentikan, sh3 tidak bisa dihentikan.
   const again = text.includes('LOOP') || text.includes('Command: loop');
   if (text.includes('BACKGROUND') || again) for (const [shell, command, ms] of again ? [[randomUUID().slice(0, 6), 'loop', 100]] : [['sh1', 'npm run build', 2500], ['sh2', 'npm run dev -- --port 5173 --host 127.0.0.1', 0], ...(text.includes('STUBBORN') ? [['sh3', 'stubborn', 0]] : [])]) {

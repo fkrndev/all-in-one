@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+globalThis.window ??= {};
 globalThis.document ??= { createElement: () => ({ append() {}, setAttribute() {} }) };
 const { asText, crossing, relay, unrelay, HOPS } = await import('../ui/crossing.js');
 

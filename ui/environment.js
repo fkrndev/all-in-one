@@ -1,5 +1,6 @@
 // Panel kanan: lingkungan kerja, konektor, hasil, dan perintah latar sesi ini.
 import { el } from './render.js';
+import { placeOf } from './place.js';
 import { icon } from './icons.js';
 import { folderName } from './sidebar.js';
 import { agentOf } from './agents.js';
@@ -67,16 +68,16 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     if (key === shown) return;
     shown = key;
     const parent = s.cwd.replace(/[\\/][^\\/]*$/, '');
-    const local = row('laptop', s.branch ? 'Worktree' : 'Local', { action: isSaved ? 'Saved' : 'Save', disabled: isSaved || !s.ready, run: () => { save(s); draw(last); } });
+    const local = row(placeOf(s.cwd) ? 'monitor' : 'laptop', [placeOf(s.cwd)?.name, s.branch ? 'Worktree' : placeOf(s.cwd) ? '' : 'Local'].filter(Boolean).join(' · '), { action: isSaved ? 'Saved' : 'Save', disabled: isSaved || !s.ready, run: () => { save(s); draw(last); } });
     local.title = 'Use this mode, model and effort for new sessions in this folder';
     local.classList.add('saveable');
     const parts = [
       el('h2', { textContent: 'Environment' }), local,
-      row('folder', folderName(s.cwd), { hint: `· ${parent}`, title: s.cwd, run: () => guard(() => invoke('reveal', { path: s.cwd })) }),
+      row('folder', folderName(s.cwd), { hint: `· ${parent}`, title: s.cwd, run: placeOf(s.cwd)?.kind === 'ssh' ? undefined : () => guard(() => invoke('reveal', { path: s.cwd })) }),
       ...s.folders.map((path) => row('folder', folderName(path), { title: path, action: 'Remove', disabled: s.busy, run: () => removeFolder(s, path) })),
       row('plus', 'Add folder', { title: `Let ${agentOf(s).name} work in another folder too`, ...(s.busy || !s.ready ? {} : { run: () => addFolder(s) }) }),
       ...(git ? [row('branch', git.branch || 'Detached', { hint: changed ? `${changed} changed` : 'No changes', run: openChanges })] : []),
-      row('note', 'Instructions', { action: has ? 'Open' : 'Add', title: `${agent.instructions} in this folder`, run: () => guard(async () => { await invoke('open_instructions', { cwd: s.cwd, agent: agent.id }); instructions.delete(notes); draw(last); }) }),
+      row('note', 'Instructions', { action: has ? 'Open' : 'Add', title: `${agent.instructions} in this folder`, run: () => guard(async () => { const own = await invoke('open_instructions', { cwd: s.cwd, agent: agent.id }); if (own) openFile(own); instructions.delete(notes); draw(last); }) }),
       row('memory', 'Memory', { title: `Notes ${agent.name} reads in every project (global ${agent.instructions})`, run: () => guard(() => invoke('open_memory', { agent: agent.id })) }),
       ...(!agent.extras ? [] : [row('monitor', 'Remote Control', { action: 'Hand off', disabled: s.empty || s.busy, title: 'Move this task to Devin Cloud, where you can follow it from any browser', run: () => handOff(s) })]),
       row('chart', 'Plan usage', { ...(plan(s).limits.length ? { action: `${Math.max(...plan(s).limits.map((x) => x.percent))}%`, title: plan(s).limits.map((x) => `${x.name}: ${x.percent}% used, ${x.reset}`).join('\n') } : { action: 'Open', title: `How much of your ${agent.name} plan is used` }), run: openUsage }),

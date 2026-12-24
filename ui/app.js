@@ -22,6 +22,7 @@ import { page } from './pages.js';
 import { rulesPage } from './rules.js';
 import { terminals } from './terminal.js';
 import { sidePanel } from './side.js';
+import { mapped as withLocalPaths, pickPlace, placeKey, placeOf, remedy } from './place.js';
 import { taskView } from './taskview.js';
 import { track, end, report, describe, resume, wakesItself } from './tasks.js';
 import { category } from './summary.js';
@@ -241,7 +242,8 @@ const dock = sidePanel({
 // Tanpa sesi, terminal terbuka di folder home, supaya login tidak perlu menunggu folder proyek.
 const home = await window.__TAURI__.path.homeDir();
 const shells = terminals({
-  panel: $('terminal'), guard, folder: () => current?.cwd ?? home, addToChat: (text) => { if (current) box.insert(text); },
+  // Without a session the terminal opens at home, or in the remote folder that could not be opened.
+  panel: $('terminal'), guard, folder: () => current?.cwd ?? (placeOf(store.get('folder', null)) ? store.get('folder', null) : home), addToChat: (text) => { if (current) box.insert(text); },
   visible: (shown) => { $('toggle-terminal').ariaPressed = String(shown); },
 });
 
@@ -264,6 +266,25 @@ const unused = {
   remove: (id) => store.set('unused', unused.all().filter((x) => x !== id)),
 };
 
+let listed = false, awayKey = '';
+function rememberAway() {
+  if (!listed) return;
+  const list = [...sessions.values()].filter((s) => placeOf(s.cwd) && agentOf(s) === agents.devin && !s.link && !s.empty && !s.helperOf).map((s) => ({ id: s.id, cwd: s.cwd, title: s.title, updatedAt: s.updatedAt, folders: s.folders })), key = JSON.stringify(list);
+  if (key !== awayKey) { awayKey = key; store.set('away', list); }
+}
+/** Sessions Devin already has in a place, once per place. */
+const visited = new Set();
+async function visit(cwd) {
+  const key = placeKey(cwd);
+  if (!key || visited.has(key)) return;
+  visited.add(key);
+  try {
+    const inside = new Set([...sessions.values()].flatMap((s) => Object.values(s.link?.parts ?? {})));
+    for (const info of await invoke('list_sessions', { place: cwd })) if (!inside.has(info.sessionId) && !sessions.has(info.sessionId) && info._meta?.['cognition.ai/hasUserMessages'] !== false) Object.assign(session(info.sessionId, info.cwd), { title: info.title ?? '', updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
+    refresh();
+  } catch { visited.delete(key); }
+}
+
 async function loadList() {
   // Sesi gabungan dulu, supaya sesi agent di dalamnya tidak muncul dua kali.
   const inside = new Set();
@@ -279,6 +300,10 @@ async function loadList() {
     for (const info of list) if (!inside.has(info.sessionId)) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
     refresh();
   });
+  // Sessions of Devin on other computers are only asked for once that computer is used. Until then this list remembers them.
+  for (const info of store.get('away', [])) if (!inside.has(info.id)) { invoke('session_home', { session: info.id, cwd: info.cwd }); Object.assign(session(info.id, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.folders ?? [] }); }
+  for (const s of sessions.values()) if (s.link && placeOf(s.cwd)) for (const id of Object.values(s.link.parts)) invoke('session_home', { session: id, cwd: s.cwd });
+  listed = true;
   const stale = unused.all();
   const devin = invoke('list_sessions').then(async (list) => {
     for (const info of list) {
@@ -381,10 +406,13 @@ function startIn(cwd, agent = chosen()) {
     let s;
     try { s = await create(cwd, agent); } finally { starting = false; refresh(); }
     // Pengguna bisa saja sudah membuka sesi lain sementara ini dibuat.
+    if (agent === agents.devin) visit(cwd);
     if (current) await remove(s); else { show(s); if (eager) { eager = false; submit(); } }
   }, () => startIn(cwd, agent));
 }
 
+async function pickElsewhere() { const path = await guardValue(pickPlace); if (path) startIn(path); }
+async function guardValue(action) { let value = null; await guard(async () => { value = await action(); }); return value; }
 async function pickFolder() {
   const picked = await invoke('pick_folder');
   if (picked) startIn(picked);
@@ -635,6 +663,10 @@ const pane = split({
   queueRows: (s) => queueRows(s),
   send: (s, text, queue) => guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (queue && s.busy) s.queue.push(message); else deliver(s, message); refresh(); }),
 });
+/** The way back to the newest message, once it is well out of sight. */
+function showDown() { $('down').hidden = !current || !scroll.contains(current.log) || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 400; }
+$('down').onclick = () => scroll.scrollTo({ top: scroll.scrollHeight, behavior: 'smooth' });
+scroll.addEventListener('scroll', showDown, { passive: true });
 for (const box of [scroll, pane.scroll]) box.addEventListener('scroll', () => { if (box.scrollTop < 500) older(box === scroll ? (scroll.contains(current?.log) ? current : null) : second); }, { passive: true });
 const scrollerOf = (s) => (s === current ? scroll : s === second ? pane.scroll : null);
 function openBeside(s) {
@@ -694,6 +726,7 @@ function openPage(kind) {
   guard(async () => {
     if (kind === 'permissions' || kind === 'hooks') {
       if (!folder()) throw 'Open a project folder first.';
+      if (placeOf(current?.cwd ?? folder())) throw `This page changes the settings of this computer. For ${placeOf(current?.cwd ?? folder()).name}, use the agent’s own commands in the terminal there.`;
       const agent = current ? agentOf(current) : chosen(), top = scroll.scrollTop, again = scroll.querySelector('.rule, .page-head'), node = await rulesPage(kind, { agent, cwd: current?.cwd ?? folder(), guard, reload: () => openPage(kind) });
       scroll.replaceChildren(node);
       scroll.scrollTop = again ? top : 0;
@@ -702,7 +735,7 @@ function openPage(kind) {
     scroll.replaceChildren(waitScreen('Loading…'));
     const node = await page(kind, {
       guard, removed: reconnected, added: reconnected, signIn: env.signIn, signedIn: (name) => env.needsSignIn(name, false), changed: () => env.loadConnectors().then(() => env.draw(current)),
-      connectors: listConnectors, agent: agentOf(current), claude: (request) => invoke('claude_control', { session: current.id, request }), tools: !agentOf(current).extras ? async (c) => c.known : current?.ready ? async (c) => (await extra(current, 'mcp/listTools', { serverId: c.name })).tools : null,
+      cwd: current?.cwd, connectors: listConnectors, agent: agentOf(current), claude: (request) => invoke('claude_control', { session: current.id, request }), tools: !agentOf(current).extras ? async (c) => c.known : current?.ready ? async (c) => (await extra(current, 'mcp/listTools', { serverId: c.name })).tools : null,
       toggleTool: (c, toolName) => extra(current, 'mcp/toggleTool', { serverId: c.name, toolName, sourcePath: c.source }),
       skills: () => (commands.get(current?.id) ?? []).map((c) => ({ name: c.name, detail: c.description })),
       useSkill: (name) => { if (!current) return; show(current); box.start('/'); input.setRangeText(`/${name} `, 0, input.value.length, 'end'); input.dispatchEvent(new Event('input')); },
@@ -860,6 +893,9 @@ async function guard(action, retry) {
   } catch (error) {
     const hide = () => { banner.hidden = true; };
     banner.replaceChildren(el('span', { textContent: String(error?.message ?? error) }), el('span', { className: 'space' }));
+    const where = current?.cwd ?? store.get('folder', null), fix = remedy(String(error?.message ?? error), where);
+    if (fix?.command) banner.append(el('button', { textContent: 'Install…', onclick: async () => { if (await confirmAction(`Install ${agents[fix.agent].name} on ${placeOf(where).name}?`, ['This runs the official installer in the terminal panel, on that computer. Sign in there afterwards, then try again.', el('pre', { textContent: fix.command })], 'Install', false)) shells.run(fix.command); } }));
+    if (fix?.terminal) banner.append(el('button', { textContent: 'Open terminal', onclick: () => shells.toggle(true) }));
     if (retry) banner.append(el('button', { textContent: 'Try again', onclick: () => { hide(); retry(); } }));
     banner.append(el('button', { textContent: 'Dismiss', onclick: hide }));
     banner.hidden = false;
@@ -921,6 +957,12 @@ async function updateAgent(agent, done) {
 /** Menjalankan login resmi CLI-nya di panel terminal, lalu menunggu sampai akunnya terbaca. */
 let signing = 0;
 async function signIn(agent) {
+  if (placeOf(current?.cwd)) {
+    // The account of another computer cannot be read from here, so the user says when it is done.
+    const s = current;
+    await shells.run(await invoke('sign_in_command', { agent: agent.id, cwd: s.cwd }));
+    return talk.offer(s, `Sign in to ${agent.name} on ${placeOf(s.cwd).name} in the terminal below.`, 'I signed in', () => guard(async () => { await invoke('restart_agent', { agent: agent.id }); talk.note(s, 'You can continue.'); }));
+  }
   if ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) return guard(() => { throw `Wait until ${agent.name} is done.`; });
   const mine = ++signing, before = JSON.stringify(await readAccount(agent).catch(() => null));
   await shells.run(await invoke('sign_in_command', { agent: agent.id }));
@@ -973,7 +1015,7 @@ function draw() {
   input.placeholder = s?.busy ? 'Ctrl+Enter to queue' : 'Describe a task or ask a question';
   $('folder-name').textContent = folder() ? folderName(folder()) : 'Choose folder';
   $('folder').title = folder() ?? '';
-  $('where-name').textContent = s?.branch || s?.apart ? 'Worktree' : 'Local';
+  $('where-name').textContent = s?.branch || s?.apart ? 'Worktree' : placeOf(folder())?.name ?? 'Local';
   $('where').disabled = !s?.empty;
   $('where').title = s?.branch ? `In its own worktree, on ${s.branch}` : s?.empty ? 'Choose where this session works' : 'Works in the project folder';
   $('usage').hidden = !s?.usage?.size && !(s && plan(s).limits.length);
@@ -985,12 +1027,14 @@ function draw() {
   $('queue').hidden = !s?.queue.length;
   $('queue').replaceChildren(...queueRows(s));
   refreshSend();
+  showDown();
   drawOptions(s);
   drawAccount(s ? agentOf(s) : chosen());
   document.body.style.setProperty('--agent', JSON.stringify((s ? agentOf(s) : chosen()).name));
   $('agent-name').textContent = (s ? agentOf(s) : chosen()).name;
   $('agent').disabled = Boolean(s?.busy || s?.loading);
   $('agent').title = s && !s.empty ? 'Switch agent in this session' : 'Choose the agent for this session';
+  rememberAway();
   side.draw([...sessions.values()].filter((x) => !x.helperOf), s, second);
   pane.draw();
   env.draw(s);
@@ -1575,7 +1619,7 @@ async function report1(s, name) {
 /** Status langsung dari Devin kalau sudah tersambung; sebelum itu dari perintah CLI-nya. */
 async function listConnectors() {
   if (current && !agentOf(current).extras) return current.ready ? connectorsOf(await invoke('claude_control', { session: current.id, request: { subtype: 'mcp_status' } })) : [];
-  if (!current?.ready) return (await invoke('devin_info', { kind: 'connectors' }).then(parseConnectors)).map((c) => ({ ...c, off: [] }));
+  if (!current?.ready) return (await invoke('devin_info', { kind: 'connectors', cwd: current?.cwd ?? null }).then(parseConnectors)).map((c) => ({ ...c, off: [] }));
   const { servers } = await extra(current, 'mcp/listServers');
   return servers.map((c) => ({ name: c.serverId, enabled: !c.disabled, status: c.connectionStatus, source: c.sourcePath, off: c.disabledTools ?? [], detail: c.serverUrl ?? c.url ?? [c.command, ...(c.args ?? [])].filter(Boolean).join(' ') }));
 }
@@ -1682,6 +1726,7 @@ await listen('update', ({ payload: { sessionId, update: u, _meta: about } }) => 
 });
 
 function receive(s, u, about) {
+  u = withLocalPaths(s.cwd, u);
   if (about?.['cognition.ai/chain'] === 'side') {
     if (s.side && u.sessionUpdate !== 'usage_update') { draw1(s.side, u); sidePage.receive(); }
     return;
@@ -1815,7 +1860,7 @@ await listen('notice', ({ payload: { name, params } }) => {
 await listen('closed', ({ payload }) => {
   for (const s of sessions.values()) {
     // Claude memakai satu proses per sesi; Devin satu untuk semuanya.
-    if (payload ? s.id !== payload : !agentOf(s).extras) continue;
+    if (payload?.devin === undefined ? s.id !== payload : !agentOf(s).extras || placeKey(s.cwd) !== payload.devin) continue;
     // Prosesnya sengaja ditutup karena menganggur; percakapannya tetap siap dipakai.
     if (s.asleep) continue;
     s.ready = false;
@@ -1874,8 +1919,8 @@ const search = () => searchDialog([...sessions.values()].filter((s) => !s.empty 
   .map((s) => ({ label: s.title || 'New session', hint: folderName(s.home), run: () => select(s) })));
 
 const folders = (anchor) => menu(anchor, [
-  ...store.get('recent', []).map((x) => ({ label: folderName(x), hint: x, icon: 'folder', checked: x === folder(), run: () => startIn(x) })),
-  ...(store.get('recent', []).length ? ['-'] : []), { label: 'Open folder…', icon: 'plus', run: pickFolder }]);
+  ...store.get('recent', []).map((x) => ({ label: folderName(x), note: placeOf(x)?.name, hint: x, icon: placeOf(x) ? 'monitor' : 'folder', checked: x === folder(), run: () => startIn(x) })),
+  ...(store.get('recent', []).length ? ['-'] : []), { label: 'Open folder…', icon: 'plus', run: pickFolder }, { label: 'Open in WSL or over SSH…', icon: 'monitor', run: pickElsewhere }]);
 
 const transcript = async (s) => { while (s.hidden) await older(s); return written(s); };
 const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.switched') ? `---\n\n${n.querySelector('span').innerText}` : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');
@@ -1890,7 +1935,7 @@ $('search').onclick = search;
 $('projects').onclick = () => folders($('projects'));
 $('folder').onclick = () => folders($('folder'));
 $('where').onclick = () => { const s = current; menu($('where'), [
-  { label: 'Local', detail: 'Work in the project folder itself', checked: !s.apart, run: () => { s.apart = false; refresh(); } },
+  { label: placeOf(s.cwd)?.name ?? 'Local', detail: 'Work in the project folder itself', checked: !s.apart, run: () => { s.apart = false; refresh(); } },
   { label: 'Worktree', detail: 'Work in a separate copy, on a new branch. Files git ignores, such as .env and node_modules, are not copied', checked: s.apart, run: () => { s.apart = true; refresh(); } }]); };
 $('agent').onclick = () => menu($('agent'), Object.values(agents).map((x) => ({ label: x.name, checked: x === (current ? agentOf(current) : chosen()), run: () => { if (current && !current.empty) return switchAgent(current, x); store.set('agent', x.id); startIn(folder(), x); } })));
 $('skills').onclick = () => openPage('skills');
