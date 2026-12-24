@@ -10,7 +10,7 @@ import { docking } from './docking.js';
 
 const { invoke } = window.__TAURI__.core;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i, MARKDOWN = /\.(md|mdx|markdown)$/i;
-const FIXED = { changes: { title: 'Changes', icon: 'branch' }, tasks: { title: 'Background tasks', icon: 'stack' }, side: { title: 'Side chat', icon: 'chat' }, usage: { title: 'Usage', icon: 'chart' }, preview: { title: 'Preview', icon: 'globe' } };
+const FIXED = { changes: { title: 'Changes', icon: 'branch' }, tasks: { title: 'Background tasks', icon: 'stack' }, side: { title: 'Side chat', icon: 'chat' }, usage: { title: 'Usage', icon: 'chart' }, preview: { title: 'Preview', icon: 'globe' }, call: { title: 'Call transcript', icon: 'mic' } };
 
 export function sidePanel({ node, views, folder, guard, mention, openTerminal, preview, shown, hide, saved, unsaved, attach, zoom }) {
   const tabs = el('div', { className: 'tabs', role: 'tablist' }), body = el('div', { className: 'side-body' });
@@ -177,7 +177,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
   plus.onclick = async () => {
     const files = await invoke('list_files', { cwd: folder() }).catch(() => []);
     menu(plus, [
-      { label: 'Changes', icon: 'branch', run: () => open('changes') }, { label: 'Preview', icon: 'globe', run: () => open('preview') }, { label: 'Background tasks', icon: 'stack', run: () => open('tasks') }, { label: 'Side chat', icon: 'chat', run: () => open('side') }, { label: 'Usage', icon: 'chart', run: () => open('usage') }, { label: 'Terminal', icon: 'terminal', run: openTerminal },
+      { label: 'Changes', icon: 'branch', run: () => open('changes') }, { label: 'Preview', icon: 'globe', run: () => open('preview') }, { label: 'Background tasks', icon: 'stack', run: () => open('tasks') }, { label: 'Side chat', icon: 'chat', run: () => open('side') }, { label: 'Usage', icon: 'chart', run: () => open('usage') }, { label: 'Call transcript', icon: 'mic', run: () => open('call') }, { label: 'Terminal', icon: 'terminal', run: openTerminal },
       { label: 'File', icon: 'file', sub: () => files.slice(0, 3000).map((path) => ({ label: folderName(path), hint: path, note: path.split('/').slice(0, -1).join('/'), run: () => openFile(path) })) }]);
   };
   const dock = docking({ node, middle: document.getElementById('middle'), terminal: document.getElementById('terminal'), bar, tabAt: (n) => n.closest?.('.tab')?.tab ?? null, detach,

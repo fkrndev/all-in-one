@@ -31,7 +31,8 @@ import { usageView, usageCard, isReport } from './usage.js';
 import { agents, agentOf, agentsOf, otherThan, outOfQuota } from './agents.js';
 import { contextOf, sessionOf, limitsOf, freshen, resetText, limitText, connectorsOf, accountOf } from './claude.js';
 import { alarm, asksUser } from './alarm.js';
-import { dictation } from './dictation.js';
+import { dictation, LANGUAGES } from './dictation.js';
+import { callView } from './call.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
 
@@ -229,9 +230,10 @@ function holdWindow(names) {
   });
   else { holding.then((off) => off()); holding = null; }
 }
+const callPage = callView({ language, languageName: () => LANGUAGES.find(([id]) => id === language())?.[1] ?? language(), guard, attach: (path) => { if (current) box.addPaths([path]); }, reveal: (path) => invoke('reveal', { path }), changed: () => { queueMicrotask(() => { $('calling').hidden = !callPage.on(); }); } });
 const dock = sidePanel({
   preview: (cwd) => browser.tab(cwd),
-  node: $('side'), views: { changes: { node: changesNode, refresh: () => changes.refresh() }, tasks: { node: taskPage.node, refresh: () => taskPage.draw(current) }, side: { node: sidePage.node, refresh: () => { sidePage.draw(current); sidePage.focus(); } }, usage: { node: usagePage.node, refresh: () => usagePage.refresh(current) } }, folder: () => current?.cwd, guard,
+  node: $('side'), views: { changes: { node: changesNode, refresh: () => changes.refresh() }, tasks: { node: taskPage.node, refresh: () => taskPage.draw(current) }, side: { node: sidePage.node, refresh: () => { sidePage.draw(current); sidePage.focus(); } }, usage: { node: usagePage.node, refresh: () => usagePage.refresh(current) }, call: { node: callPage.node, refresh: () => callPage.refresh() } }, folder: () => current?.cwd, guard,
   saved: () => changes.soon(), unsaved: (names) => holdWindow(names),
   mention: (path) => { if (current) box.insert(`${mention(path)} `); }, openTerminal: () => shells.toggle(true),
   shown: () => panel('side'), hide: () => panel(null), attach: (doc) => equip(doc), zoom: () => zoom,
@@ -807,6 +809,7 @@ function actions(s) {
     { label: pin ? 'Unpin' : 'Pin', run: () => { setMark('pinned', s, !pin); refresh(); } },
     // Yang asli milik Claude Desktop atau terminal, jadi menghapusnya punya peringatan sendiri.
     ...(s.outside ? [] : [{ label: 'Rename', run: () => rename(s) }]),
+    ...(s.outside || s.empty || s.link ? [] : [{ label: 'Duplicate', hint: 'Continue in a copy of this conversation. This one stays as it is', run: () => guard(async () => { await prepare(s); for (let i = 0; i < 30 && !s.steps.length; i++) await new Promise((r) => setTimeout(r, 100)); await fork(s, s.steps.at(-1)?.stepId); }) }]),
     ...(s.empty ? [] : [{ label: 'Archive', run: () => archive(s, true) }]),
     ...(s.outside ? [{ label: 'Delete original…', danger: true, run: () => removeOriginal(s) }] : [{ label: 'Delete', danger: true, run: () => confirmRemove(s) }])];
 }
@@ -1568,6 +1571,14 @@ async function listConnectors() {
   return servers.map((c) => ({ name: c.serverId, enabled: !c.disabled, status: c.connectionStatus, source: c.sourcePath, off: c.disabledTools ?? [], detail: c.serverUrl ?? c.url ?? [c.command, ...(c.args ?? [])].filter(Boolean).join(' ') }));
 }
 
+/** "Login" menjadi "Login (2)", lalu "Login (3)". */
+function forkTitle(title) {
+  const bare = title.replace(/ \(\d+\)$/, ''), taken = new Set([...sessions.values()].map((s) => s.title));
+  let n = 2;
+  while (taken.has(`${bare} (${n})`)) n++;
+  return `${bare} (${n})`;
+}
+
 function fork(s, stepId) {
   return guard(async () => {
     if (s.link) throw 'A session shared by two agents cannot be forked yet.';
@@ -1575,7 +1586,7 @@ function fork(s, stepId) {
     if (s.busy) throw `Wait until ${agentOf(s).name} is done.`;
     const { forkedSessionId } = await extra(s, 'revert/forkFromStep', { stepId });
     const made = session(forkedSessionId, s.cwd);
-    Object.assign(made, { title: `${s.title} (fork)`, updatedAt: new Date().toISOString(), folders: [...s.folders] });
+    Object.assign(made, { title: forkTitle(s.title), updatedAt: new Date().toISOString(), folders: [...s.folders] });
     await select(made);
   });
 }
@@ -1898,7 +1909,9 @@ usageCard({ ring: $('usage'), open: () => dock.open('usage'), read: () => ({ ...
 $('attach').onclick = () => menu($('attach'), [
   { label: 'Add files or photos', icon: 'plus', run: async () => box.addPaths(await invoke('pick_files')) },
   { label: 'Mention a file', icon: 'note', run: () => box.start('@') },
-  { label: 'Commands and skills', icon: 'skill', run: () => box.start('/') }]);
+  { label: 'Commands and skills', icon: 'skill', run: () => box.start('/') },
+  { label: 'Write down a call', icon: 'mic', detail: 'Google Meet, Zoom, or anything this computer plays', run: () => { dock.open('call'); if (!callPage.on()) callPage.start(); } }]);
+$('calling').onclick = () => dock.open('call');
 $('composer').onsubmit = (e) => { e.preventDefault(); if (stops()) stop(current); else submit(); };
 for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => appWindow[b.dataset.window]();
 

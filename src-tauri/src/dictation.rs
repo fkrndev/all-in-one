@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, mpsc, watch};
 use tokio::task::JoinHandle;
 
 const PAGE: &str = include_str!("dictation.html");
+const CALL_PAGE: &str = include_str!("call.html");
 /// Halamannya harus membuka mikrofon dalam waktu ini.
 const START: Duration = Duration::from_secs(20);
 /// Setelah diminta berhenti, waktu untuk kata-kata terakhir.
@@ -30,7 +31,20 @@ struct Running {
 #[derive(Default)]
 pub struct Dictation(Mutex<Option<Running>>);
 
+/// Transkrip panggilan: terpisah dari dikte, supaya keduanya bisa dipakai bersamaan.
+#[derive(Default)]
+pub struct Call(pub Dictation);
+
+/// Suara komputer untuk halamannya, diambil sekali oleh permintaan pertama.
+type Sound = std::sync::Arc<std::sync::Mutex<Option<mpsc::UnboundedReceiver<Vec<u8>>>>>;
+
 impl Dictation {
+    async fn finish(&self) {
+        if let Some(running) = self.0.lock().await.as_ref() {
+            let _ = running.stop.send(true);
+        }
+    }
+
     /// Menghentikan seketika; prosesnya ikut mati karena dimiliki tugas ini.
     pub async fn close(&self) {
         if let Some(running) = self.0.lock().await.take() {
@@ -54,22 +68,62 @@ fn chrome() -> Option<PathBuf> {
 /// Mulai mendengarkan. `output` menerima `{listening}`, `{text, interim}`, `{error}`, dan selalu ditutup dengan `{ended}`.
 #[tauri::command]
 pub async fn start_dictation(app: AppHandle, dictation: State<'_, Dictation>, lang: String, output: Channel<Value>) -> Result<(), String> {
+    start(&app, &dictation, "dictation", PAGE, &lang, None, output).await
+}
+
+/// Menulis ucapan di sebuah panggilan. `output` menerima `{who, line}`, `{who, interim}`, dan kabar yang sama seperti dikte.
+#[tauri::command]
+pub async fn start_call(app: AppHandle, call: State<'_, Call>, lang: String, microphone: bool, output: Channel<Value>) -> Result<(), String> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let page = CALL_PAGE.replace("{{microphone}}", &microphone.to_string());
+    start(&app, &call.0, "call", &page, &lang, Some(rx), output).await?;
+    crate::loopback::capture(tx);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stop_call(call: State<'_, Call>) -> Result<(), String> {
+    call.0.finish().await;
+    Ok(())
+}
+
+/// Menyimpan transkrip di folder data aplikasi, dan mengembalikan lokasinya.
+#[tauri::command]
+pub fn save_transcript(app: AppHandle, name: String, text: String) -> Result<PathBuf, String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || " -.".contains(c)) || name.contains("..") {
+        return Err("Unknown name".into());
+    }
+    let folder = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("transcripts");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let path = folder.join(format!("{name}.md"));
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+#[tauri::command]
+pub fn delete_transcript(app: AppHandle, name: String) -> Result<(), String> {
+    let path = save_transcript(app, name, String::new())?;
+    std::fs::remove_file(path).map_err(|e| e.to_string())
+}
+
+async fn start(app: &AppHandle, dictation: &Dictation, folder: &str, page: &str, lang: &str, sound: Option<mpsc::UnboundedReceiver<Vec<u8>>>, output: Channel<Value>) -> Result<(), String> {
     if lang.is_empty() || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(format!("Unknown language: {lang}"));
     }
     let program = chrome().ok_or("Dictation needs Google Chrome. Install it, then try again.")?;
     dictation.close().await;
-    let profile = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("dictation");
+    let profile = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join(folder);
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let key = uuid::Uuid::new_v4().simple().to_string();
     let child = launch(&program, &profile, &format!("http://127.0.0.1:{port}/{key}/"))?;
     let (stop, stopped) = watch::channel(false);
-    let page = PAGE.replace("{{lang}}", &lang);
+    let page = page.replace("{{lang}}", lang);
+    let sound = Sound::new(std::sync::Mutex::new(sound));
     let task = tokio::spawn(async move {
         // Dipegang sampai selesai: begitu tugas ini berakhir, Chrome dan mikrofonnya ikut berhenti.
         let _child = child;
-        listen(listener, key, page, stopped, |message| output.send(message).is_ok()).await;
+        listen(listener, key, page, sound, stopped, |message| output.send(message).is_ok()).await;
         let _ = output.send(json!({ "ended": true }));
     });
     *dictation.0.lock().await = Some(Running { stop, task });
@@ -79,15 +133,14 @@ pub async fn start_dictation(app: AppHandle, dictation: State<'_, Dictation>, la
 /// Selesai bicara. Teks terakhir masih dikirim sebelum `{ended}`.
 #[tauri::command]
 pub async fn stop_dictation(dictation: State<'_, Dictation>) -> Result<(), String> {
-    if let Some(running) = dictation.0.lock().await.as_ref() {
-        let _ = running.stop.send(true);
-    }
+    dictation.finish().await;
     Ok(())
 }
 
 fn launch(program: &Path, profile: &Path, url: &str) -> Result<tokio::process::Child, String> {
     let mut command = tokio::process::Command::new(program);
     command
+        .arg("--autoplay-policy=no-user-gesture-required")
         .args(["--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--mute-audio"])
         // Pertanyaan izin mikrofon tidak bisa tampil tanpa jendela. Pengguna sudah menyetujuinya di aplikasi, dan profil ini
         // hanya pernah membuka halaman di atas.
@@ -104,7 +157,7 @@ fn launch(program: &Path, profile: &Path, url: &str) -> Result<tokio::process::C
 }
 
 /// Melayani halaman dikte sampai selesai, dihentikan, atau tidak ada kabar.
-async fn listen(listener: TcpListener, key: String, page: String, mut stopped: watch::Receiver<bool>, mut tell: impl FnMut(Value) -> bool) {
+async fn listen(listener: TcpListener, key: String, page: String, sound: Sound, mut stopped: watch::Receiver<bool>, mut tell: impl FnMut(Value) -> bool) {
     let (said, mut hear) = mpsc::unbounded_channel();
     let (mut started, mut stopping) = (false, false);
     let deadline = tokio::time::sleep(START);
@@ -112,7 +165,7 @@ async fn listen(listener: TcpListener, key: String, page: String, mut stopped: w
     loop {
         tokio::select! {
             Ok((stream, _)) = listener.accept() => {
-                tokio::spawn(serve(stream, key.clone(), page.clone(), stopped.clone(), said.clone()));
+                tokio::spawn(serve(stream, key.clone(), page.clone(), sound.clone(), stopped.clone(), said.clone()));
             }
             Some(message) = hear.recv() => {
                 let message: Value = message;
@@ -138,8 +191,26 @@ async fn listen(listener: TcpListener, key: String, page: String, mut stopped: w
     }
 }
 
-async fn serve(mut stream: TcpStream, key: String, page: String, mut stopped: watch::Receiver<bool>, said: mpsc::UnboundedSender<Value>) {
+async fn serve(mut stream: TcpStream, key: String, page: String, sound: Sound, mut stopped: watch::Receiver<bool>, said: mpsc::UnboundedSender<Value>) {
     let Some((request, body)) = read(&mut stream).await else { return };
+    if request.starts_with(&format!("GET /{key}/sound ")) {
+        let Some(mut sound) = sound.lock().unwrap().take() else { return };
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+        if stream.write_all(head.as_bytes()).await.is_err() {
+            return;
+        }
+        loop {
+            tokio::select! {
+                part = sound.recv() => {
+                    let Some(part) = part else { return };
+                    if stream.write_all(&part).await.is_err() {
+                        return;
+                    }
+                }
+                () = async { let _ = stopped.wait_for(|stop| *stop).await; } => return,
+            }
+        }
+    }
     let (status, kind, reply) = match request.strip_prefix(&format!("GET /{key}/")).map(|rest| ("GET", rest)).or_else(|| request.strip_prefix(&format!("POST /{key}/")).map(|rest| ("POST", rest))) {
         Some(("GET", rest)) if rest.starts_with(' ') => ("200 OK", "text/html; charset=utf-8", page),
         Some(("GET", rest)) if rest.starts_with("stop ") => {
@@ -202,11 +273,17 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let (stop, stopped) = watch::channel(false);
+        let (play, played) = mpsc::unbounded_channel();
+        let sound = Sound::new(Plain::new(Some(played)));
         let heard = Arc::new(Plain::new(Vec::new()));
         let copy = heard.clone();
-        let task = tokio::spawn(listen(listener, "k1".into(), "halaman".into(), stopped, move |m| { copy.lock().unwrap().push(m); true }));
+        let task = tokio::spawn(listen(listener, "k1".into(), "halaman".into(), sound, stopped, move |m| { copy.lock().unwrap().push(m); true }));
 
         assert!(ask(port, "GET /k1/ HTTP/1.1\r\n\r\n").await.ends_with("halaman"));
+        play.send(b"suara".to_vec()).unwrap();
+        drop(play);
+        assert!(ask(port, "GET /lain/sound HTTP/1.1\r\n\r\n").await.starts_with("HTTP/1.1 404"));
+        assert!(ask(port, "GET /k1/sound HTTP/1.1\r\n\r\n").await.ends_with("suara"));
         assert!(ask(port, &post("/salah/say", r#"{"text":"penyusup"}"#)).await.starts_with("HTTP/1.1 404"));
         ask(port, &post("/k1/say", r#"{"listening":true}"#)).await;
         let waiting = tokio::spawn(async move { ask(port, "GET /k1/stop HTTP/1.1\r\n\r\n").await });
