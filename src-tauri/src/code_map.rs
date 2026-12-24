@@ -87,7 +87,9 @@ pub fn for_claude(app: &AppHandle) -> Vec<OsString> {
     let environment: serde_json::Map<_, _> = environment.into_iter().map(|(name, value)| (name.to_owned(), value.into())).collect();
     let config = json!({ "mcpServers": { SERVER: { "command": program, "args": [], "env": environment } } });
     // Lewat berkas, karena tanda kutip di baris perintah Windows mudah rusak.
-    let Ok(path) = data(app).map(|dir| dir.join("code-map").join("claude.json")) else { return Vec::new() };
+    // Program pengganti saat tes punya berkas sendiri, supaya tidak menimpa milik aplikasi yang sedang dipakai.
+    let name = if std::env::var_os("AIO_CODE_MAP").is_some() { "claude-test.json" } else { "claude.json" };
+    let Ok(path) = data(app).map(|dir| dir.join("code-map").join(name)) else { return Vec::new() };
     if std::fs::write(&path, config.to_string()).is_err() {
         return Vec::new();
     }
