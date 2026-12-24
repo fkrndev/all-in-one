@@ -158,8 +158,12 @@ pub async fn worktree_remove(home: PathBuf, root: PathBuf, branch: String) -> Re
 
 /// Pull request cabang ini beserta hasil pemeriksaannya, atau `null` kalau belum ada.
 #[tauri::command]
-pub async fn pr_view(cwd: PathBuf) -> Result<Value, String> {
-    match tool("gh", &cwd, &["pr", "view", "--json", "number,title,url,state,isDraft,statusCheckRollup,reviewDecision,mergeable"], None, 40).await {
+pub async fn pr_view(cwd: PathBuf, number: Option<u64>) -> Result<Value, String> {
+    let number = number.map(|n| n.to_string());
+    let mut args = vec!["pr", "view"];
+    args.extend(number.as_deref());
+    args.extend(["--json", "number,title,url,state,isDraft,statusCheckRollup,reviewDecision,mergeable,headRefOid,headRefName,autoMergeRequest"]);
+    match tool("gh", &cwd, &args, None, 40).await {
         Ok(text) => serde_json::from_str(&text).map(summary).map_err(|e| e.to_string()),
         Err(e) if e.contains("no pull requests found") => Ok(Value::Null),
         Err(e) => Err(e),
@@ -178,7 +182,65 @@ fn summary(mut pr: Value) -> Value {
         json!({ "name": check["name"].as_str().or(check["context"].as_str()).unwrap_or("check"), "result": result, "url": check["detailsUrl"].as_str().or(check["targetUrl"].as_str()) })
     }).collect();
     pr["checks"] = checks.into();
+    pr["autoMerge"] = pr["autoMergeRequest"].take().is_object().into();
     pr
+}
+
+/// Komentar baru dari orang lain yang boleh mendorong ke repo ini. Agent akan mengerjakannya, jadi komentar orang luar dan
+/// bot tidak pernah ikut.
+#[tauri::command]
+pub async fn pr_comments(cwd: PathBuf, number: u64, since: String) -> Result<Value, String> {
+    let api = async |path: String| -> Result<Value, String> { serde_json::from_str(&tool("gh", &cwd, &["api", &path], None, 40).await?).map_err(|e| e.to_string()) };
+    let pull = format!("repos/{{owner}}/{{repo}}/pulls/{number}");
+    if !since.bytes().all(|b| b.is_ascii_alphanumeric() || b"-:.".contains(&b)) {
+        return Err("Unknown time".into());
+    }
+    let me = api("user".into()).await?["login"].take();
+    let mut found = Vec::new();
+    for (kind, path) in [("i", format!("repos/{{owner}}/{{repo}}/issues/{number}/comments?per_page=100&since={since}")), ("l", format!("{pull}/comments?per_page=100&since={since}")), ("r", format!("{pull}/reviews?per_page=100"))] {
+        found.extend(comments(kind, api(path).await?, &me, &since));
+    }
+    let mut trusted = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for comment in found {
+        let who = comment["who"].as_str().unwrap_or_default().to_owned();
+        if !trusted.contains_key(&who) {
+            let role = api(format!("repos/{{owner}}/{{repo}}/collaborators/{who}/permission")).await.unwrap_or_default();
+            trusted.insert(who.clone(), matches!(role["permission"].as_str(), Some("admin" | "write")));
+        }
+        if trusted[&who] {
+            out.push(comment);
+        }
+    }
+    Ok(out.into())
+}
+
+fn comments(kind: &str, list: Value, me: &Value, since: &str) -> Vec<Value> {
+    let Value::Array(list) = list else { return Vec::new() };
+    list.iter()
+        .filter(|c| {
+            let (user, at) = (&c["user"], c["created_at"].as_str().or(c["submitted_at"].as_str()).unwrap_or_default());
+            let login = user["login"].as_str().unwrap_or_default();
+            user["type"] == "User" && user["login"] != *me && at >= since && !login.is_empty() && login.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+        .filter_map(|c| {
+            let text = c["body"].as_str().filter(|t| !t.trim().is_empty())?;
+            Some(json!({ "id": format!("{kind}{}", c["id"]), "who": c["user"]["login"], "path": c["path"], "line": c["line"].as_u64().or(c["original_line"].as_u64()), "text": text }))
+        })
+        .collect()
+}
+
+/// Meminta GitHub menggabungkan pull request begitu semua syaratnya terpenuhi, atau membatalkannya.
+#[tauri::command]
+pub async fn pr_auto_merge(cwd: PathBuf, number: u64, on: bool) -> Result<(), String> {
+    let number = number.to_string();
+    if !on {
+        return tool("gh", &cwd, &["pr", "merge", &number, "--disable-auto"], None, 60).await.map(drop);
+    }
+    let allowed = tool("gh", &cwd, &["repo", "view", "--json", "squashMergeAllowed,mergeCommitAllowed"], None, 40).await?;
+    let allowed: Value = serde_json::from_str(&allowed).map_err(|e| e.to_string())?;
+    let how = if allowed["squashMergeAllowed"] == true { "--squash" } else if allowed["mergeCommitAllowed"] == true { "--merge" } else { "--rebase" };
+    tool("gh", &cwd, &["pr", "merge", &number, "--auto", how], None, 60).await.map(drop)
 }
 
 #[tauri::command]
@@ -205,6 +267,15 @@ mod tests {
         assert_eq!(parse_branch("# branch.oid (initial)\n# branch.head (detached)")["branch"], Value::Null);
         let pr = summary(json!({ "number": 1, "statusCheckRollup": [{ "name": "tes", "conclusion": "FAILURE", "detailsUrl": "u" }, { "name": "build", "conclusion": "", "status": "IN_PROGRESS" }, { "context": "luar", "state": "SUCCESS" }] }));
         assert_eq!(pr["checks"].as_array().unwrap().iter().map(|c| c["result"].as_str().unwrap()).collect::<Vec<_>>(), ["failed", "running", "passed"]);
+    }
+
+    #[test]
+    fn only_new_comments_from_other_people_count() {
+        let by = |id: u64, login: &str, kind: &str, at: &str, body: &str| json!({ "id": id, "user": { "login": login, "type": kind }, "created_at": at, "body": body, "path": "a.rs", "line": null, "original_line": 4 });
+        let list = json!([by(1, "budi", "User", "2026-12-24T10:00:00Z", "ubah ini"), by(2, "saya", "User", "2026-12-24T10:00:00Z", "x"), by(3, "alat[bot]", "Bot", "2026-12-24T10:00:00Z", "x"), by(4, "budi", "User", "2026-12-23T10:00:00Z", "lama"), by(5, "budi", "User", "2026-12-24T11:00:00Z", " ")]);
+        assert_eq!(comments("l", list, &json!("saya"), "2026-12-24T09:00:00.000Z"), [json!({ "id": "l1", "who": "budi", "path": "a.rs", "line": 4, "text": "ubah ini" })]);
+        assert!(comments("l", json!({ "message": "Not Found" }), &json!("saya"), "").is_empty());
+        assert_eq!(summary(json!({ "autoMergeRequest": { "mergeMethod": "SQUASH" } }))["autoMerge"], true);
     }
 
     #[tokio::test]

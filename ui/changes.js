@@ -21,7 +21,7 @@ export function checkText(checks) {
   return parts.length ? `Checks: ${parts.join(', ')}` : 'No checks';
 }
 
-export function changesPanel({ panel, visible, folder, title, agent, busy, send, guard, openFile, mention, found: report, review = () => null, reviewers = [], startReview, findingActions }) {
+export function changesPanel({ panel, visible, folder, title, agent, busy, send, guard, openFile, mention, found: report, review = () => null, reviewers = [], startReview, findingActions, pullMenu, fixing = () => false, created }) {
   const opened = new Set(), shut = new Set(), seen = new Map(), drawn = new Map(), comments = new Map(), pulls = new Map();
   let wanted = null, timer = null, watch = null, turn = 0, writing = false, late = false, state = null;
   const mine = () => { const k = folder()?.toLowerCase(); if (!comments.has(k)) comments.set(k, []); return comments.get(k); };
@@ -97,7 +97,13 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
   async function create(cwd, found) {
     const name = el('input', { ariaLabel: 'Title', value: title() }), body = el('textarea', { rows: 6, ariaLabel: 'Description', placeholder: 'What does this change, and why?' }), draft = el('input', { type: 'checkbox' });
     const ok = await form('Create pull request', [el('p', { textContent: `${found.branch} → ${state.base}. People with access to this repository can see it.` }), name, body, el('label', {}, draft, 'Draft')], 'Create');
-    if (ok) await work(async () => { await invoke('pr_create', { cwd, title: name.value, body: body.value, draft: draft.checked }); pulls.delete(cwd.toLowerCase()); });
+    if (ok) await work(async () => { created?.(await invoke('pr_create', { cwd, title: name.value, body: body.value, draft: draft.checked })); pulls.delete(cwd.toLowerCase()); });
+  }
+
+  function options(cwd, pr) {
+    const b = el('button', { type: 'button', className: 'tool-button', title: 'Pull request options', ariaLabel: 'Pull request options' }, icon('more'));
+    b.onclick = () => menu(b, pullMenu(pr, () => { pulls.delete(cwd.toLowerCase()); return refresh(); }));
+    return b;
   }
 
   /** Baris pull request; diisi belakangan karena `gh` bertanya ke server. */
@@ -105,7 +111,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     const pr = pulls.get(cwd.toLowerCase())?.pr;
     if (!pr) return '';
     const failed = pr.checks.filter((c) => c.result === 'failed'), stateName = pr.state === 'OPEN' ? (pr.isDraft ? 'Draft' : 'Open') : pr.state[0] + pr.state.slice(1).toLowerCase();
-    return el('div', { className: 'pull' }, el('div', {}, el('a', { href: pr.url, title: 'Open on GitHub', textContent: `#${pr.number} ${pr.title}` }), el('small', { textContent: stateName })),
+    return el('div', { className: 'pull' }, el('div', {}, el('a', { href: pr.url, title: 'Open on GitHub', textContent: `#${pr.number} ${pr.title}` }), el('small', { textContent: [stateName, ...(fixing(pr) ? ['Auto-fix on'] : []), ...(pr.autoMerge ? ['Merges when ready'] : [])].join(' · ') }), el('span', { className: 'space' }), ...(pullMenu && pr.state === 'OPEN' ? [options(cwd, pr)] : [])),
       el('div', {}, el('small', { className: failed.length ? 'bad' : '', title: pr.checks.map((c) => `${c.name}: ${c.result}`).join('\n'), textContent: checkText(pr.checks) }), el('span', { className: 'space' }),
         ...(failed.length ? [el('button', { type: 'button', textContent: `Fix with ${agent()}`, onclick: () => send(`These checks failed on pull request #${pr.number} (${pr.url}):\n${failed.map((c) => `- ${c.name}${c.url ? `: ${c.url}` : ''}`).join('\n')}\n\nFind the cause and fix it. You can read the logs with \`gh run view --log-failed\`. Do not push; I will review the changes first.`) })] : [])));
   }

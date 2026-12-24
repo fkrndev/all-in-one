@@ -13,6 +13,7 @@ import { previews, TOOLS as PREVIEW_TOOLS } from './preview.js';
 import { team, modeFor, TOOLS as TEAM_TOOLS } from './team.js';
 import { crossing, unrelay, TOOLS as SESSION_TOOLS } from './crossing.js';
 import { changesPanel } from './changes.js';
+import { pullWatch } from './pulls.js';
 import { card as reviewCard, fixText, parse as parseReview, request as reviewRequest } from './review.js';
 import { environment } from './environment.js';
 import { page } from './pages.js';
@@ -122,7 +123,7 @@ async function askAside(s, text) {
   history.push({ question: text, response });
   talk.stream(side, 'agent', { type: 'text', text: response });
 }
-const changes = changesPanel({ review: () => current?.review ?? null, reviewers: () => { const now = current ? agentOf(current) : agents.devin; return [now, otherThan(now)].map((a) => ({ id: a.id, name: a.name, now: a === now })); }, startReview: (id) => { if (current) startReview(current, agents[id]); }, findingActions: { fix: fixFindings, change: findingsChanged }, openFile: (path) => dock.openFile(path), mention: (path) => { if (current) box.insert(`${mention(path)} `); }, panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
+const changes = changesPanel({ review: () => current?.review ?? null, reviewers: () => { const now = current ? agentOf(current) : agents.devin; return [now, otherThan(now)].map((a) => ({ id: a.id, name: a.name, now: a === now })); }, startReview: (id) => { if (current) startReview(current, agents[id]); }, findingActions: { fix: fixFindings, change: findingsChanged }, pullMenu, fixing: (pr) => Boolean(current && watcher.fixing(markOf(current), pr.number)), created: (url) => { if (current) ownPull(current, url); }, openFile: (path) => dock.openFile(path), mention: (path) => { if (current) box.insert(`${mention(path)} `); }, panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
   send: (text) => { const s = current; if (!s) return; guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }); }, found: (git) => { env.setGit(git); env.draw(current); } });
 function suggestions() { return store.get('suggestions', true); }
 function teamwork() { return store.get('teamwork', true); }
@@ -754,7 +755,7 @@ function openSettings() {
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), update: (agent, done) => guard(() => updateAgent(agent, done)),
     theme: () => store.get('theme', 'system'), setTheme, continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -1394,6 +1395,34 @@ function startReview(s, agent = agentOf(s)) {
   });
 }
 
+// ---- Pull request ----
+
+const watcher = pullWatch({
+  invoke, store, every: store.get('pull-every', 60_000), find: (mark) => [...sessions.values()].find((s) => markOf(s) === mark) ?? null,
+  resting: (s) => !s.busy && !s.loading && !s.reading && !s.reviewing && !s.queue.length && !s.asks.size,
+  send: (s, text) => guard(async () => { await prepare(s); deliver(s, { text, blocks: [{ type: 'text', text }] }); }),
+  tell(s, text, important) { talk.note(s, text); if (important) bell.needsUser(s, 'Auto-fix stopped', text); },
+  archives, archive(s) { if (s === current || s === second) return false; setMark('archived', s, true); setMark('pinned', s, false); refresh(); return true; },
+  changed: () => changes.refresh(),
+});
+function archives() { return store.get('archive-merged', false); }
+/** Mencatat pull request yang dibuat dari sesi ini. */
+function ownPull(s, text) { const number = Number(text?.match(/https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/(\d+)/)?.[1]); if (number) watcher.own(markOf(s), { number }); }
+function pullMenu(pr, redraw) {
+  const s = current, mark = markOf(s), on = watcher.fixing(mark, pr.number), me = agentOf(s).name;
+  return [
+    { label: 'Auto-fix', detail: `${me} fixes failed checks, conflicts and new review comments, and pushes`, checked: on, run: () => guard(async () => {
+      if (!on && !await confirmAction('Turn on auto-fix?', [`While All in One Code is open, it checks pull request #${pr.number} every minute. When a check fails, a conflict appears, or someone who can push to the repository comments, ${me} fixes it in this session, commits, and pushes to ${pr.headRefName}.`, `Each fix uses ${me}’s quota. Permissions stay as they are in this session, so ${me} may ask before it pushes. It stops after 5 tries that do not help.`], 'Turn on', false)) return;
+      watcher.turn(mark, pr.number, !on);
+    }) },
+    { label: 'Merge when ready', detail: 'GitHub merges it once all requirements are met', checked: pr.autoMerge, run: () => guard(async () => {
+      if (!pr.autoMerge && !await confirmAction('Merge when ready?', `GitHub merges pull request #${pr.number} by itself as soon as its required checks and reviews pass. You can turn this off until then.`, 'Turn on', false)) return;
+      await invoke('pr_auto_merge', { cwd: s.cwd, number: pr.number, on: !pr.autoMerge });
+      await redraw();
+    }) }, '-',
+    { label: 'Open on GitHub', run: () => guard(() => invoke('open_url', { url: pr.url })) }];
+}
+
 // ---- Pindah agent ----
 
 /** Agent lain melanjutkan sesi ini. `unfinished`: pesan yang belum sempat dikerjakan agent sebelumnya. */
@@ -1656,6 +1685,7 @@ function receive(s, u, about) {
       for (const task of running) if (task.end !== null && !task.stopping && u._meta?.terminal_exit) announce(s, task);
       if (s.tasks.size) refresh();
       if (u.status !== 'completed') return;
+      if (!s.loading && /\bgh(\.exe)?\s+pr\s+create\b/.test(s.tools.get(u.toolCallId).data.rawInput?.command ?? '')) ownPull(s, JSON.stringify(s.tools.get(u.toolCallId).data.content ?? ''));
       if (s === current && !s.loading) { changes.soon(); dock.reload(); }
       break;
     case 'plan': return talk.plan(s, u.entries);
