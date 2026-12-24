@@ -206,3 +206,14 @@ fn changed_commands_reach_the_interface() {
     let outs = Translator::new("s").feed(json!({ "type": "system", "subtype": "commands_changed", "commands": [{ "name": "pdf", "description": "Read PDFs", "argumentHint": "" }] }));
     assert_eq!(updates(&outs)[0]["availableCommands"][0]["name"], "pdf");
 }
+
+#[test]
+fn a_subscription_login_wins_over_keys_in_the_environment() {
+    let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let all = names(&["PATH", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"]);
+    assert_eq!(pick_unwanted(&all, true), names(&["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]));
+    // Tanpa login langganan, kunci milik pengguna tetap boleh dipakai.
+    assert!(pick_unwanted(&all, false).is_empty());
+    let inside = names(&["CLAUDE_CODE_IN_CLAUDES_TERMINAL", "CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
+    assert_eq!(pick_unwanted(&inside, false), names(&["CLAUDE_CODE_IN_CLAUDES_TERMINAL", "ANTHROPIC_BASE_URL"]));
+}

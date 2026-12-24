@@ -21,7 +21,7 @@ copyFileSync(join(root, 'target/debug/all-in-one-code.exe'), exe);
 let failed = 0;
 for (const name of names) {
   console.log(`\n== ${name}`);
-  const env = { ...process.env, AIO_DEVIN: join(root, 'tests/fake-devin.cmd'), FAKE_DEVIN_STATE: join(dir, 'fake.json'), AIO_CLAUDE: join(root, 'tests/fake-claude.cmd'), ...(process.env.REAL_CHROME ? {} : { AIO_CHROME: join(root, 'tests/fake-chrome.cmd') }), FAKE_CLAUDE_STATE: join(dir, 'fake-claude.json') };
+  const env = { ...process.env, AIO_DEVIN: join(root, 'tests/fake-devin.cmd'), FAKE_DEVIN_STATE: join(dir, 'fake.json'), AIO_CLAUDE: join(root, 'tests/fake-claude.cmd'), ANTHROPIC_API_KEY: 'kunci-tiruan', ...(process.env.REAL_CHROME ? {} : { AIO_CHROME: join(root, 'tests/fake-chrome.cmd') }), FAKE_CLAUDE_STATE: join(dir, 'fake-claude.json') };
   if (spawnSync(process.execPath, [join(here, `${name}.mjs`), exe, dir], { stdio: 'inherit', env }).status) failed++;
 }
 console.log(failed ? `\n${failed} tes gagal. Gambar jendelanya ada di ${dir}` : '\nSemua tes lolos.');

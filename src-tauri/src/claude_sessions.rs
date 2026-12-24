@@ -25,6 +25,8 @@ pub fn own(session: &str) -> Option<&str> {
 pub struct Sessions {
     running: Mutex<HashMap<String, Arc<Claude>>>,
     store: OnceLock<Store>,
+    /// Apakah pengguna login dengan langganannya. Diingat supaya CLI tidak ditanya setiap kali sesi dibuka.
+    own_login: Mutex<Option<bool>>,
 }
 
 impl Sessions {
@@ -45,12 +47,39 @@ impl Sessions {
         Ok(about)
     }
 
+    /// Status akun menurut CLI. Login langganan didahulukan; kunci API di lingkungan hanya dipakai kalau login itu tidak ada.
+    pub async fn account(&self) -> Result<Value, String> {
+        let status = |own_login| async move {
+            let text = crate::run_clean(program(), &["auth", "status"], 30, &claude::unwanted(own_login)).await?;
+            serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())
+        };
+        let own = status(true).await;
+        let signed_in = own.as_ref().is_ok_and(|account| account["loggedIn"] == true);
+        *self.own_login.lock().await = Some(signed_in);
+        let has_key = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|key| !key.is_empty());
+        let mut account = if signed_in || !has_key { own? } else { status(false).await? };
+        account["hasKey"] = has_key.into();
+        Ok(account)
+    }
+
+    async fn uses_own_login(&self) -> bool {
+        let known = *self.own_login.lock().await;
+        match known {
+            Some(known) => known,
+            None => {
+                let _ = self.account().await;
+                self.own_login.lock().await.unwrap_or(false)
+            }
+        }
+    }
+
     async fn live(&self, id: &str) -> Option<Arc<Claude>> {
         self.running.lock().await.get(id).filter(|c| !c.client.is_closed()).cloned()
     }
 
     /// Proses yang hidup untuk sesi ini; dijalankan lagi kalau belum ada atau sudah berhenti.
     async fn ensure(&self, app: &AppHandle, id: &str) -> Result<Arc<Claude>, String> {
+        let own_login = self.uses_own_login().await;
         let mut running = self.running.lock().await;
         if let Some(claude) = running.get(id).filter(|c| !c.client.is_closed()) {
             return Ok(claude.clone());
@@ -66,6 +95,7 @@ impl Sessions {
             model: choice("model"),
             effort: choice("effort"),
             mode: choice("mode"),
+            own_login,
         };
         let claude = match start(app, &store, &options).await {
             // Pesan pertama yang gagal, misalnya karena belum login, bisa membuat Claude tidak menyimpan sesinya.
@@ -228,6 +258,8 @@ impl Sessions {
     }
 
     pub async fn close_all(&self) {
+        // Akunnya mungkin baru berganti.
+        *self.own_login.lock().await = None;
         let all: Vec<_> = self.running.lock().await.drain().map(|(_, claude)| claude).collect();
         for claude in &all {
             claude.hang_up();

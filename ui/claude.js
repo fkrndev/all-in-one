@@ -32,7 +32,8 @@ export const connectorsOf = (r) => r.mcpServers.map((c) => ({
 }));
 
 /** Akun dari `claude auth status`. */
-export function accountOf(text) {
-  const a = JSON.parse(text);
-  return { signedIn: Boolean(a.loggedIn), email: a.email ?? '', plan: a.subscriptionType ? a.subscriptionType[0].toUpperCase() + a.subscriptionType.slice(1) : '' };
+export function accountOf(a) {
+  // Kunci API ditagih per pemakaian, jadi tidak boleh terlihat seperti langganan.
+  const key = a.loggedIn && a.authMethod !== 'claude.ai', plan = a.subscriptionType ?? '';
+  return { signedIn: Boolean(a.loggedIn), key: Boolean(key), hasKey: Boolean(a.hasKey), email: a.email ?? '', name: !a.loggedIn ? 'Not signed in' : key ? 'API key' : a.email || 'Signed in', plan: key ? 'billed per use' : plan && plan[0].toUpperCase() + plan.slice(1) };
 }

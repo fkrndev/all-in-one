@@ -14,10 +14,10 @@ try {
   const pick = (label) => js(`[...document.querySelectorAll('.menu button')].findLast((b) => b.textContent.startsWith('${label}')).click()`);
   await until('kedua akun terlihat', `/Devin\\s+Tes Akun · Pro[^]*Claude\\s+tes@example\\.com · Pro/.test(document.querySelector('.menu')?.innerText) || (document.querySelector('.menu')?.hidePopover(), ${id('account')}.click(), false)`);
   await w.shot('akun');
-  await pick('Claude'); await pick('Sign out'); await until('minta pastikan', `/Sign out of Claude\\?[^]*tes@example\\.com[^]*Your sessions stay here/.test(document.querySelector('.dialog')?.innerText)`);
+  await pick('Claude'); await pick('Sign out'); await until('minta pastikan', `/Sign out of Claude\\?[^]*tes@example\\.com[^]*Your sessions stay here[^]*billed per use/.test(document.querySelector('.dialog')?.innerText)`);
   await js(`document.querySelector('.dialog .danger-fill').click()`);
-  await until('sudah logout', `(document.querySelector('.menu')?.hidePopover(), ${id('account')}.click(), /Claude\\s+Not signed in\\s+Sign in/.test([...document.querySelectorAll('.menu')].at(-1)?.innerText))`, 15000);
-  await pick('Claude');
+  await until('sudah logout', `(document.querySelector('.menu')?.hidePopover(), ${id('account')}.click(), /Claude\\s+API key · billed per use/.test([...document.querySelectorAll('.menu')].at(-1)?.innerText))`, 15000);
+  await pick('Claude'); await pick('Sign in with a subscription');
   await until('login berjalan di terminal', `/auth login[^]*Login successful/.test(document.querySelector('.screen:not([hidden]) .xterm-rows')?.innerText.replace(/\\u00a0/g, ' '))`, 20000);
   await until('tidak ada pesan galat', `${id('banner')}.hidden`);
   await until('akun baru terbaca', `(${id('account')}.click(), /baru@example/.test([...document.querySelectorAll('.menu button')].map((b) => b.title).join()))`, 15000);

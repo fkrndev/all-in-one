@@ -191,8 +191,8 @@ async fn restart_agent(devin: State<'_, Devin>, claude: State<'_, Sessions>, age
 
 /// Akun Claude menurut CLI-nya sendiri; tidak pernah berisi token.
 #[tauri::command]
-async fn claude_account() -> Result<String, String> {
-    run(claude_sessions::program(), &["auth", "status"], 30).await
+async fn claude_account(claude: State<'_, Sessions>) -> Answer {
+    claude.account().await
 }
 
 /// Permintaan kendali Claude yang dipakai tampilan.
@@ -223,7 +223,15 @@ async fn cli(args: &[&str], seconds: u64) -> Result<String, String> {
 }
 
 async fn run(program: PathBuf, args: &[&str], seconds: u64) -> Result<String, String> {
+    run_clean(program, args, seconds, &[]).await
+}
+
+/// Seperti `run`, tanpa variabel lingkungan yang disebut di `without`.
+async fn run_clean(program: PathBuf, args: &[&str], seconds: u64, without: &[String]) -> Result<String, String> {
     let mut command = tokio::process::Command::new(program);
+    without.iter().for_each(|name| {
+        command.env_remove(name);
+    });
     command.args(args).env("NO_COLOR", "1").stdin(std::process::Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW

@@ -10,6 +10,7 @@ const file = process.env.FAKE_CLAUDE_STATE ?? `${tmpdir()}/fake-claude.json`, kn
 if (args[0] === 'auth') {
   if (args[1] === 'logout') { known.account = null; writeFileSync(file, JSON.stringify(known)); }
   else if (args[1] === 'login') { known.account = 'baru@example.com'; writeFileSync(file, JSON.stringify(known)); console.log('Login successful.'); }
+  else if (process.env.ANTHROPIC_API_KEY) console.log(JSON.stringify({ loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty' }));
   else if (known.account === null) { console.log(JSON.stringify({ loggedIn: false, authMethod: 'none' })); process.exit(1); }
   else console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: known.account ?? 'tes@example.com', subscriptionType: 'pro' }));
   process.exit();
@@ -20,7 +21,7 @@ if (option('--resume') && !known[session]) { console.error(`No conversation foun
 const levels = ['low', 'medium', 'high', 'xhigh', 'max'], cwd = process.cwd();
 const models = [['default', 'Default (recommended)', 'Opus 5.6 · $4/$20 per Mtok'], ['opus', 'Opus', 'Opus 5.6'], ['fable', 'Fable', 'Fable 5.2 · $8/$40 per Mtok'], ['sonnet', 'Sonnet', 'Sonnet 5.6 · $2/$10 per Mtok'], ['haiku', 'Haiku', 'Haiku 5.5']]
   .map(([value, displayName, description]) => ({ value, displayName, description, supportsEffort: true, supportedEffortLevels: levels }));
-const state = { model: option('--model') ?? 'default', effort: option('--effort') ?? 'default', mode: option('--permission-mode') ?? 'default', cost: 0, folders: args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : [])) };
+const state = { key: Boolean(process.env.ANTHROPIC_API_KEY), model: option('--model') ?? 'default', effort: option('--effort') ?? 'default', mode: option('--permission-mode') ?? 'default', cost: 0, folders: args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : [])) };
 const servers = [{ name: 'example_server', status: 'connected', config: { type: 'stdio', command: 'cmd', args: ['/c', 'x'] }, tools: [{ name: 'read_all', description: 'Reads everything' }] }, { name: 'needs_login', status: 'needs-auth', config: { type: 'http', url: 'https://example.com/mcp' } }];
 
 const send = (m) => process.stdout.write(`${JSON.stringify({ ...m, session_id: session, uuid: randomUUID() })}\n`);

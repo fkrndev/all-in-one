@@ -27,6 +27,24 @@ pub struct Options {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: Option<String>,
+    /// Pakai login langganan pengguna, bukan kunci API yang mungkin ada di lingkungan.
+    pub own_login: bool,
+}
+
+/// Kunci dan token di lingkungan. Claude mendahulukannya di atas login langganan, dan pemakaiannya ditagih terpisah.
+const KEYS: [&str; 3] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"];
+
+/// Variabel lingkungan yang tidak boleh diwarisi Claude. `own_login`: pengguna sudah login dengan langganannya sendiri.
+pub fn unwanted(own_login: bool) -> Vec<String> {
+    let names: Vec<_> = std::env::vars_os().map(|(name, _)| name.to_string_lossy().into_owned()).collect();
+    pick_unwanted(&names, own_login)
+}
+
+fn pick_unwanted(names: &[String], own_login: bool) -> Vec<String> {
+    // Kalau aplikasi ini dibuka dari dalam Claude Code, sesinya tidak boleh dikira bagian dari sesi itu.
+    let inside = names.iter().any(|name| matches!(name.as_str(), "CLAUDECODE" | "CLAUDE_CODE_SESSION_ID" | "CLAUDE_CODE_IN_CLAUDES_TERMINAL"));
+    let foreign = |name: &str| inside && (name == "ANTHROPIC_BASE_URL" || (name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR"));
+    names.iter().filter(|name| foreign(name) || (own_login && KEYS.contains(&name.as_str()))).cloned().collect()
 }
 
 impl Options {
@@ -237,14 +255,8 @@ impl Claude {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        // Kalau aplikasi ini dibuka dari dalam Claude Code, sesinya tidak boleh dikira bagian dari sesi itu.
-        if std::env::var_os("CLAUDECODE").is_some() {
-            for (name, _) in std::env::vars_os() {
-                let name = name.to_string_lossy().into_owned();
-                if name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR" {
-                    command.env_remove(name);
-                }
-            }
+        for name in unwanted(options.own_login) {
+            command.env_remove(name);
         }
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW

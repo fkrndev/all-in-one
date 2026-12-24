@@ -371,7 +371,7 @@ const accounts = new Map();
 let shownAccount = null;
 const readAccount = (agent) => (agent === agents.devin
   ? invoke('devin_info', { kind: 'account' }).then((text) => { const x = parseAccount(text); return { ...x, signedIn: Boolean(x.name || x.email), name: x.name || 'Not signed in' }; })
-  : invoke('claude_account').then((text) => { const x = accountOf(text); return { ...x, name: x.signedIn ? x.email || 'Claude' : 'Not signed in' }; }));
+  : invoke('claude_account').then(accountOf));
 function loadAccount(agent) {
   if (accounts.has(agent.id)) return;
   accounts.set(agent.id, { name: agent.name, plan: '', email: '' });
@@ -391,7 +391,7 @@ function drawAccount(agent) {
 async function signOut(agent) {
   if ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) return guard(() => { throw `Wait until ${agent.name} is done.`; });
   const x = accounts.get(agent.id);
-  if (!await confirmAction(`Sign out of ${agent.name}?`, `${x.email || x.name} is signed out of the ${agent.name} command line on this computer, so other apps and terminals that use it are signed out too. Your sessions stay here.`, 'Sign out')) return;
+  if (!await confirmAction(`Sign out of ${agent.name}?`, `${x.email || x.name} is signed out of the ${agent.name} command line on this computer, so other apps and terminals that use it are signed out too. Your sessions stay here.${x.hasKey && !x.key ? ' After that, Claude uses the API key that is set on this computer, which is billed per use.' : ''}`, 'Sign out')) return;
   signing++;
   guard(async () => {
     await invoke('sign_out', { agent: agent.id });
@@ -409,7 +409,9 @@ async function signIn(agent) {
   for (let i = 0; i < 100 && mine === signing; i++) {
     await new Promise((r) => setTimeout(r, 3000));
     const x = await readAccount(agent).catch(() => null);
-    if (!x?.signedIn || JSON.stringify(x) === before) continue;
+    if (!x?.signedIn || x.key || JSON.stringify(x) === before) continue;
+    // Tepat setelah login, CLI kadang belum tahu email dan paketnya.
+    if (!x.email && i < 95) { i = Math.max(i, 90); continue; }
     accounts.set(agent.id, x);
     shownAccount = null;
     await invoke('restart_agent', { agent: agent.id });
@@ -423,9 +425,9 @@ $('account').onclick = () => {
       const x = accounts.get(agent.id);
       if (!x?.signedIn) return { label: agent.name, detail: x?.name === agent.name ? 'Checking…' : 'Not signed in', note: 'Sign in…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) };
       return { label: agent.name, detail: [x.name, x.plan].filter(Boolean).join(' · '), hint: x.email, sub: () => [
-        { label: 'Switch account…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) },
+        { label: x.key ? 'Sign in with a subscription…' : 'Switch account…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) },
         ...(agent === agents.devin ? [{ label: 'Open account page', run: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) }] : []),
-        { label: 'Sign out', danger: true, run: () => signOut(agent) }] };
+        ...(x.key ? [] : [{ label: 'Sign out', danger: true, run: () => signOut(agent) }])] };
     })]);
 };
 
