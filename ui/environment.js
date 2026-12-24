@@ -11,7 +11,7 @@ const CODE = /\.(m?[jt]sx?|py|rs|c|h|cc|cpp|hpp|cs|go|java|kt|rb|php|lua|luau|sh
 
 const codeMapLabel = ({ on, status }) => (!on ? 'Off' : { ready: 'On', downloading: 'Downloading…', failed: 'Failed' }[status] ?? 'Off');
 
-export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, continues, setContinues, codeMap, openSettings }) {
+export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, continues, setContinues, codeMap, openSettings, plan, openUsage }) {
   let shown = '', connectors = null, git = null, last = null;
   const instructions = new Map(), signIn = new Set(), expanded = { files: false, done: false };
 
@@ -61,7 +61,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     const files = outputs(s), has = instructions.get(notes), changed = git?.files.length, isSaved = saved(s);
     const tasks = [...s.agents.values(), ...s.tasks.values()], running = tasks.filter((t) => t.end === null), done = tasks.filter((t) => t.end !== null).reverse();
     const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
-    const key = JSON.stringify([s.id, s.cwd, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues(), codeMap()]);
+    const key = JSON.stringify([s.id, s.cwd, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues(), codeMap(), plan(s).limits]);
     if (key === shown) return;
     shown = key;
     const parent = s.cwd.replace(/[\\/][^\\/]*$/, '');
@@ -77,6 +77,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
       row('note', 'Instructions', { action: has ? 'Open' : 'Add', title: `${agent.instructions} in this folder`, run: () => guard(async () => { await invoke('open_instructions', { cwd: s.cwd, agent: agent.id }); instructions.delete(notes); draw(last); }) }),
       row('memory', 'Memory', { title: `Notes ${agent.name} reads in every project (global ${agent.instructions})`, run: () => guard(() => invoke('open_memory', { agent: agent.id })) }),
       ...(!agent.extras ? [] : [row('monitor', 'Remote Control', { action: 'Hand off', disabled: s.empty || s.busy, title: 'Move this task to Devin Cloud, where you can follow it from any browser', run: () => handOff(s) })]),
+      row('chart', 'Plan usage', { ...(plan(s).limits.length ? { action: `${Math.max(...plan(s).limits.map((x) => x.percent))}%`, title: plan(s).limits.map((x) => `${x.name}: ${x.percent}% used, ${x.reset}`).join('\n') } : { action: 'Open', title: `How much of your ${agent.name} plan is used` }), run: openUsage }),
       row('map', 'Code map', { action: codeMapLabel(codeMap()), title: 'Helps agents find their way in large projects. They use it when it is worth it', run: openSettings }),
       el('hr'),
       el('button', { className: 'heading', onclick: openConnectors }, 'Connectors', icon('right'), el('small', { className: waiting ? 'warn' : '', textContent: waiting ? `${waiting} to reconnect` : connectors ? `${connectors.filter((c) => c.enabled).length} on` : '' })),

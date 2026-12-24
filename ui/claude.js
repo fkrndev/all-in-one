@@ -15,6 +15,27 @@ export function sessionOf(r) {
   return [{ tokenCostUsd: r.session?.total_cost_usd ?? 0, responseDimensions: Object.entries(uid).map(([name, value]) => ({ uid: name, kind: { type: 'cumulativeMetric', value } })) }];
 }
 
+const KINDS = { session: '5-hour limit', five_hour: '5-hour limit', weekly_all: 'Weekly limit', seven_day: 'Weekly limit', seven_day_opus: 'Weekly Opus limit', seven_day_sonnet: 'Weekly Sonnet limit' };
+
+/** Batas paket dari `get_usage`: { name, percent, resets }. Kosong untuk kunci API. */
+export function limitsOf(r) {
+  return (r.rate_limits?.limits ?? []).filter((x) => typeof x.percent === 'number').map((x) => ({
+    kind: x.kind, name: KINDS[x.kind] ?? `${x.group === 'weekly' ? 'Weekly' : 'Usage'} limit${x.scope?.model?.display_name ? ` · ${x.scope.model.display_name}` : ''}`, percent: x.percent, resets: Date.parse(x.resets_at) || null }));
+}
+
+/** Pembaruan dari kabar yang datang bersama setiap jawaban. */
+export function freshen(limits, info) {
+  const now = Object.entries(info?.unifiedWindows ?? {}).filter(([, x]) => typeof x?.utilization === 'number').map(([kind, x]) => ({ kind, name: KINDS[kind] ?? kind, percent: Math.round(x.utilization * 100), resets: x.resetsAt ? x.resetsAt * 1000 : null }));
+  return [...now, ...limits.filter((x) => !now.some((y) => y.name === x.name))].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Jam saja kalau dalam sehari, selebihnya dengan harinya. */
+export function resetText(at, now = Date.now()) {
+  if (!at) return '';
+  const day = at - now > 20 * 3600_000 ? { weekday: 'short', day: 'numeric', month: 'short' } : {};
+  return `resets ${new Date(at).toLocaleString('en-GB', { ...day, hour: '2-digit', minute: '2-digit' })}`;
+}
+
 const LIMITS = { five_hour: '5-hour', seven_day: 'weekly', seven_day_opus: 'weekly Opus', seven_day_sonnet: 'weekly Sonnet' };
 
 /** Kalimat untuk batas pemakaian yang sudah habis, atau null kalau masih ada. */

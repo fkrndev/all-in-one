@@ -88,8 +88,10 @@ impl Sessions {
         let about = store.about(id)?;
         let choice = |key: &str| about[key].as_str().map(str::to_owned);
         let mut options = Options {
-            id: id.to_owned(),
-            resume: about["started"] == true,
+            id: choice("native").unwrap_or_else(|| id.to_owned()),
+            resume: about["started"] == true && about["fresh"] != true,
+            from: choice("from"),
+            at: choice("at"),
             cwd: choice("cwd").unwrap_or_default().into(),
             folders: folders(&about),
             model: choice("model"),
@@ -98,11 +100,16 @@ impl Sessions {
             own_login,
             extra: crate::code_map::for_claude(app),
         };
-        let claude = match start(app, &store, &options).await {
+        let claude = match start(app, &store, id, &options).await {
             // Pesan pertama yang gagal, misalnya karena belum login, bisa membuat Claude tidak menyimpan sesinya.
-            Err(e) if options.resume && e.contains("No conversation found") => {
+            // Cabangnya ternyata sudah tersimpan oleh percobaan sebelumnya.
+            Err(e) if options.from.is_some() && e.contains("already in use") => {
+                (options.from, options.at, options.resume) = (None, None, true);
+                start(app, &store, id, &options).await?
+            }
+            Err(e) if options.resume && options.from.is_none() && e.contains("No conversation found") => {
                 options.resume = false;
-                start(app, &store, &options).await?
+                start(app, &store, id, &options).await?
             }
             other => other?,
         };
@@ -148,15 +155,94 @@ impl Sessions {
     /// Menampilkan lagi percakapan dari catatan aplikasi, lalu menyiapkan prosesnya.
     pub async fn load(&self, app: &AppHandle, id: &str) -> Answer {
         let store = self.store(app)?;
-        for update in store.read(id)? {
+        for update in self.history(app, id)? {
             let _ = app.emit("update", json!({ "sessionId": format!("{PREFIX}{id}"), "update": update }));
         }
         let claude = self.ensure(app, id).await?;
+        self.tell_steps(app, id);
         Ok(json!({ "configOptions": options(&store.about(id)?, &claude.hello) }))
     }
 
     pub fn history(&self, app: &AppHandle, id: &str) -> Result<Vec<Value>, String> {
-        self.store(app)?.read(id)
+        Ok(rewound(self.store(app)?.read(id)?))
+    }
+
+    /// Pesan yang bisa dibatalkan atau dicabangkan, dalam bentuk yang sama dengan milik Devin.
+    fn tell_steps(&self, app: &AppHandle, id: &str) {
+        let Ok(history) = self.history(app, id) else { return };
+        let steps: Vec<_> = steps(&history).iter().enumerate().map(|(i, step)| json!({ "stepId": step.id, "stepNumber": i + 1, "summary": step.summary })).collect();
+        let _ = app.emit("notice", json!({ "name": "revert/stepsUpdated", "params": { "sessionId": format!("{PREFIX}{id}"), "steps": steps } }));
+    }
+
+    /// `preview`, `execute`, atau `forkFromStep`, dengan jawaban seperti milik Devin.
+    pub async fn revert(&self, app: &AppHandle, id: &str, action: &str, step: &str) -> Answer {
+        let history = self.history(app, id)?;
+        let found = steps(&history).into_iter().find(|s| s.id == step).ok_or("This message cannot be undone.")?;
+        if action == "forkFromStep" {
+            return self.fork(app, id, &history, &found);
+        }
+        let claude = self.ensure(app, id).await?;
+        let rewind = |dry| claude.client.control(json!({ "subtype": "rewind_files", "user_message_id": step, "dry_run": dry }));
+        let plan = rewind(true).await?;
+        // Sesi lama yang dibuat sebelum cadangan file dinyalakan: percakapannya saja yang bisa dibatalkan.
+        let files = plan["filesChanged"].as_array().cloned().unwrap_or_default();
+        if action == "preview" {
+            let mut warnings: Vec<_> = history[found.at..]
+                .iter()
+                .filter(|u| u["sessionUpdate"] == "tool_call" && u["kind"] == "execute")
+                .filter_map(|u| u["rawInput"]["command"].as_str())
+                .map(|command| json!({ "toolName": "exec", "description": command }))
+                .collect();
+            if plan["canRewind"] != true {
+                warnings.push(json!({ "toolName": "Files", "description": plan["error"].as_str().unwrap_or("No file backup for this message") }));
+            }
+            let files: Vec<_> = files.iter().map(|path| json!({ "path": path, "kind": { "type": "restore" } })).collect();
+            return Ok(json!({ "fileActions": files, "irreversibleWarnings": warnings, "conflicts": [] }));
+        }
+        let mut outcomes: Vec<_> = files.iter().map(|path| json!({ "status": "success", "path": path })).collect();
+        if plan["canRewind"] == true {
+            let done = rewind(false).await?;
+            if done["canRewind"] != true {
+                return Err(done["error"].as_str().unwrap_or("The files could not be restored.").to_owned());
+            }
+            if done["skippedLinks"].as_u64().unwrap_or_default() > 0 {
+                outcomes.push(json!({ "status": "skipped", "path": format!("{} file(s)", done["skippedLinks"]), "reason": "could not be restored safely" }));
+            }
+        }
+        // Percakapannya dipotong saat prosesnya dibuka lagi.
+        self.close(id).await;
+        self.store(app)?.append(id, &json!({ "sessionUpdate": "rewind", "to": step }))?;
+        self.change(app, id, |about| match &found.before {
+            Some(leaf) => about["at"] = leaf.clone().into(),
+            // Tidak ada yang tersisa, jadi Claude mulai dari sesi baru di balik catatan yang sama.
+            None => {
+                about["native"] = uuid::Uuid::new_v4().to_string().into();
+                about["fresh"] = true.into();
+                about["at"] = Value::Null;
+                about["from"] = Value::Null;
+            }
+        })?;
+        Ok(json!({ "outcomes": outcomes }))
+    }
+
+    /// Sesi baru yang tahu semuanya sampai jawaban untuk pesan ini.
+    fn fork(&self, app: &AppHandle, id: &str, history: &[Value], step: &Step) -> Answer {
+        let store = self.store(app)?;
+        let end = history[step.at..].iter().position(|u| u["sessionUpdate"] == "turn_end").map(|i| step.at + i).ok_or("Wait until Claude is done.")?;
+        let leaf = history[end]["leaf"].as_str().ok_or("This message cannot be forked.")?;
+        let mut about = store.about(id)?;
+        let new = uuid::Uuid::new_v4().to_string();
+        about["from"] = about["native"].as_str().unwrap_or(id).into();
+        about["at"] = leaf.into();
+        about["native"] = Value::Null;
+        about["fresh"] = false.into();
+        about["title"] = format!("{} (fork)", about["title"].as_str().unwrap_or_default()).into();
+        if about["mode"] == "bypassPermissions" {
+            about["mode"] = DEFAULT.into();
+        }
+        store.append_all(&new, &history[..=end])?;
+        store.describe(&new, about)?;
+        Ok(json!({ "forkedSessionId": format!("{PREFIX}{new}") }))
     }
 
     /// Untuk sesi gabungan: riwayatnya dikembalikan, bukan dikirim ke tampilan.
@@ -166,6 +252,7 @@ impl Sessions {
         }
         let claude = self.ensure(app, id).await?;
         let about = self.store(app)?.about(id)?;
+        self.tell_steps(app, id);
         Ok((self.history(app, id)?, json!({ "configOptions": options(&about, &claude.hello) })))
     }
 
@@ -176,14 +263,25 @@ impl Sessions {
         for block in blocks.iter().filter(|b| b["type"] != "resource_link") {
             store.append(id, &json!({ "sessionUpdate": "user_message_chunk", "content": block, "_meta": { "cognition.ai/clientMessageId": mark } }))?;
         }
-        self.change(app, id, |about| {
+        let about = self.change(app, id, |about| {
             if about["title"].as_str().is_none_or(str::is_empty) {
                 let text = blocks.iter().find_map(|b| b["text"].as_str()).unwrap_or("Attachment");
                 about["title"] = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect::<String>().into();
             }
             about["started"] = true.into();
         })?;
-        let reason = claude.client.prompt(content(blocks)).await.map_err(explain)?;
+        self.tell_steps(app, id);
+        let answer = claude.client.prompt(&mark, content(blocks)).await;
+        self.tell_steps(app, id);
+        let reason = answer.map_err(explain)?;
+        if ["at", "from", "fresh"].iter().any(|key| !about[*key].is_null() && about[*key] != false) {
+            // Potongan atau cabangnya sekarang sudah menjadi percakapan yang tersimpan.
+            self.change(app, id, |about| {
+                about["at"] = Value::Null;
+                about["from"] = Value::Null;
+                about["fresh"] = false.into();
+            })?;
+        }
         Ok(json!({ "stopReason": reason }))
     }
 
@@ -276,10 +374,51 @@ pub enum Reply {
     Question(Value),
 }
 
-async fn start(app: &AppHandle, store: &Store, options: &Options) -> Result<Claude, String> {
-    let session = format!("{PREFIX}{}", options.id);
+/// Catatan tidak pernah ditimpa: yang dibatalkan hanya ditandai, lalu dilewati saat dibaca.
+fn rewound(updates: Vec<Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::with_capacity(updates.len());
+    for update in updates {
+        if update["sessionUpdate"] != "rewind" {
+            out.push(update);
+        } else if let Some(at) = out.iter().position(|u| mark(u).is_some_and(|id| update["to"] == id)) {
+            out.truncate(at);
+        }
+    }
+    out
+}
+
+/// ID pesan pengguna.
+fn mark(update: &Value) -> Option<&str> {
+    update["_meta"]["cognition.ai/clientMessageId"].as_str().filter(|_| update["sessionUpdate"] == "user_message_chunk")
+}
+
+struct Step {
+    id: String,
+    summary: String,
+    /// Letaknya di catatan, dan pesan terakhir Claude sebelum pesan ini.
+    at: usize,
+    before: Option<String>,
+}
+
+/// Pesan yang memulai giliran. Pesan susulan di tengah giliran tidak punya titik potong sendiri.
+fn steps(history: &[Value]) -> Vec<Step> {
+    let (mut out, mut idle, mut leaf) = (Vec::<Step>::new(), true, None);
+    for (at, update) in history.iter().enumerate() {
+        if update["sessionUpdate"] == "turn_end" {
+            idle = true;
+            leaf = update["leaf"].as_str().map(str::to_owned).or(leaf);
+        } else if let Some(id) = mark(update).filter(|_| std::mem::take(&mut idle)) {
+            let summary = update["content"]["text"].as_str().unwrap_or("Attachment").chars().take(120).collect();
+            out.push(Step { id: id.to_owned(), summary, at, before: leaf.clone() });
+        }
+    }
+    out
+}
+
+async fn start(app: &AppHandle, store: &Store, id: &str, options: &Options) -> Result<Claude, String> {
+    let session = format!("{PREFIX}{id}");
     let (events, records) = (app.clone(), store.clone());
-    let (label, id) = (session.clone(), options.id.clone());
+    let (label, id) = (session.clone(), id.to_owned());
     let on_event = move |event| {
         let _ = match event {
             Event::Update(params) => events.emit("update", params),
@@ -386,6 +525,19 @@ fn options(about: &Value, hello: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undone_messages_disappear_and_later_ones_know_where_to_continue() {
+        let said = |id: &str, text: &str| json!({ "sessionUpdate": "user_message_chunk", "content": { "type": "text", "text": text }, "_meta": { "cognition.ai/clientMessageId": id } });
+        let end = |leaf: &str| json!({ "sessionUpdate": "turn_end", "leaf": leaf });
+        let mut log = vec![said("a", "satu"), said("a", "lampiran"), end("l1"), said("b", "dua"), said("c", "susulan"), end("l2"), said("d", "tiga"), end("l3")];
+        let found: Vec<_> = steps(&log).into_iter().map(|s| (s.id, s.summary, s.at, s.before)).collect();
+        assert_eq!(found, [("a".into(), "satu".into(), 0, None), ("b".into(), "dua".into(), 3, Some("l1".to_owned())), ("d".into(), "tiga".into(), 6, Some("l2".to_owned()))]);
+        log.extend([json!({ "sessionUpdate": "rewind", "to": "b" }), said("e", "ulang"), end("l4")]);
+        let log = rewound(log);
+        assert_eq!(steps(&log).last().map(|s| (s.id.as_str(), s.before.as_deref())), Some(("e", Some("l1"))));
+        assert_eq!(log.len(), 5);
+    }
 
     #[test]
     fn files_are_named_by_their_real_path() {

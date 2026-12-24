@@ -159,7 +159,7 @@ fn connect() -> (Client, Fake) {
 #[tokio::test]
 async fn controls_and_prompts_get_their_own_answers() {
     let (client, mut fake) = connect();
-    let (mode, turn, ()) = tokio::join!(client.control(json!({ "subtype": "set_model" })), client.prompt("hi".into()), async {
+    let (mode, turn, ()) = tokio::join!(client.control(json!({ "subtype": "set_model" })), client.prompt("m1", "hi".into()), async {
         let (a, b) = (fake.read().await, fake.read().await);
         assert_eq!((&a["type"], &b["message"]["content"]), (&json!("control_request"), &json!("hi")));
         fake.write(json!({ "type": "result", "subtype": "success" })).await;
@@ -171,7 +171,7 @@ async fn controls_and_prompts_get_their_own_answers() {
 #[tokio::test]
 async fn a_dead_process_fails_everything_waiting() {
     let (client, mut fake) = connect();
-    let (turn, ()) = tokio::join!(client.prompt("hi".into()), async {
+    let (turn, ()) = tokio::join!(client.prompt("m2", "hi".into()), async {
         fake.read().await;
         drop(fake);
     });
@@ -216,4 +216,15 @@ fn a_subscription_login_wins_over_keys_in_the_environment() {
     assert!(pick_unwanted(&all, false).is_empty());
     let inside = names(&["CLAUDE_CODE_IN_CLAUDES_TERMINAL", "CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"]);
     assert_eq!(pick_unwanted(&inside, false), names(&["CLAUDE_CODE_IN_CLAUDES_TERMINAL", "ANTHROPIC_BASE_URL"]));
+}
+
+#[test]
+fn continuing_from_a_point_and_forking_use_the_official_flags() {
+    let list = |options: &Options| options.arguments().iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
+    let back = list(&Options { id: "s".into(), resume: true, at: Some("leaf".into()), ..Options::default() });
+    assert!(back.contains("--resume s --resume-session-at leaf") && !back.contains("--fork-session"), "{back}");
+    let fork = list(&Options { id: "n".into(), from: Some("s".into()), at: Some("leaf".into()), ..Options::default() });
+    assert!(fork.contains("--resume s --resume-session-at leaf --session-id n --fork-session"), "{fork}");
+    // Tidak ada yang bisa dipotong di sesi baru.
+    assert!(!list(&Options { id: "s".into(), at: Some("leaf".into()), ..Options::default() }).contains("--resume"));
 }

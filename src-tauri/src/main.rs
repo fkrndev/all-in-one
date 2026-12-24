@@ -207,6 +207,15 @@ async fn claude_control(app: AppHandle, claude: State<'_, Sessions>, session: St
     claude.control(&app, id, request).await
 }
 
+/// Membatalkan pesan atau membuat cabang dari sana.
+#[tauri::command]
+async fn claude_revert(app: AppHandle, claude: State<'_, Sessions>, session: String, action: String, step: String) -> Answer {
+    if !["preview", "execute", "forkFromStep"].contains(&action.as_str()) {
+        return Err(format!("Unknown: {action}"));
+    }
+    claude.revert(&app, own(&session).ok_or("Not a Claude session")?, &action, &step).await
+}
+
 #[tauri::command]
 async fn claude_folders(app: AppHandle, claude: State<'_, Sessions>, session: String, folders: Vec<String>) -> Result<(), String> {
     claude.set_folders(&app, own(&session).ok_or("Not a Claude session")?, folders).await
@@ -403,7 +412,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_folders, claude_mode_changed,
+            code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, sign_in_connector, kill_task,

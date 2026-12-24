@@ -16,7 +16,7 @@ import { ownerOf, trackAgent } from './subagents.js';
 import { sideChat } from './sidechat.js';
 import { usageView, isReport } from './usage.js';
 import { agents, agentOf, otherThan, outOfQuota } from './agents.js';
-import { contextOf, sessionOf, limitText, connectorsOf, accountOf } from './claude.js';
+import { contextOf, sessionOf, limitsOf, freshen, resetText, limitText, connectorsOf, accountOf } from './claude.js';
 import { alarm, asksUser } from './alarm.js';
 import { dictation } from './dictation.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
@@ -50,6 +50,20 @@ const chosen = () => agents[store.get('agent', 'devin')] ?? agents.devin;
 
 /** Peta kode untuk agent: { on, status, error }. */
 let codeMap = { on: true, status: 'missing' }, paintCodeMap = () => {};
+/** Batas paket Claude, sama untuk semua sesinya. */
+let limits = [], warned = null;
+/** Devin hanya menampilkan sisa kuotanya di terminalnya sendiri dan di situsnya. */
+function plan(s) {
+  if (s && agentOf(s) === agents.claude) return { limits: limits.map((x) => ({ ...x, reset: resetText(x.resets) })), link: limits.length ? null : { text: 'Plan limits appear after Claude answers.', label: '', url: '' } };
+  return { limits: [], link: { text: 'Devin shows your remaining quota on its website:', label: 'open usage', url: 'https://app.devin.ai/settings/usage' } };
+}
+/** Mengingatkan sekali per periode sebelum kuotanya benar-benar habis. */
+function setLimits(s, next) {
+  limits = next;
+  const tight = limits.find((x) => x.percent >= 90 && x.percent < 100), key = tight && `${tight.name}|${tight.resets}`;
+  if (tight && s && warned !== key) { warned = key; talk.offer(s, `Claude has used ${tight.percent}% of its ${tight.name}. It ${resetText(tight.resets)}.`, 'Switch to Devin', () => switchAgent(s, agents.devin)); }
+  refresh();
+}
 let focused = true;
 const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
@@ -60,8 +74,8 @@ const present = () => focused && Date.now() - touched < AWAY;
 const bell = alarm({ setting: preference, present, failed: (error) => guard(() => { throw error; }) });
 // Perintah yang dijalankan aplikasi ini sendiri, bukan dikirim sebagai pesan.
 const LOCAL = [
-  { name: 'btw', extra: true, description: 'Ask a side question without interrupting the work' }, { name: 'fork', extra: true, description: 'Continue from here in a new session' },
-  { name: 'revert', extra: true, description: 'Undo a message, its file changes and everything after it' }, { name: 'usage', description: 'Show context and token usage' },
+  { name: 'btw', extra: true, description: 'Ask a side question without interrupting the work' }, { name: 'fork', description: 'Continue from here in a new session' },
+  { name: 'revert', description: 'Undo a message, its file changes and everything after it' }, { name: 'usage', description: 'Show context and token usage' },
   { name: 'add-dir', description: 'Let the agent work in another folder too' },
 ];
 const box = composer({
@@ -81,10 +95,10 @@ const mic = dictation({
 const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, create: startIn, rename, remove: confirmRemove });
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
-  continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, codeMap: () => codeMap, openSettings: () => openSettings(),
+  continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
   saved: (s) => same(s, startOptions(s.cwd, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.cwd, agentOf(s))]: keepable(s) }), handOff, kill,
 });
-const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1 });
+const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1, plan });
 const sidePage = sideChat({ talk, view: subview, send: (s, text) => invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true }) });
 const changes = changesPanel({ panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, found: (git) => { env.setGit(git); env.draw(current); } });
 const dock = sidePanel({
@@ -299,6 +313,7 @@ async function select(s, remember = true) {
   side.reveal(s.cwd);
   show(s);
   if (!s.ready) await guard(() => prepare(s), () => select(s));
+  if (s.ready && agentOf(s) === agents.claude && !limits.length) invoke('claude_control', { session: s.id, request: { subtype: 'get_usage' } }).then((r) => setLimits(null, limitsOf(r))).catch(() => {});
   scroll.scrollTop = scroll.scrollHeight;
   refresh();
 }
@@ -756,7 +771,10 @@ function settled(s) { if (s.link?.pending) throw `Send ${agentOf(s).name} a mess
 
 // ---- Kemampuan khusus Devin ----
 
-function extra(s, name, params = {}) { return invoke('devin_extra', { session: s.id, name, params }); }
+function extra(s, name, params = {}) {
+  if (!agentOf(s).extras) return invoke('claude_revert', { session: s.id, action: name.replace('revert/', ''), step: params.stepId });
+  return invoke('devin_extra', { session: s.id, name, params });
+}
 
 /** Wadah percakapan kecil yang digambar dengan modul yang sama: isi subagent dan obrolan samping. */
 function subview(cwd) {
@@ -803,7 +821,9 @@ async function report1(s, name) {
   if (agentOf(s).extras) return quiet(s, name);
   const get = (subtype) => invoke('claude_control', { session: s.id, request: { subtype } });
   if (name === '/context') return { text: '', meta: { 'cognition.ai/contextUsage': contextOf(await get('get_context_usage')) } };
-  return { text: '', meta: { 'cognition.ai/sessionStats': { requests: sessionOf(await get('get_usage')) } } };
+  const usage = await get('get_usage');
+  setLimits(null, limitsOf(usage));
+  return { text: '', meta: { 'cognition.ai/sessionStats': { requests: sessionOf(usage) } } };
 }
 
 /** Status langsung dari Devin kalau sudah tersambung; sebelum itu dari perintah CLI-nya. */
@@ -999,7 +1019,7 @@ function claudeNotice(s, name, params) {
   if (name === 'context') s.usage = { used: params.used, size: s.window ?? 0 };
   if (name === 'cost') { s.window = params.window ?? s.window; if (s.usage) s.usage.size = s.window ?? 0; }
   if (name === 'mode' && s.options.find((o) => o.id === 'mode')?.currentValue !== params.mode) invoke('claude_mode_changed', { session: s.id, mode: params.mode });
-  if (name === 'rate_limit') { const text = limitText(params); if (text && s.limit !== text) talk.note(s, text, 'error'); s.limit = text; }
+  if (name === 'rate_limit') { setLimits(s, freshen(limits, params)); const text = limitText(params); if (text && s.limit !== text) talk.note(s, text, 'error'); s.limit = text; }
   if (name === 'ask_canceled') s.asks.get(params.id)?.(null);
   if (name === 'compacted') talk.note(s, 'The conversation was summarized to free up context.');
   if (name === 'retry') talk.doing(s, `Trying again (${params.attempt} of ${params.max})`);

@@ -29,6 +29,10 @@ pub struct Options {
     pub mode: Option<String>,
     /// Pakai login langganan pengguna, bukan kunci API yang mungkin ada di lingkungan.
     pub own_login: bool,
+    /// Cabangkan dari sesi ini; `id` menjadi ID cabangnya.
+    pub from: Option<String>,
+    /// Lanjutkan hanya sampai pesan ini; yang sesudahnya dilupakan.
+    pub at: Option<String>,
     /// Argumen CLI tambahan dari aplikasi.
     pub extra: Vec<OsString>,
 }
@@ -62,7 +66,18 @@ impl Options {
         .map(OsString::from)
         .to_vec();
         let mut pair = |flag: &str, value: &str| args.extend([flag.into(), value.into()]);
-        pair(if self.resume { "--resume" } else { "--session-id" }, &self.id);
+        match &self.from {
+            Some(from) => pair("--resume", from),
+            None => pair(if self.resume { "--resume" } else { "--session-id" }, &self.id),
+        }
+        if let Some(at) = self.at.as_ref().filter(|_| self.resume || self.from.is_some()) {
+            pair("--resume-session-at", at);
+        }
+        if self.from.is_some() {
+            pair("--session-id", &self.id);
+            args.push("--fork-session".into());
+        }
+        let mut pair = |flag: &str, value: &str| args.extend([flag.into(), value.into()]);
         for (flag, value) in [("--model", &self.model), ("--effort", &self.effort), ("--permission-mode", &self.mode)] {
             if let Some(value) = value.as_deref().filter(|v| !v.is_empty() && *v != "default") {
                 pair(flag, value);
@@ -200,7 +215,8 @@ impl Client {
     }
 
     /// Mengirim pesan dan menunggu gilirannya selesai. Pesan di tengah giliran ikut selesai bersamanya.
-    pub async fn prompt(&self, content: Value) -> Result<String, String> {
+    /// `id` menjadi UUID pesannya, dipakai lagi untuk membatalkannya.
+    pub async fn prompt(&self, id: &str, content: Value) -> Result<String, String> {
         let (tx, rx) = oneshot::channel();
         {
             let mut state = self.state.lock().unwrap();
@@ -209,7 +225,7 @@ impl Client {
             }
             state.turns.push(tx);
         }
-        self.send(json!({ "type": "user", "session_id": "", "parent_tool_use_id": null, "message": { "role": "user", "content": content } }));
+        self.send(json!({ "type": "user", "uuid": id, "session_id": "", "parent_tool_use_id": null, "message": { "role": "user", "content": content } }));
         rx.await.unwrap_or_else(|_| Err(GONE.into()))
     }
 
@@ -261,6 +277,8 @@ impl Claude {
         for name in unwanted(options.own_login) {
             command.env_remove(name);
         }
+        // Menyimpan isi file sebelum diubah, supaya satu pesan bisa dibatalkan beserta perubahannya.
+        command.env("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "1");
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = command.spawn().map_err(|e| format!("Could not start Claude Code ({}): {e}", program.display()))?;

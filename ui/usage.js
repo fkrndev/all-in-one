@@ -22,7 +22,7 @@ export function totals(requests) {
   return sum;
 }
 
-export function usageView({ ask }) {
+export function usageView({ ask, plan }) {
   const node = el('div', { className: 'usage-view' });
   let turn = 0;
 
@@ -45,15 +45,26 @@ export function usageView({ ask }) {
     return [row('Turns', String(t.turns)), row('Input tokens', short(t.input)), row('Cached input tokens', short(t.cached)), row('Output tokens', short(t.output)), row('Cost', t.cost ? `$${t.cost.toFixed(t.cost < 0.1 ? 4 : 2)}` : 'Free')];
   }
 
+  /** Sisa kuota paket, di atas pemakaian sesi. */
+  function quota(s) {
+    const { limits, link } = plan(s);
+    return [el('h2', { textContent: 'Plan' }), ...limits.flatMap((x) => {
+      const bar = el('div', { className: `quota ${x.percent >= 90 ? 'full' : x.percent >= 75 ? 'high' : ''}` }, el('i'));
+      bar.firstChild.style.width = `${Math.min(100, x.percent)}%`;
+      return [el('div', { className: 'usage-row' }, el('span', { textContent: x.name }), el('small', { textContent: `${x.percent}% used · ${x.reset}` })), bar];
+    }), ...(link ? [el('p', {}, `${link.text} `, el('a', { href: link.url, textContent: link.label }))] : [])];
+  }
+
   async function load(s) {
     const mine = ++turn;
     if (!s) return;
     if (s.busy || !s.ready) { if (!node.firstChild) node.replaceChildren(el('p', { className: 'note', textContent: 'Usage is available when the agent is not working.' })); return; }
     try {
       const used = await ask(s, '/context'), stats = await ask(s, '/session-stats');
+      const top = quota(s);
       if (mine !== turn) return;
       const c = used.meta['cognition.ai/contextUsage'], requests = stats.meta['cognition.ai/sessionStats']?.requests;
-      node.replaceChildren(...(c ? context(c) : [el('p', { className: 'note', textContent: used.text })]), el('h2', { textContent: 'This session' }), ...(requests?.length ? session(requests) : [el('div', { className: 'agent' }, ...markdown(stats.text))]));
+      node.replaceChildren(...top, ...(c ? context(c) : [el('p', { className: 'note', textContent: used.text })]), el('h2', { textContent: 'This session' }), ...(requests?.length ? session(requests) : [el('div', { className: 'agent' }, ...markdown(stats.text))]));
     } catch (error) { if (mine === turn) node.replaceChildren(el('p', { className: 'note error', textContent: String(error) })); }
   }
   return { node, refresh };

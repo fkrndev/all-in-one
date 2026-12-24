@@ -36,6 +36,8 @@ pub struct Translator {
     /// Tugas latar: ID tugas ke ID `tool_use`-nya, dan apakah itu subagent.
     tasks: HashMap<String, (String, bool)>,
     todos: Vec<(String, Value)>,
+    /// Pesan terakhir percakapan utama: titik untuk melanjutkan kalau yang sesudahnya dibatalkan.
+    leaf: Value,
     running: bool,
     pub interrupted: bool,
 }
@@ -68,6 +70,9 @@ impl Translator {
 
     pub fn feed(&mut self, message: Value) -> Vec<Out> {
         let mut out = Vec::new();
+        if matches!(message["type"].as_str(), Some("assistant" | "user")) && message["parent_tool_use_id"].is_null() && message["uuid"].is_string() {
+            self.leaf = message["uuid"].clone();
+        }
         match message["type"].as_str().unwrap_or_default() {
             "stream_event" => self.stream(&message, &mut out),
             "assistant" => self.assistant(&message, &mut out),
@@ -321,6 +326,7 @@ impl Translator {
         self.running = false;
         self.streamed.clear();
         let stopped = std::mem::take(&mut self.interrupted);
+        out.push(Out::Record(json!({ "sessionUpdate": "turn_end", "leaf": self.leaf })));
         out.push(self.notice("turn", json!({ "running": false })));
         let failed = message["is_error"] == true || message["subtype"] != "success";
         out.push(Out::Done(if stopped {

@@ -1,6 +1,6 @@
 // Claude Code tiruan untuk mencoba aplikasi tanpa memakai kuota. Bentuk pesannya mengikuti definisi resmi
 // `@anthropic-ai/claude-agent-sdk` 0.3.357. Jalankan lewat `AIO_CLAUDE=...\tests\fake-claude.cmd`.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -15,21 +15,26 @@ if (args[0] === 'auth') {
   else console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: known.account ?? 'tes@example.com', subscriptionType: 'pro' }));
   process.exit();
 }
-const session = option('--resume') ?? option('--session-id');
-if (option('--resume') && !known[session]) { console.error(`No conversation found with session ID: ${session}`); process.exit(1); }
+const forked = args.includes('--fork-session'), session = forked ? option('--session-id') : option('--resume') ?? option('--session-id');
+if (option('--resume') && !known[option('--resume')]) { console.error(`No conversation found with session ID: ${session}`); process.exit(1); }
 
 const levels = ['low', 'medium', 'high', 'xhigh', 'max'], cwd = process.cwd();
 const models = [['default', 'Default (recommended)', 'Opus 5.6 · $4/$20 per Mtok'], ['opus', 'Opus', 'Opus 5.6'], ['fable', 'Fable', 'Fable 5.2 · $8/$40 per Mtok'], ['sonnet', 'Sonnet', 'Sonnet 5.6 · $2/$10 per Mtok'], ['haiku', 'Haiku', 'Haiku 5.5']]
   .map(([value, displayName, description]) => ({ value, displayName, description, supportsEffort: true, supportedEffortLevels: levels }));
 const config = option('--mcp-config') ? JSON.parse(readFileSync(option('--mcp-config'), 'utf8')).mcpServers : {};
+// Seperti yang asli: ingatan percakapan dipotong di `--resume-session-at`, dan isi file dicadangkan per pesan.
+const past = known[option('--resume')] ?? {}, cut = (past.turns ?? []).findIndex((x) => x.leaf === option('--resume-session-at'));
+const memory = { turns: (past.turns ?? []).slice(0, option('--resume-session-at') ? cut + 1 : undefined), backups: past.backups ?? {} };
 const state = { map: Object.keys(config).join(), allowed: (option('--allowedTools') ?? '').split(',').filter(Boolean).length, key: Boolean(process.env.ANTHROPIC_API_KEY), model: option('--model') ?? 'default', effort: option('--effort') ?? 'default', mode: option('--permission-mode') ?? 'default', cost: 0, folders: args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : [])) };
 const servers = [{ name: 'example_server', status: 'connected', config: { type: 'stdio', command: 'cmd', args: ['/c', 'x'] }, tools: [{ name: 'read_all', description: 'Reads everything' }] }, { name: 'needs_login', status: 'needs-auth', config: { type: 'http', url: 'https://example.com/mcp' } }];
 
-const send = (m) => process.stdout.write(`${JSON.stringify({ ...m, session_id: session, uuid: randomUUID() })}\n`);
+let leaf = null, message = null;
+const send = (m) => { const uuid = randomUUID(); if ((m.type === 'assistant' || m.type === 'user') && !m.parent_tool_use_id) leaf = uuid; process.stdout.write(`${JSON.stringify({ ...m, session_id: session, uuid })}\n`); };
+const keep = (path) => { const b = (memory.backups[message] ??= {}); if (!(path in b)) b[path] = existsSync(path) ? readFileSync(path, 'utf8') : null; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const waiting = new Map();
 const request = (body) => new Promise((resolve) => { const id = randomUUID(); waiting.set(id, resolve); process.stdout.write(`${JSON.stringify({ type: 'control_request', request_id: id, request: body })}\n`); });
-let turn = null, shownNote = '';
+let turn = null, shownNote = '', said = '';
 
 const usage = { input_tokens: 3000, cache_read_input_tokens: 20000, cache_creation_input_tokens: 0, output_tokens: 100 };
 const assistant = (content, parent = null, id = randomUUID()) => send({ type: 'assistant', parent_tool_use_id: parent, message: { id, role: 'assistant', content, usage } });
@@ -58,11 +63,13 @@ async function use(name, input, { ask = false, parent = null, done = () => ['ok'
   return input;
 }
 
-const end = (more = {}) => { state.cost += 0.0123; send({ type: 'result', subtype: 'success', is_error: false, result: '', stop_reason: 'end_turn', total_cost_usd: state.cost, queued_turn_count: 0, modelUsage: { [state.model]: { inputTokens: 3000, outputTokens: 100, cacheReadInputTokens: 20000, cacheCreationInputTokens: 0, contextWindow: 1000000 } }, ...more }); };
+const end = (more = {}) => { memory.turns.push({ leaf, text: said }); known[session] = memory; writeFileSync(file, JSON.stringify(known)); state.cost += 0.0123; send({ type: 'result', subtype: 'success', is_error: false, result: '', stop_reason: 'end_turn', total_cost_usd: state.cost, queued_turn_count: 0, modelUsage: { [state.model]: { inputTokens: 3000, outputTokens: 100, cacheReadInputTokens: 20000, cacheCreationInputTokens: 0, contextWindow: 1000000 } }, ...more }); };
 
 async function answer(text) {
-  known[session] = true; writeFileSync(file, JSON.stringify(known));
+  known[session] = memory; writeFileSync(file, JSON.stringify(known));
+  if (text.includes('MEMORY')) shownNote += ` Memory: ${memory.turns.map((x) => x.text).join(',') || 'empty'}.`;
   if (text.includes('LOGIN')) return end({ is_error: true, result: 'Not logged in · Please run /login' });
+  if (text.includes('NEARLY')) send({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.92, resetsAt: Math.floor(Date.now() / 1000) + 3600 } } } });
   if (text.includes('LIMIT')) {
     send({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.floor(Date.now() / 1000) + 3600 } });
     return end({ is_error: true, result: "You've hit your session limit" });
@@ -70,8 +77,8 @@ async function answer(text) {
   if (text.includes('WORK')) {
     const path = `${cwd}\\src\\app.js`, before = readFileSync(path, 'utf8'), after = before.replace('a = 1;', 'a = 10;');
     await use('TodoWrite', { todos: [{ content: 'Edit app.js', status: 'in_progress', activeForm: 'Editing' }, { content: 'Run ping', status: 'pending', activeForm: 'Running' }] });
-    await use('Edit', { file_path: path, old_string: 'a = 1;', new_string: 'a = 10;' }, { done: () => { writeFileSync(path, after); return ['updated', { originalFile: before }]; } });
-    await use('Write', { file_path: `${cwd}\\src\\new.txt`, content: 'one line\n' }, { done: () => { writeFileSync(`${cwd}\\src\\new.txt`, 'one line\n'); return ['created', { type: 'create', originalFile: null }]; } });
+    await use('Edit', { file_path: path, old_string: 'a = 1;', new_string: 'a = 10;' }, { done: () => { keep(path); writeFileSync(path, after); return ['updated', { originalFile: before }]; } });
+    await use('Write', { file_path: `${cwd}\\src\\new.txt`, content: 'one line\n' }, { done: () => { keep(`${cwd}\\src\\new.txt`); writeFileSync(`${cwd}\\src\\new.txt`, 'one line\n'); return ['created', { type: 'create', originalFile: null }]; } });
     await use('Bash', { command: 'ping -n 5 127.0.0.1', description: 'Ping' }, { ask: true, done: (i) => [`ran ${i.command}`, {}] });
     await use('TodoWrite', { todos: [{ content: 'Edit app.js', status: 'completed', activeForm: 'x' }, { content: 'Run ping', status: 'completed', activeForm: 'x' }] });
   }
@@ -112,10 +119,16 @@ const controls = {
   apply_flag_settings: ({ settings }) => { state.effort = settings.effortLevel ?? 'default'; },
   interrupt: () => { if (turn) turn.stopped = true; for (const [id, resolve] of waiting) { waiting.delete(id); resolve({ behavior: 'deny', message: 'stopped', interrupt: true }); } return { still_queued: [] }; },
   get_context_usage: () => ({ model: 'claude-opus-5-6', totalTokens: 26675, maxTokens: 1000000, categories: [{ name: 'System prompt', tokens: 2669, kind: 'used' }, { name: 'Messages', tokens: 1188, kind: 'used' }, { name: 'Free space', tokens: 940325, kind: 'free' }] }),
-  get_usage: () => ({ session: { total_cost_usd: state.cost, model_usage: { [state.model]: { inputTokens: 3000, outputTokens: 860, cacheReadInputTokens: 20000, cacheCreationInputTokens: 0 } } } }),
+  get_usage: () => ({ rate_limits: { limits: [{ kind: 'session', group: 'session', percent: 23, resets_at: new Date(Date.now() + 7200_000).toISOString() }, { kind: 'weekly_all', group: 'weekly', percent: 41, resets_at: new Date(Date.now() + 4 * 86400_000).toISOString() }] }, session: { total_cost_usd: state.cost, model_usage: { [state.model]: { inputTokens: 3000, outputTokens: 860, cacheReadInputTokens: 20000, cacheCreationInputTokens: 0 } } } }),
   mcp_status: () => ({ mcpServers: servers }),
   mcp_toggle: ({ serverName, enabled }) => { servers.find((x) => x.name === serverName).status = enabled ? 'connected' : 'disabled'; },
   mcp_reconnect: ({ serverName }) => { servers.find((x) => x.name === serverName).status = 'connected'; },
+  rewind_files: ({ user_message_id, dry_run }) => {
+    const at = Object.keys(memory.backups).indexOf(user_message_id), files = {};
+    if (at >= 0) for (const b of Object.values(memory.backups).slice(at).reverse()) Object.assign(files, b);
+    if (!dry_run) for (const [path, text] of Object.entries(files)) if (text === null) rmSync(path, { force: true }); else writeFileSync(path, text);
+    return { canRewind: true, filesChanged: Object.keys(files), insertions: 0, deletions: 0 };
+  },
   rename_session: () => {}, stop_task: () => {},
 };
 
@@ -134,6 +147,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   const seen = plain.includes('STATE') ? `${plain} ${JSON.stringify(state)}` : plain;
   if (turn) { turn.extra = true; await say(`also: ${text}`); return; }
   turn = { stopped: false };
+  message = m.uuid; said = plain.split(' ')[0];
   await answer(seen);
   turn = null;
 }).on('close', () => process.exit());
