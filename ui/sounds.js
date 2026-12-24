@@ -1,5 +1,5 @@
-// Suara alarm. Berkasnya dari Pixabay dan tidak ikut di repo, karena lisensinya melarang membagikan berkas
-// suara apa adanya. Kalau berkasnya tidak ada, Duet memainkan nada buatan sendiri di bagian bawah berkas ini.
+// Suara alarm dari Pixabay; kreditnya ada di sounds/CREDITS.md. Kalau berkasnya tidak bisa dimuat, Duet
+// memainkan nada buatan sendiri di bagian bawah berkas ini.
 const PAGE = 'https://pixabay.com/sound-effects/';
 
 /** `urgent` berulang sampai Duet dibuka, `done` sekali saja. Yang pertama adalah bawaan. */

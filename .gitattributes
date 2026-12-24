@@ -3,3 +3,4 @@
 *.png binary
 *.ico binary
 ui/vendor/* linguist-vendored
+*.mp3 binary

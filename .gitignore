@@ -1,4 +1,2 @@
 target/
 src-tauri/gen/
-# Dari Pixabay; lisensinya melarang membagikan berkas suara apa adanya.
-ui/sounds/*.mp3

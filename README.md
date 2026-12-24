@@ -31,9 +31,8 @@ Lokasi Devin yang lain bisa diatur lewat `DUET_DEVIN`.
 
 ## Suara
 
-Suara alarm berasal dari [Pixabay](https://pixabay.com/sound-effects/). Lisensinya membolehkan pemakaian di dalam aplikasi, tapi
-melarang membagikan berkasnya apa adanya, jadi berkasnya tidak ada di repo ini. Tanpa berkas itu, Duet memakai nada buatan sendiri.
-Untuk memakainya, unduh dari halaman yang tercantum di `ui/sounds.js` lalu simpan sebagai `ui/sounds/<id>.mp3`.
+Suara alarm berasal dari [Pixabay](https://pixabay.com/sound-effects/). Pembuat dan ketentuannya ada di
+[ui/sounds/CREDITS.md](ui/sounds/CREDITS.md); suara itu tidak ikut lisensi kode di repo ini.
 
 ## Isi
 
