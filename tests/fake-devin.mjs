@@ -1,4 +1,4 @@
-// Devin tiruan untuk mencoba Duet tanpa memakai kuota. Jalankan lewat `DUET_DEVIN=...\tests\fake-devin.cmd`.
+// Devin tiruan untuk mencoba All in One Code tanpa memakai kuota. Jalankan lewat `AIO_DEVIN=...\tests\fake-devin.cmd`.
 // Sesi disimpan di file FAKE_DEVIN_STATE supaya bertahan saat prosesnya dimatikan.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 
 const args = process.argv.slice(2).join(' ');
-if (args === 'auth status') { console.log('User:\n  Name:              Tes Duet\n  Email:             tes@example.com\n\nAccount:\n  Tier:              Devin Pro'); process.exit(); }
+if (args === 'auth status') { console.log('User:\n  Name:              Tes Akun\n  Email:             tes@example.com\n\nAccount:\n  Tier:              Devin Pro'); process.exit(); }
 if (args === 'mcp login example_server') { console.log('Logged in.'); process.exit(); }
 if (args === 'mcp list') { console.log('Configured MCP servers\n\n  • example_server\n    Command: cmd.exe\n\n  ✗ chrome-devtools  (disabled)\n    Command: npx x'); process.exit(); }
 if (args === 'skills list') { console.log('Skills  1 available\n\n  /pdf                        user, model  Work with PDF files'); process.exit(); }

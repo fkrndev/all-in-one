@@ -41,7 +41,7 @@ const folder = () => current?.cwd ?? store.get('folder', null);
 let focused = true;
 const talk = chat({ scroll, isCurrent: (s) => s === current, watched: (s) => s === current && present(), answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
-// Duet yang terbuka tapi tidak disentuh selama ini dianggap ditinggal pergi.
+// All in One Code yang terbuka tapi tidak disentuh selama ini dianggap ditinggal pergi.
 const AWAY = 60_000;
 let touched = Date.now();
 const present = () => focused && Date.now() - touched < AWAY;
@@ -290,7 +290,7 @@ function refresh() {
 
 function draw() {
   const s = current;
-  $('title').textContent = s ? s.title || 'New session' : 'Duet';
+  $('title').textContent = s ? s.title || 'New session' : 'All in One Code';
   $('title-menu').hidden = $('share').disabled = !s || s.empty;
   $('share').disabled = !s || s.empty;
   $('back').disabled = reachable(-1) < 0;
@@ -431,7 +431,7 @@ async function submit(queue = false) {
   }
 }
 
-// Sesudah sebanyak ini giliran otomatis tanpa pesan pengguna, Duet berhenti supaya tidak berputar tanpa akhir.
+// Sesudah sebanyak ini giliran otomatis tanpa pesan pengguna, All in One Code berhenti supaya tidak berputar tanpa akhir.
 const AUTO_LIMIT = 10;
 function continues() { return store.get('auto-continue', true); }
 

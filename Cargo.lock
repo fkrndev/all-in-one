@@ -26,6 +26,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "all-in-one-code"
+version = "0.1.0"
+dependencies = [
+ "acp",
+ "base64 0.22.1",
+ "ignore",
+ "portable-pty",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-winrt-notification",
+ "tempfile",
+ "tokio",
+ "windows-registry",
+]
+
+[[package]]
 name = "alloc-no-stdlib"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -820,25 +839,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd1511a7b6a56299bd043a9c167a6d2bfb37bf84a6dfceaba651168adfb43c87"
 dependencies = [
  "dtoa",
-]
-
-[[package]]
-name = "duet"
-version = "0.1.0"
-dependencies = [
- "acp",
- "base64 0.22.1",
- "ignore",
- "portable-pty",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-winrt-notification",
- "tempfile",
- "tokio",
- "windows-registry",
 ]
 
 [[package]]

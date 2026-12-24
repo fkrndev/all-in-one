@@ -39,5 +39,5 @@ await h.run(async () => {
   await key('k', 'KeyK', 2); await until('pencarian', `!!document.querySelector('.search input')`); await js(`(()=>{const f=document.querySelector('.search input');f.value='nama tes';f.dispatchEvent(new Event('input'))})()`); await until('hasil pencarian', `document.querySelector('.search .menu-list button')?.textContent.startsWith('Nama tes c')`); await js(`document.querySelector('.dialog').close()`);
   for (const [k, re] of [['skills', 'pdf'], ['connectors', 'example_server']]) { await h.click('#' + k); await until('halaman ' + k, `/${re}/.test(document.querySelector('.page')?.innerText)`); }
   await key('b', 'KeyB', 2); await until('sidebar tersembunyi', `getComputedStyle(document.querySelector('aside')).display === 'none'`); await key('b', 'KeyB', 2);
-  await until('akun', `${id('account-name')}.textContent === 'Tes Duet' && ${id('account-plan')}.textContent === '· Pro'`);
+  await until('akun', `${id('account-name')}.textContent === 'Tes Akun' && ${id('account-plan')}.textContent === '· Pro'`);
 });

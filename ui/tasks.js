@@ -23,8 +23,10 @@ export function end(task, code = null, now = Date.now()) {
 
 export const isBackground = (u) => u._meta?.[`${M}backgroundShellId`] != null || u._meta?.[`${M}background`] === true;
 
-/** Awalan pesan yang dikirim Duet sendiri; dipakai juga untuk mengenalinya saat riwayat dimuat. */
-export const AUTO = '[Automatic message from Duet]';
+/** Awalan pesan yang dikirim All in One Code sendiri; dipakai juga untuk mengenalinya saat riwayat dimuat. */
+export const AUTO = '[Automatic message from All in One Code]';
+/** Termasuk pesan dari sebelum aplikasi ini berganti nama. */
+export const isAuto = (text) => text.startsWith(AUTO) || text.startsWith('[Automatic message from Duet]');
 const TAIL = 2000;
 
 /** Kabar untuk agent bahwa perintah latarnya selesai. list: { id, command, code, output }. */

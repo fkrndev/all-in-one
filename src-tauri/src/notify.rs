@@ -1,4 +1,4 @@
-//! Memberi tahu pengguna saat jendela Duet tidak sedang dilihat.
+//! Memberi tahu pengguna saat jendela All in One Code tidak sedang dilihat.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -67,7 +67,7 @@ fn show(app: &AppHandle, session: String, title: &str, body: &str, urgent: bool)
         Ok(())
     });
     // Skenario pengingat tetap di layar sampai ditutup, tapi Windows mensyaratkan sebuah tombol.
-    let toast = if urgent { toast.scenario(Scenario::Reminder).add_button("Open Duet", "open") } else { toast };
+    let toast = if urgent { toast.scenario(Scenario::Reminder).add_button("Open All in One Code", "open") } else { toast };
     toast.show().map_err(|e| format!("Could not show a notification: {e}"))
 }
 
@@ -77,9 +77,10 @@ fn show(_: &AppHandle, _: String, _: &str, _: &str, _: bool) -> Result<(), Strin
 }
 
 /// Windows hanya menampilkan notifikasi dari aplikasi yang dikenalnya. Mendaftar di sini membuat
-/// Duet muncul dengan nama dan ikonnya sendiri tanpa perlu dipasang lewat installer.
+/// All in One Code muncul dengan nama dan ikonnya sendiri tanpa perlu dipasang lewat installer.
 #[cfg(windows)]
 fn register(app: &AppHandle) -> Result<String, Box<dyn std::error::Error>> {
+    // Pengenalnya sengaja tetap memakai nama lama: mengubahnya menghapus pengaturan yang sudah disimpan.
     let id = app.config().identifier.clone();
     let folder = app.path().app_local_data_dir()?;
     std::fs::create_dir_all(&folder)?;
@@ -88,7 +89,7 @@ fn register(app: &AppHandle) -> Result<String, Box<dyn std::error::Error>> {
         std::fs::write(&icon, include_bytes!("../icons/128x128.png"))?;
     }
     let key = windows_registry::CURRENT_USER.create(format!(r"Software\Classes\AppUserModelId\{id}"))?;
-    key.set_string("DisplayName", "Duet")?;
+    key.set_string("DisplayName", "All in One Code")?;
     key.set_string("IconUri", icon.to_string_lossy().as_ref())?;
     Ok(id)
 }

@@ -37,8 +37,8 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
     option('Alarm sound', `Rings when ${agent.name} needs you, and once when a task is finished.`, 'sound'),
     urgent, done,
     item('Volume', 'Your Windows volume applies on top of this.', volume),
-    option('Keep ringing when it is urgent', `Permission, questions and errors ring until you open Duet, for up to 5 minutes.`, 'repeat'),
-    option('Windows notifications', 'Shown when Duet is not in front. Click one to open its session.', 'toast'),
+    option('Keep ringing when it is urgent', `Permission, questions and errors ring until you open All in One Code, for up to 5 minutes.`, 'repeat'),
+    option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session.', 'toast'),
     el('h3', { textContent: 'General' }),
     item('Continue when background commands finish', `Tells ${agent.name} the result so it can continue on its own. Each time uses one turn.`, toggle('Continue when background commands finish', continues, setContinues)),
     item('Interface size', 'You can also use Ctrl + and Ctrl −.', size));

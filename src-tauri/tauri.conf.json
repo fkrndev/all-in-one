@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Duet",
+  "productName": "All in One Code",
   "version": "0.1.0",
   "identifier": "local.duet.app",
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "title": "Duet", "width": 1280, "height": 800, "minWidth": 640, "minHeight": 420, "decorations": false, "backgroundColor": "#191919" }
+      { "title": "All in One Code", "width": 1280, "height": 800, "minWidth": 640, "minHeight": 420, "decorations": false, "backgroundColor": "#191919" }
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'",

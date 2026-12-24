@@ -1,9 +1,9 @@
 # Kredit suara
 
-Semua suara di folder ini berasal dari [Pixabay](https://pixabay.com/sound-effects/) dan dipakai sebagai suara alarm Duet.
+Semua suara di folder ini berasal dari [Pixabay](https://pixabay.com/sound-effects/) dan dipakai sebagai suara alarm All in One Code.
 Berkasnya sudah diubah: bagian diamnya dipotong, dijadikan mono, dan kekerasannya disamakan.
 
-| Berkas | Nama di Duet | Pembuat dan halaman asli |
+| Berkas | Nama di All in One Code | Pembuat dan halaman asli |
 |---|---|---|
 | `ringtone-023.mp3` | Mellow | [Universfield](https://pixabay.com/sound-effects/film-special-effects-ringtone-023-376906/) |
 | `marimba-2.mp3` | Marimba | [floraphonic](https://pixabay.com/sound-effects/musical-marimba-ringtone-2-185153/) |

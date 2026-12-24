@@ -3,7 +3,7 @@ import { el, markdown, diffView } from './render.js';
 import { icon } from './icons.js';
 import { menu } from './ui.js';
 import { agent } from './agents.js';
-import { AUTO, describe, isBackground } from './tasks.js';
+import { describe, isAuto, isBackground } from './tasks.js';
 import { questionCard } from './questions.js';
 import { category, summarize, counts, step, activity, elapsed } from './summary.js';
 
@@ -58,7 +58,7 @@ export function chat({ scroll, isCurrent, watched, answered }) {
 
   /** `id` membedakan dua pesan pengguna yang berurutan saat riwayat dimuat. */
   function stream(s, kind, content, id = null) {
-    if (kind === 'user' && content?.text?.startsWith(AUTO)) return note(s, describe(content.text));
+    if (kind === 'user' && content?.text && isAuto(content.text)) return note(s, describe(content.text));
     if (kind === 'user' && (s.block?.kind !== 'user' || s.block.id !== id)) user(s, { id });
     if (kind === 'user' && content?.type !== 'text') {
       if (content?.type === 'image' && content.data) edit(s, () => s.block.body.parentNode.append(picture(content)));

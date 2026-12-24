@@ -243,7 +243,7 @@ impl Agent {
         let hello = agent.client.request("initialize", json!({
             "protocolVersion": 1,
             "clientCapabilities": { "elicitation": { "form": {} } },
-            "clientInfo": { "name": "duet", "title": "Duet", "version": env!("CARGO_PKG_VERSION") }
+            "clientInfo": { "name": "all-in-one-code", "title": "All in One Code", "version": env!("CARGO_PKG_VERSION") }
         }));
         let hello = tokio::time::timeout(Duration::from_secs(30), hello)
             .await

@@ -1,4 +1,4 @@
-// Menjalankan duet.exe dan mengendalikan jendelanya lewat port debug WebView2.
+// Menjalankan all-in-one-code.exe dan mengendalikan jendelanya lewat port debug WebView2.
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 export async function launch(exe, folder, dir, env = {}) {

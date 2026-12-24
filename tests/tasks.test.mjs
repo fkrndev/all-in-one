@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { track, report, describe, AUTO } from '../ui/tasks.js';
+import { track, report, describe, isAuto, AUTO } from '../ui/tasks.js';
 
 const bg = (id, extra = {}) => ({ toolCallId: `call-${id}`, status: 'completed', rawInput: { command: `run ${id}` }, _meta: { 'cognition.ai/backgroundShellId': id, ...extra } });
 
@@ -29,6 +29,7 @@ test('the automatic report carries the result and reads back as one line', () =>
   const text = report([{ id: '72c36c', command: 'npm run build', code: 2, output: Array.from({ length: 50 }, (_, i) => `line ${i}`).join('\n') }, { id: 'b', command: 'x', code: null, output: '' }]);
   assert.ok(text.startsWith(AUTO) && text.includes('line 49') && !text.includes('line 29\n') && text.includes('It printed nothing.'));
   assert.equal(describe(text), 'Background command finished: npm run build (exit 2), x (exit unknown)');
+  assert.ok(isAuto(text) && isAuto('[Automatic message from Duet] A background command') && !isAuto('[Automatic'));
   assert.ok(report([{ id: 'a', command: 'y', code: 0, output: 'z'.repeat(9999) }]).length < 2500);
 });
 

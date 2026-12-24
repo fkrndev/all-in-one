@@ -11,7 +11,7 @@ export function asksUser(text) {
 
 export function alarm({ setting, failed, present }) {
   let sound = null, playing = null, ringing = false;
-  // Sesi yang masih menunggu pengguna; alarm berbunyi selama daftar ini berisi dan Duet tidak dilihat.
+  // Sesi yang masih menunggu pengguna; alarm berbunyi selama daftar ini berisi dan All in One Code tidak dilihat.
   const waiting = new Set();
 
   /** Memutar satu suara, menggantikan yang sedang berbunyi. Hasilnya panjang suaranya dalam detik. */
@@ -41,7 +41,7 @@ export function alarm({ setting, failed, present }) {
   }
 
   return {
-    /** Agent tidak bisa lanjut tanpa pengguna: bunyi berulang sampai Duet dibuka. */
+    /** Agent tidak bisa lanjut tanpa pengguna: bunyi berulang sampai All in One Code dibuka. */
     async needsUser(s, title, body) {
       if (present()) return ring('urgent');
       waiting.add(s);
@@ -59,7 +59,7 @@ export function alarm({ setting, failed, present }) {
       if (!present()) send(s, title, body, false);
     },
     answered(s) { waiting.delete(s); if (!waiting.size) quiet(); },
-    /** Pengguna kembali ke Duet. */
+    /** Pengguna kembali ke All in One Code. */
     back() {
       if (!waiting.size) return;
       waiting.clear();

@@ -55,9 +55,9 @@ impl Devin {
     }
 }
 
-/// `DUET_DEVIN`, lalu lokasi pemasangan bawaan, lalu PATH.
+/// `AIO_DEVIN`, lalu lokasi pemasangan bawaan, lalu PATH.
 fn program() -> PathBuf {
-    if let Some(path) = std::env::var_os("DUET_DEVIN") {
+    if let Some(path) = std::env::var_os("AIO_DEVIN") {
         return path.into();
     }
     std::env::var_os("LOCALAPPDATA")
@@ -66,7 +66,7 @@ fn program() -> PathBuf {
         .unwrap_or_else(|| "devin".into())
 }
 
-/// Folder dari baris perintah: `duet.exe D:\proyek`.
+/// Folder dari baris perintah: `all-in-one-code.exe D:\proyek`.
 #[tauri::command]
 fn initial_folder() -> Option<String> {
     let path = std::fs::canonicalize(std::env::args_os().nth(1)?).ok().filter(|p| p.is_dir())?;
