@@ -45,7 +45,8 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     const rows = (view?.files ?? []).map((f, i) => row(view, f, i));
     // Waits briefly so the panel does not flash empty, but one slow file does not hold up the others.
     await Promise.race([Promise.all(rows.map((x) => x.ready)), new Promise((done) => setTimeout(done, 400))]);
-    if (now !== turn) return;
+    // Another session may be opening by now, and it draws this panel itself.
+    if (now !== turn || folder() !== cwd) return;
     const empty = failure ?? (found ? (side.kind === 'work' ? 'No uncommitted changes.' : 'Nothing is different.') : 'This folder is not a git repository.');
     const jump = el('button', { type: 'button', className: 'tool-button', title: 'Files', ariaLabel: 'Files', disabled: rows.length < 2 }, icon('list')), sum = (key) => (view?.files ?? []).reduce((n, f) => n + (f[key] ?? 0), 0);
     jump.onclick = () => menu(jump, rows.map(({ node }) => ({ label: node.dataset.path, run: () => { node.open = true; node.scrollIntoView({ block: 'start' }); } })));

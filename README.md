@@ -97,7 +97,11 @@ a window, with its own profile. Sites other than `localhost` need your approval,
 - While an agent works, **Enter** adds your message to the running work, and **Ctrl+Enter** queues it. **Send now** pushes a queued message in,
   and **Stop and send** stops the current work and starts on that message instead. Drag queued messages to change their order.
 - **Open side by side** in a session's "⋯" menu, or Ctrl+click in the sidebar, shows two sessions next to each other.
-- Ask an agent to wait for something with a background command that ends when the situation changes. When it ends, the agent continues by itself.
+- Agents continue by themselves when something they started in the background ends, so you can tell one to wait and then go on. Claude does this
+  on its own. Devin gets tools for it from the app: one to be woken when a command or subagent ends, and one to be woken after some time. Each time
+  uses one turn. After 10 such turns without a message from you, or after Stop, Devin waits for you.
+- You can type and press Enter while an agent is still starting. The message is sent as soon as the agent is ready.
+- Drag sessions in the sidebar to put them in your own order. New ones still appear on top.
 - When an answer is cut off at the model's output limit, the agent is told to go on from there. After three times in a row it stops and tells you, because it may be
   going around in circles.
 - **Scheduled** sends a saved message to an agent once, hourly, daily, on weekdays, weekly, or when you press **Run now**. You can also ask for it in

@@ -1,7 +1,7 @@
 //! Built-in MCP servers: agents run this very program with `--mcp`, and it passes every tool request
 //! on to the app. The interface does the work, because the sessions, the permissions and the browser are there.
 
-use crate::{agenda, computer, crossing, devserver, preview, team};
+use crate::{agenda, computer, crossing, devserver, preview, team, wake};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -110,6 +110,7 @@ fn tools(kind: &str) -> Value {
         agenda::SERVER => agenda::tools(),
         crossing::SERVER => crossing::tools(),
         computer::SERVER => computer::tools(),
+        wake::SERVER => wake::tools(),
         _ => team::tools(kind),
     }
 }
@@ -162,6 +163,7 @@ fn respond(kind: &str, message: &Value, ask: &dyn Fn(&Value, &Value) -> Result<V
                 agenda::SERVER => agenda::GUIDE.to_owned(),
                 crossing::SERVER => crossing::GUIDE.to_owned(),
                 computer::SERVER => computer::GUIDE.to_owned(),
+                wake::SERVER => wake::GUIDE.to_owned(),
                 _ => team::guide(kind),
             },
         }),

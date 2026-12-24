@@ -5,7 +5,7 @@ const h = await start('test wake'), { until, js, id, key, type, idle, text } = h
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), told = `[...document.querySelectorAll('.note')].filter((n) => /Background task finished/.test(n.textContent)).length`;
 const send = async (t) => { await type(t); await key('Enter'); }, row = `[...document.querySelectorAll('.settings .item')].find((x) => x.querySelector('strong').textContent === 'Devin command line')`;
 await h.run(async () => {
-  await js(`['auto-continue', 'devin-wakes'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('patience', '3000')`); await js('location.reload()'); await sleep(800); await until('opened again', `!!document.querySelector('#options .model') && !${id('input')}.disabled`);
+  await js(`localStorage.removeItem('devin-wakes'); localStorage.setItem('patience', '3000')`); await js('location.reload()'); await sleep(800); await until('opened again', `!!document.querySelector('#options .model') && !${id('input')}.disabled`);
   await key(',', 'Comma', 2); await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true }))`); await until('the version shows', `/Version 3000\\.17\\.16/.test((${row})?.textContent)`);
   await js(`(${row}).querySelector('button').click()`); await until('the new version is read', `/Version 3000\\.18\\.2/.test((${row})?.textContent)`, 40000);
   await js(`${id('new')}.click()`); await until('back in the session', `!!document.querySelector('.log')`); await sleep(1500);

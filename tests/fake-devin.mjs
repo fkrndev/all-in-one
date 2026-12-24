@@ -37,6 +37,8 @@ const file = process.env.FAKE_DEVIN_STATE ?? `${tmpdir()}/fake-devin.json`;
 const db = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 const save = () => writeFileSync(file, JSON.stringify(db));
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+/** How long starting takes, for tests of waiting. */
+const slow = () => { try { return Number(readFileSync(`${process.env.FAKE_DEVIN_STATE}.slow`, 'utf8')); } catch { return 0; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Separates the handover note from the user's message. */
 const split = (whole) => { const [, note = '', text = whole] = whole.match(/^(<handoff id=[^]*?<\/handoff>)\s*([^]*)$/) ?? []; return { note, text }; };
@@ -168,7 +170,8 @@ async function turn(id, whole) {
 const handlers = {
   initialize: () => ({ protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'fake' } }),
   // Like the real Devin, empty sessions are gone when the process ends.
-  'session/new': ({ cwd, mcpServers = [] }) => {
+  'session/new': async ({ cwd, mcpServers = [] }) => {
+    await sleep(slow());
     const id = `fake-${randomUUID().slice(0, 8)}`, o = { mode: 'accept-edits', model: 'adaptive', thought_level: 'medium', speed: 'standard' };
     empty.set(id, { cwd, title: '', o, log: [], at: new Date().toISOString(), servers: mcpServers });
     send({ method: 'session/update', params: { sessionId: id, update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact', description: 'Force conversation compaction' }, { name: 'plan', description: 'Switch to Plan mode' }] } } });
@@ -178,9 +181,10 @@ const handlers = {
     const all = Object.entries(db), at = Number(cursor ?? 0);
     return { sessions: all.slice(at, at + 2).map(([sessionId, s]) => ({ sessionId, cwd: s.cwd, additionalDirectories: s.dirs ?? [], title: s.title, updatedAt: s.at, _meta: { 'cognition.ai/hasUserMessages': true } })), ...(at + 2 < all.length ? { nextCursor: String(at + 2) } : {}) };
   },
-  'session/load': ({ sessionId, additionalDirectories, mcpServers = [] }) => {
+  'session/load': async ({ sessionId, additionalDirectories, mcpServers = [] }) => {
     const s = db[sessionId];
     if (!s) throw new Error('Session not found');
+    await sleep(slow());
     s.dirs = additionalDirectories ?? [];
     s.servers = mcpServers;
     for (const u of s.log) update(sessionId, u, false);

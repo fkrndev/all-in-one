@@ -4,7 +4,7 @@
 use crate::relay::{self, Relay};
 use crate::place::Place;
 use crate::team::Team;
-use crate::{agenda, code_map, computer, crossing, preview};
+use crate::{agenda, code_map, computer, crossing, preview, wake};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -27,7 +27,9 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     let agenda = team.map(|_| agenda::SERVER);
     let crossing = team.filter(|_| app.state::<crossing::Crossing>().on()).map(|_| crossing::SERVER);
     let computer = team.filter(|_| app.state::<computer::Computer>().on()).map(|_| computer::SERVER);
-    for kind in page.into_iter().chain(agenda).chain(crossing).chain(computer).chain(team.filter(|_| app.state::<Team>().on())) {
+    // Whoever may ask Claude for help is Devin.
+    let wake = team.filter(|other| *other == "claude").map(|_| wake::SERVER);
+    for kind in page.into_iter().chain(agenda).chain(crossing).chain(computer).chain(wake).chain(team.filter(|_| app.state::<Team>().on())) {
         if let Some((program, args, environment)) = app.state::<Relay>().entry(app, kind, cwd, caller).await {
             out.push((kind, program, args, environment));
         }

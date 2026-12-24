@@ -12,7 +12,7 @@ const CODE = /\.(m?[jt]sx?|py|rs|c|h|cc|cpp|hpp|cs|go|java|kt|rb|php|lua|luau|sh
 
 const codeMapLabel = ({ on, status }) => (!on ? 'Off' : { ready: 'On', downloading: 'Downloading…', failed: 'Failed' }[status] ?? 'Off');
 
-export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, continues, wakes = () => false, setContinues, codeMap, openSettings, plan, openUsage }) {
+export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, codeMap, openSettings, plan, openUsage }) {
   let shown = '', connectors = null, git = null, last = null;
   const instructions = new Map(), signIn = new Set(), expanded = { files: false, done: false };
 
@@ -27,11 +27,6 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
   const task = (s, t, hint) => {
     const r = row(t.kind === 'agent' ? 'agent' : 'terminal', '', { hint });
     r.querySelector('.label').replaceWith(el('button', { className: 'label', textContent: t.command, title: `Show output of ${t.command}`, onclick: () => openTask(s, t) }));
-    return r;
-  };
-  const auto = () => {
-    const r = row('send', 'Continue when finished', { title: `Tell ${agentOf(last).name} when a background command finishes, so it can continue on its own. Each time uses one turn.` });
-    r.append(el('button', { className: 'switch', role: 'switch', ariaLabel: 'Continue when finished', ariaChecked: String(continues()), onclick: () => { setContinues(!continues()); draw(last); } }));
     return r;
   };
   const more = (which) => el('button', { className: 'more', textContent: expanded[which] ? 'Show less' : 'Show more', onclick: () => { expanded[which] = !expanded[which]; draw(last); } });
@@ -64,7 +59,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     const files = outputs(s), has = instructions.get(notes), changed = git?.files.length, isSaved = saved(s);
     const tasks = [...s.agents.values(), ...s.tasks.values()], running = tasks.filter((t) => t.end === null), done = tasks.filter((t) => t.end !== null).reverse();
     const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
-    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, git?.added, git?.removed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues(), wakes(), codeMap(), plan(s).limits]);
+    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, git?.added, git?.removed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, codeMap(), plan(s).limits]);
     if (key === shown) return;
     shown = key;
     const parent = s.cwd.replace(/[\\/][^\\/]*$/, '');
@@ -105,7 +100,6 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
       if (done.length) parts.push(row('stack', `${done.length} finished`, { run: () => { expanded.done = !expanded.done; draw(last); } }));
       if (expanded.done) parts.push(...done.slice(0, 50).map((t) => { const r = task(s, t, t.code ? `exit ${t.code}` : elapsed(t.end - t.start)); r.classList.add('done'); return r; }));
     }
-    if (tasks.length && !agent.continuesAlone && !wakes()) parts.push(auto());
     const top = node.scrollTop;
     node.replaceChildren(...parts);
     node.scrollTop = top;

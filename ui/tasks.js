@@ -55,6 +55,7 @@ export const resume = (times, why = 'max_tokens') => `${AUTO} ${why === 'max_tok
 /** A short line for the conversation, from the same message. */
 export function describe(text) {
   if (text.includes(CUT)) return 'The answer was cut off at the output limit. Continuing.';
+  if (text.startsWith(`${AUTO} The time you set has passed.`)) return 'The wait is over. Continuing.';
   if (text.includes(STEPS)) return 'The step limit of one turn was reached. Continuing.';
   const names = [...text.matchAll(/^Command: (.*)\nShell ID: .*\nExit code: (.*)$/gm)].map((m) => `${m[1]} (exit ${m[2]})`);
   names.push(...[...text.matchAll(/^Subagent: (.*)\nAgent ID: .*\nResult: (.*)$/gm)].map((m) => `${m[1]} (subagent ${m[2]})`));

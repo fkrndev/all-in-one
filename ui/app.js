@@ -20,6 +20,7 @@ import { environment } from './environment.js';
 import { fileMenu, linkedFile } from './files.js';
 import { messages, quoted } from './messages.js';
 import { searchDialog, turnOf } from './search.js';
+import { waker, TOOLS as WAKE_TOOLS } from './wake.js';
 import { queueView, showQueue } from './queue.js';
 import { shortcuts } from './shortcuts.js';
 import { page } from './pages.js';
@@ -117,7 +118,7 @@ const mic = dictation({
 const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, beside: (s) => openBeside(s), create: startIn, actions: (s) => actions(s), marked: (name) => new Set(store.get(name, [])) });
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
-  continues, wakes, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
+  codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
   saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill,
 });
 const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1, plan });
@@ -420,13 +421,14 @@ async function create(cwd, agent) {
   return s;
 }
 
-let starting = false;
+/** The agent a new session is being prepared with, or `null`. */
+let starting = null;
 /** A new session in `cwd`; an empty one already open in that folder is used again. */
 function startIn(cwd, agent = chosen()) {
   if (!cwd) return pickFolder();
   if (current?.empty && current.cwd === cwd && agentOf(current) === agent) { if (!scroll.contains(current.log)) show(current); return input.focus(); }
-  // The message box can still be typed in while the next session is being prepared.
-  starting = Boolean(current);
+  // The message box can already be typed in while the session is being prepared.
+  starting = agent;
   return guard(async () => {
     await leave();
     store.set('folder', cwd);
@@ -434,7 +436,7 @@ function startIn(cwd, agent = chosen()) {
     side.reveal(cwd);
     show(null, 'Starting a session…');
     let s;
-    try { s = await create(cwd, agent); } finally { starting = false; refresh(); }
+    try { s = await create(cwd, agent); } finally { starting = null; refresh(); }
     // The user may have opened another session while this one was being made.
     if (agent === agents.devin) visit(cwd);
     if (current) await remove(s); else { show(s); if (eager) { eager = false; submit(); } }
@@ -451,7 +453,8 @@ async function pickFolder() {
 /** Prepares a session not connected to its agent yet; safe to call any number of times. */
 function prepare(s) {
   if (s.ready) return unfold(s);
-  s.loading ??= (s.empty ? renew(s) : load(s).then(() => { if (s.outside) talk.note(s, 'This session comes from Claude Desktop or a terminal. When you send a message, it continues here as a copy; the original stays as it is.'); })).finally(() => { s.loading = null; });
+  if (!s.loading) setTimeout(refresh);
+  s.loading ??= (s.empty ? renew(s) : load(s).then(() => { if (s.outside) talk.note(s, 'This session comes from Claude Desktop or a terminal. When you send a message, it continues here as a copy; the original stays as it is.'); })).finally(() => { s.loading = null; refresh(); });
   return s.loading;
 }
 
@@ -459,6 +462,7 @@ function prepare(s) {
 function adopt(s, { link, session: id, configOptions }) {
   turnsOf.move(markOf(s), link.id);
   notes.move(markOf(s), link.id);
+  side.moved(markOf(s), link.id);
   const marks = ['pinned', 'archived'].filter((name) => link.id !== markOf(s) && marked(name, s));
   for (const name of marks) setMark(name, s, false);
   s.outside = false;
@@ -668,7 +672,6 @@ async function setOption(s, option, value) {
 }
 
 async function leave() {
-  eager = false;
   const s = current;
   current = null;
   if (s?.empty) await remove(s).catch(() => {});
@@ -695,7 +698,7 @@ let second = null;
 const pane = split({
   node: $('beside'), stop: (s) => stop(s), swap: () => select(second), close: () => closeBeside(),
   queueRows: (s) => queueRows(s),
-  send: (s, text, queue) => guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (queue && s.busy) s.queue.push(message); else deliver(s, message); refresh(); }),
+  send: (s, text, queue) => guard(async () => { const message = { text, blocks: [{ type: 'text', text }] }; if (!await whenReady(s, message)) return; if (queue && s.busy) s.queue.push(message); else deliver(s, message); refresh(); }),
 });
 /** The way back to the newest message, once it is well out of sight. */
 function showDown() { $('down').hidden = !current || !scroll.contains(current.log) || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 400; }
@@ -722,7 +725,7 @@ function closeBeside() { second = null; pane.show(null); refresh(); }
 async function select(s, remember = true) {
   // The one on the side becomes the main one, and the other way around.
   if (s === second) { second = current && !current.empty ? current : null; pane.show(second); }
-  if (s !== current) await leave();
+  if (s !== current) { eager = false; await leave(); }
   if (remember && trail.list[trail.at] !== s.id) { trail.list.splice(trail.at + 1, Infinity, s.id); trail.at = trail.list.length - 1; }
   s.unread = false;
   s.seenAt = Date.now();
@@ -846,8 +849,8 @@ function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), update: (agent, done) => guard(() => updateAgent(agent, done)),
-    theme: () => store.get('theme', 'system'), setTheme, continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, resumes, setResumes: (on) => store.set('resume', on), archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    theme: () => store.get('theme', 'system'), setTheme, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
+    operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, resumes, setResumes: (on) => store.set('resume', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -1033,7 +1036,7 @@ function refresh() {
   requestAnimationFrame(() => { planned = false; draw(); });
 }
 
-const queueRows = queueView({ textOf: (message) => unrelay(message.text)?.text ?? (message.text || 'Attachment'), nameOf: (s) => agentOf(s).name, send: (s, message) => deliver(s, message), replace: (s, message) => guard(() => replaceWork(s, message)), refresh });
+const queueRows = queueView({ textOf: (message) => unrelay(message.text)?.text ?? (message.text || 'Attachment'), nameOf: (s) => agentOf(s).name, send: (s, message) => guard(async () => { if (await whenReady(s, message)) deliver(s, message); refresh(); }), replace: (s, message) => guard(() => replaceWork(s, message)), refresh });
 function draw() {
   const s = current;
   $('title').textContent = s ? s.title || 'New session' : 'All in One Code';
@@ -1056,6 +1059,7 @@ function draw() {
     $('usage').style.setProperty('--used', `${percent}%`);
     $('usage').ariaLabel = `${percent}% of context used. Open usage`;
   }
+  drawWaking(s);
   $('queue').hidden = !s?.queue.length;
   showQueue($('queue'), queueRows(s));
   refreshSend();
@@ -1078,8 +1082,22 @@ function draw() {
 
 /** While the agent works the button stops it; with a new message in the box it sends that. */
 const stops = () => Boolean(current?.busy) && box.isEmpty();
+/** Says that the agent is still starting, and that nothing typed gets lost. */
+const waking = { since: 0, timer: null };
+function drawWaking(s) {
+  const agent = s ? (s.loading && !s.ready ? agentOf(s) : null) : starting, node = $('waking');
+  if (!agent) { waking.since = 0; clearInterval(waking.timer); waking.timer = null; node.hidden = true; return; }
+  waking.since ||= Date.now();
+  waking.timer ??= setInterval(() => drawWaking(current), 1000);
+  const seconds = Math.floor((Date.now() - waking.since) / 1000), queued = s ? s.queue.length > 0 : eager;
+  const text = `${s && !s.empty ? 'Connecting to' : 'Starting'} ${agent.name}…${queued ? ' Your message will be sent as soon as it is ready.' : ' You can already type.'}${seconds >= 20 ? ' This is taking longer than usual.' : ''}`;
+  if (node.hidden || node.dataset.text !== text) { node.dataset.text = text; node.querySelector('span').textContent = text; }
+  node.querySelector('small').textContent = seconds >= 3 ? `${seconds}s` : '';
+  node.classList.toggle('sending', queued);
+  node.hidden = false;
+}
 function refreshSend() {
-  send.disabled = !current || (!current.busy && box.isEmpty());
+  send.disabled = !(current || starting) || (!current?.busy && box.isEmpty());
   if (send.dataset.stops === String(stops())) return;
   send.dataset.stops = stops();
   send.title = send.ariaLabel = stops() ? 'Stop (Esc)' : 'Send (Enter)';
@@ -1204,13 +1222,27 @@ async function branchOff(s) {
   return next;
 }
 
+/** Until the agent is ready, the message waits in the queue. There it also stays when connecting fails, so nothing is lost. */
+async function whenReady(s, message) {
+  if (s.ready) { await prepare(s); return true; }
+  s.queue.push(message);
+  refresh();
+  await prepare(s);
+  // The user removed it, or already sent it some other way.
+  if (!s.queue.includes(message)) return false;
+  s.queue = s.queue.filter((x) => x !== message);
+  return true;
+}
+
+function showMovement() { document.body.classList.toggle('still', !store.get('movement', true)); }
+
 let eager = false;
 async function submit(queue = false) {
   let s = current;
   // The sentence is not finished: the send button ends dictation first, so the result can be checked.
   if (mic.active()) return mic.stop();
   // Enter was pressed while the session was still being prepared: sent as soon as it is ready.
-  if (!s && !box.isEmpty()) { eager = true; return; }
+  if (!s && !box.isEmpty()) { if (starting) { eager = true; refresh(); } return; }
   if (!s || box.isEmpty() || s.reading) return;
   s.reading = true;
   try {
@@ -1220,11 +1252,10 @@ async function submit(queue = false) {
     const [, local, rest] = message.text.match(/^\/(btw|recap|code-review|fork|revert|usage|add-dir)(?:\s+([^]*))?$/) ?? [];
     if (local) return await runLocal(s, local, rest?.trim());
     if (!scroll.contains(s.log) && s === current) show(s);
-    // The box keeps its content until the session is ready, so nothing is lost when connecting fails.
-    s.running++;
-    refresh();
-    try { await prepare(s); } finally { s.running--; }
     box.clear();
+    // More messages can follow while this one waits.
+    s.reading = false;
+    if (!await whenReady(s, message)) return;
     if (queue && s.busy) s.queue.push(message); else deliver(s, message);
   } catch (error) {
     talk.note(s, String(error), 'error');
@@ -1239,13 +1270,24 @@ const AUTO_LIMIT = 10;
 /** Answers that were cut off are continued automatically, at most this many times in a row. */
 const CUTS = 3;
 function resumes() { return store.get('resume', true); }
-function continues() { return store.get('auto-continue', true); }
 
+/** Whether the app may still start a turn by itself. */
+function mayNudge(s) {
+  if (!s.auto || !s.ready || !sessions.has(s.id)) return false;
+  if (s.autoTurns < AUTO_LIMIT) return true;
+  s.auto = false;
+  talk.note(s, `Paused after ${AUTO_LIMIT} automatic turns. Send a message to continue.`);
+  return false;
+}
+const wake = waker({
+  find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text),
+  nudge: (s, text) => { if (mayNudge(s)) deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); },
+});
 /** A background command ended by itself: tell the agent, together with others that ended at about the same time. */
 function announce(s, task) {
   if (agentOf(s).continuesAlone) return;
   s.exited = Date.now();
-  if (!s.auto || !continues() || (task.kind !== 'agent' && !s.busy && wakes())) return;
+  if (!s.auto || (task.kind !== 'agent' && !s.busy && wakes())) return;
   s.finished.push(task);
   clearTimeout(s.timer);
   // Newer Devin versions usually wake up by themselves. Telling them from here is only for when they do not.
@@ -1254,12 +1296,7 @@ function announce(s, task) {
   function tell() {
     if (patient && !s.busy && Date.now() - s.exited < PATIENCE) { s.timer = setTimeout(tell, PATIENCE); return; }
     const list = s.finished.splice(0);
-    if (!s.auto || !continues() || !s.ready || !sessions.has(s.id)) return;
-    if (s.autoTurns >= AUTO_LIMIT) {
-      s.auto = false;
-      talk.note(s, `Paused after ${AUTO_LIMIT} automatic turns. Send a message to continue.`);
-      return;
-    }
+    if (!mayNudge(s)) return;
     const output = (t) => (t.kind === 'agent' ? t.summary : ((s.tools.get(t.call)?.data ?? s.kept?.get(t.call))?.content ?? []).map((c) => c.content?.text ?? '').join('\n'));
     const text = report(list.map((t) => ({ kind: t.kind, id: t.id, command: t.command, code: t.code, output: output(t) })));
     deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] });
@@ -1758,6 +1795,7 @@ function stop(s) {
   s.halt = true;
   // After the user stopped it, a finished background task must not set the agent going again.
   s.auto = false;
+  wake.stop(s);
   crew.stop(s);
   for (const answer of [...s.asks.values()]) answer(null);
   if (s.alone && agentOf(s) === agents.devin) { s.exited = 0; aloneEnd(s, true); }
@@ -1858,7 +1896,7 @@ await listen('permission', ({ payload: { id, params } }) => {
   }
   // The title usually came with the step, not with the request for permission.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
-  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
+  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], wake: WAKE_TOOLS, claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
   const main = front(s);
   if (s.helperOf) (s.asking ??= new Set()).add(id);
   talk.ask(main, id, params, (...answer) => { s.asking?.delete(id); return reply(...answer); }, s.helperOf && !agentOf(s).editsCommands ? null : (text) => runEdited(s, text), s);
@@ -1936,7 +1974,7 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
 
-await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
+await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk, wake }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('dev-server', ({ payload }) => browser.heardServer(payload));
 await listen('code-map', ({ payload }) => mapped(payload));
 
@@ -2106,6 +2144,8 @@ window.addEventListener('focus', () => { stage.doc = document; });
 
 focused = await appWindow.isFocused();
 // Before the first session is made, so that it already comes with them.
+showMovement();
+if (folder()) { starting = chosen(); show(null, 'Starting a session…'); input.focus(); }
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 await tellPreview();
 await invoke('team_for_agents', { on: teamwork() });
@@ -2121,4 +2161,4 @@ invoke('devin_info', { kind: 'models' }).then((text) => { prices = parseModels(t
 guard(loadList).then(refresh).then(loadOutside).finally(planner.begin);
 const first = (await invoke('initial_folder')) ?? folder();
 if (first) startIn(first);
-else show(null, 'Choose a project folder to start.');
+else { starting = null; show(null, 'Choose a project folder to start.'); }

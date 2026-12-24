@@ -28,6 +28,7 @@ mod snapshot;
 mod team;
 mod terminal;
 mod tied;
+mod wake;
 mod windows;
 mod workspace;
 

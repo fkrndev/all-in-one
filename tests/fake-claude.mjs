@@ -149,6 +149,8 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   const m = JSON.parse(line);
   if (m.type === 'control_response') { waiting.get(m.response.request_id)?.(m.response.response); waiting.delete(m.response.request_id); return; }
   if (m.type === 'control_request') {
+    // How long starting takes, for tests of waiting.
+    if (m.request.subtype === 'initialize' && existsSync(`${process.env.FAKE_CLAUDE_STATE}.slow`)) await new Promise((r) => setTimeout(r, Number(readFileSync(`${process.env.FAKE_CLAUDE_STATE}.slow`, 'utf8'))));
     const response = controls[m.request.subtype] ? { subtype: 'success', response: controls[m.request.subtype](m.request) } : { subtype: 'error', error: `Unsupported: ${m.request.subtype}` };
     process.stdout.write(`${JSON.stringify({ type: 'control_response', response: { ...response, request_id: m.request_id } })}\n`);
     return;

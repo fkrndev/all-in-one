@@ -7,7 +7,7 @@ import { agents } from './agents.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, update, theme, setTheme, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, verifies, setVerifies, resumes, setResumes, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
+export function settings({ get, set, preview, version, update, theme, setTheme, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, verifies, setVerifies, resumes, setResumes, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -71,7 +71,7 @@ export function settings({ get, set, preview, version, update, theme, setTheme, 
     option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session.', 'toast'),
     el('h3', { textContent: 'Agents' }), ...tools,
     el('h3', { textContent: 'General' }),
-    item('Continue when background commands finish', 'Tells Devin the result so it can continue on its own. Each time uses one turn. Claude always does this, and so does Devin from version 3000.18.2.', toggle('Continue when background commands finish', continues, setContinues)),
+    item('Keep showing movement while an agent works', 'Only matters when animations are off in Windows. The light around working sessions and the waiting signs then still move, so you can see that something is happening.', toggle('Keep showing movement while an agent works', moves, setMoves)),
     item('Continue answers that were cut off', 'When an answer hits the output limit, the agent is told to go on from there with shorter reasoning. After 3 times in a row it stops and tells you.', toggle('Continue answers that were cut off', resumes, setResumes)),
     outsideItem,
     item('Suggest the next message', 'Claude guesses what you might ask next and shows it below its answer. Click it to put it in the message box. Applies to sessions you open from now on.', toggle('Suggest the next message', suggestions, setSuggestions)),

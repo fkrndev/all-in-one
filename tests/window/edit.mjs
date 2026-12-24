@@ -19,7 +19,7 @@ await h.run(async () => {
   await at('line 40'); await add(' edited'); await until('marked as not saved', `${marked} && !document.querySelector('.file-bar .primary').disabled`); ok('has not touched the disk', disk() === long);
   await at('line 41'); await key('Tab'); await key('Enter'); await add('added'); await saveKey(); await until('saved', `!${marked} && document.querySelector('.file-bar .primary').disabled`);
   ok('only that line changed, Windows line endings stay', disk() === long.replace('line 40\r\n', 'line 40 edited\r\n').replace('line 41\r\n', 'line 41  \r\nadded\r\n'), JSON.stringify(disk().slice(280, 420)));
-  await until('the Changes panel knows', `/win\\.js|changed/.test(${id('environment')}.innerText)`);
+  const tab = (name) => js(`[...document.querySelectorAll('#side .tab [role=tab]')].find((x) => x.textContent.includes('${name}')).click()`); await tab('Changes'); await until('the Changes panel knows', `/win\\.js/.test(document.querySelector('#side .changes')?.innerText)`); await tab('win.js'); await until('back in the editor', `!!${field}`);
 
   writeFileSync(file, 'from agent\r\none\r\n'); await js(`${id('input')}.focus()`); await type('hello'); await key('Enter'); await until('without edits: follows the newest content', `${field}?.value === 'from agent\\none\\n' && ${idle}`);
   await at('one'); await add(' mine'); writeFileSync(file, 'agent again\r\none\r\n'); await saveKey(); await until('saving is refused', `/changed on disk[^]*Load it[^]*Keep mine/.test(${clash})`); ok('the agent\'s content is not overwritten', disk() === 'agent again\r\none\r\n' && await js(`${field}.value`) === 'from agent\none mine\n'); await h.shot('clash');

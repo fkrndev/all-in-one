@@ -70,6 +70,11 @@ export function dialog(build) {
     build(form, (value) => { resolve(value); box.close(); });
     box.onclose = () => { resolve(null); box.remove(); };
     box.onkeydown = (e) => { if (e.key === 'Escape') e.stopPropagation(); };
+    // A click outside counts as Cancel. It has to start there, so selecting text and letting go outside closes nothing.
+    box.onpointerdown = (e) => {
+      const r = box.getBoundingClientRect();
+      if (e.target === box && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) box.close();
+    };
     stage.doc.body.append(box);
     box.showModal();
   });

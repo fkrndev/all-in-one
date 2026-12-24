@@ -1,16 +1,19 @@
-import { rmSync } from 'node:fs'; import { start } from './lib.mjs';
+import { readFileSync, rmSync } from 'node:fs'; import { connect, disconnect, start } from './lib.mjs';
 rmSync(process.env.FAKE_DEVIN_STATE, { force: true }); rmSync(`${process.env.FAKE_DEVIN_STATE}.version`, { force: true });
 const h = await start('test o'), { until, js, id, key, type, shot, idle, text } = h, log = `document.querySelector('.log').innerText`, users = `document.querySelectorAll('.user').length`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), notes = `[...document.querySelectorAll('.note')].filter((n) => /Background task finished/.test(n.textContent)).length`;
-const send = async (t) => { await type(t); await key('Enter'); }, toggle = `document.querySelector('#environment .row .switch')`;
+const send = async (t) => { await type(t); await key('Enter'); };
 await h.run(async () => {
-  await js(`localStorage.removeItem('auto-continue')`);
-  await send('BACKGROUND one'); await until('first turn finished', `${idle} && ${text}.includes('BACKGROUND one')`); await until('the switch is there and on', `${toggle}?.ariaChecked === 'true'`);
+  await send('BACKGROUND one'); await until('first turn finished', `${idle} && ${text}.includes('BACKGROUND one')`);
   await until('Devin is told automatically', `${notes} === 1 && ${log}.includes('npm run build (exit 2)')`, 10000); await until('Devin continues by itself with the result', `${idle} && ${text}.includes('Exit code: 2') && ${text}.includes('npm run build output') && ${users} === 1`); await shot('auto');
   await js(`document.querySelector('#environment .stop').click()`); await until('stopped by the user', `!document.querySelector('#environment .stop')`); await sleep(2200); await until('a manual stop triggers nothing', `${notes} === 1 && ${idle}`);
   await send('BACKGROUND SLOW two'); await until('is working', `${id('send')}.dataset.stops === 'true'`); await h.click('#send'); await until('turn stopped', `${idle} && /Stopped/.test(${log})`); await sleep(4500); await until('after Stop, Devin is not started again', `${notes} === 1 && ${idle}`);
   await send('BACKGROUND SLOW three'); await until('ends during a turn: joins the same turn', `${notes} === 2 && ${id('send')}.dataset.stops === 'true'`, 12000); await h.click('#send'); await until('stopped here', idle);
-  await js(`${toggle}.click()`); await until('switch off', `${toggle}.ariaChecked === 'false'`); await send('BACKGROUND four'); await until('turn', `${idle} && ${text}.includes('BACKGROUND four')`); await sleep(4500); await until('switch off: nothing is sent automatically', `${notes} === 2`); await js(`${toggle}.click()`);
-  await js(`location.reload()`); await sleep(800); await until('opened again', `(${h.mine})?.querySelector('.open') && !${id('input')}.disabled`); await js(`(${h.mine}).querySelector('.open').click()`); await until('history: automatic news is not a user bubble', `${users} === 4 && ${notes} === 2`);
-  await send('LOOP'); await until('the loop stops after 10 turns', `/Paused after 10 automatic turns/.test(${log}) && ${idle}`, 40000); const n = await js(notes); if (n !== 12) throw new Error('amount of news: ' + n); await sleep(2500); await until('stays stopped', `${notes} === 12`);
+  await js(`location.reload()`); await sleep(800); await until('opened again', `(${h.mine})?.querySelector('.open') && !${id('input')}.disabled`); await js(`(${h.mine}).querySelector('.open').click()`); await until('history: automatic news is not a user bubble', `${users} === 3 && ${notes} === 2`);
+  // Devin's own tools for continuing later.
+  const saved = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'))).find((x) => x.title === 'BACKGROUND one').servers.find((x) => x.name === 'wake'), agent = connect({ ...saved, env: Object.fromEntries(saved.env.map((e) => [e.name, e.value])) }), check = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
+  let r = await agent('when_done', {}); check('nothing to wait for', /Nothing you started/.test(r.text), r.text); await send('again BACKGROUND five'); await until('its turn ended', `${idle} && ${text}.includes('BACKGROUND five')`); r = await agent('when_done', {}); check('waits for the running command', /- npm run build/.test(r.text), r.text); await until('woken when it ended', `${notes} === 3 && ${idle}`, 12000);
+  await js(`document.querySelector('#environment .stop')?.click()`); await sleep(600);
+  r = await agent('after', { seconds: 5, note: 'Look at the kiwi' }); check('a wait is set', /End your turn now/.test(r.text), r.text); await until('the user sees it', `/Continues by itself at [^]*Cancel/.test(${log})`); await shot('wait'); await until('it continues by itself with its note', `/The wait is over/.test(${log}) && ${idle} && ${text}.includes('Your note: Look at the kiwi')`, 12000); disconnect?.();
+  await send('LOOP'); await until('the loop stops after 10 turns', `/Paused after 10 automatic turns/.test(${log}) && ${idle}`, 40000); const n = await js(notes); if (n !== 13) throw new Error('amount of news: ' + n); await sleep(2500); await until('stays stopped', `${notes} === 13`);
 });
