@@ -266,7 +266,7 @@ const shells = terminals({
   visible: (shown) => { $('toggle-terminal').ariaPressed = String(shown); },
 });
 
-// ---- Sesi ----
+// ---- Sessions ----
 
 function session(id, cwd) {
   let s = sessions.get(id);
@@ -471,7 +471,7 @@ async function settle(s, created) {
   if (/^bypass/.test(mode?.currentValue)) await setOption(s, 'mode', agentOf(s).startMode);
 }
 
-// ---- Riwayat panjang ----
+// ---- Long histories ----
 
 /** Turns drawn when a session opens, those added with every scroll upwards, and the limit before tidying up. */
 const SHOWN = 12, MORE = 12, MOST = 40;
@@ -923,7 +923,7 @@ async function guard(action, retry) {
   }
 }
 
-// ---- Kerangka ----
+// ---- The frame around it ----
 
 /** The agent's account in use, read from its own CLI. */
 const accounts = new Map();
@@ -1145,7 +1145,7 @@ function drawOptions(s) {
   $('options').replaceChildren(...list.filter((o) => o.category !== 'mode' && !(o === effort && list.some((x) => x.category === 'model'))).map(control));
 }
 
-// ---- Mengirim ----
+// ---- Sending ----
 
 const STOP = {
   cancelled: 'Stopped.',
@@ -1293,7 +1293,7 @@ function stir(s, u) {
   s.calm = setTimeout(rest, u.sessionUpdate === 'agent_message_chunk' ? 4000 : 45_000);
 }
 
-// ---- Penutup giliran ----
+// ---- The end of a turn ----
 
 const turnsOf = turnStore(store), spoken = reader(language);
 const turnLook = turnView({
@@ -1521,7 +1521,7 @@ function pullMenu(pr, redraw) {
     { label: 'Open on GitHub', run: () => guard(() => invoke('open_url', { url: pr.url })) }];
 }
 
-// ---- Pindah agent ----
+// ---- Switching agents ----
 
 /** The other agent continues this session. `unfinished`: a message the previous agent did not get to. */
 function switchAgent(s, agent, unfinished = null) {
@@ -1578,7 +1578,7 @@ function restore(s, point) {
 /** Commands Devin interprets itself must not be preceded by a handover note. */
 function settled(s) { if (s.link?.pending) throw `Send ${agentOf(s).name} a message first, so it knows what happened before.`; }
 
-// ---- Kemampuan khusus Devin ----
+// ---- What only Devin can do ----
 
 function extra(s, name, params = {}) {
   if (!agentOf(s).extras) return invoke('claude_revert', { session: s.id, action: name.replace('revert/', ''), step: params.stepId });
@@ -1841,7 +1841,7 @@ await listen('question', ({ payload: { id, params } }) => {
 });
 
 let reading = null;
-/** Kabar khusus Claude. */
+/** News only Claude sends. */
 function claudeNotice(s, name, params) {
   if (name === 'turn') {
     // Claude can start a turn by itself, for example after its background task ends.
@@ -1907,7 +1907,7 @@ await listen('terminal-exit', ({ payload: [id, code] }) => shells.ended(id, code
 
 await listen('tauri://drag-drop', ({ payload }) => { if (current) box.addPaths(payload.paths); });
 
-// ---- Tombol ----
+// ---- Buttons ----
 
 function panel(name) {
   for (const id of ['environment', 'side']) {
@@ -2046,7 +2046,7 @@ function followLink(e) {
 equip(document);
 window.addEventListener('focus', () => { stage.doc = document; });
 
-// ---- Mulai ----
+// ---- Start ----
 
 focused = await appWindow.isFocused();
 // Before the first session is made, so that it already comes with them.

@@ -7,13 +7,13 @@ if (args[0] === 'pr' && args[1] === 'view') {
   console.log(readFileSync(file, 'utf8'));
 } else if (args[0] === 'pr' && args[1] === 'create') {
   const body = readFileSync(0, 'utf8');
-  writeFileSync(file, JSON.stringify({ number: 7, title: option('--title'), body, url: 'https://github.com/x/y/pull/7', state: 'OPEN', isDraft: args.includes('--draft'), headRefOid: 'aaa', headRefName: 'fitur/nama', mergeable: 'MERGEABLE', autoMergeRequest: null, statusCheckRollup: [{ name: 'tes', conclusion: 'FAILURE', detailsUrl: 'https://github.com/x/y/runs/1' }, { name: 'build', conclusion: 'SUCCESS' }] }));
+  writeFileSync(file, JSON.stringify({ number: 7, title: option('--title'), body, url: 'https://github.com/x/y/pull/7', state: 'OPEN', isDraft: args.includes('--draft'), headRefOid: 'aaa', headRefName: 'feature/name', mergeable: 'MERGEABLE', autoMergeRequest: null, statusCheckRollup: [{ name: 'test', conclusion: 'FAILURE', detailsUrl: 'https://github.com/x/y/runs/1' }, { name: 'build', conclusion: 'SUCCESS' }] }));
   console.log('https://github.com/x/y/pull/7');
 } else if (args[0] === 'pr' && args[1] === 'merge') save({ autoMergeRequest: args.includes('--auto') ? { mergeMethod: args.at(-1) } : null });
 else if (args[0] === 'repo') console.log('{"squashMergeAllowed":false,"mergeCommitAllowed":true}');
 else if (args[0] === 'api') {
   const path = args[1];
   if (path === 'user') console.log('{"login":"me"}');
-  else if (path.endsWith('/permission')) console.log(JSON.stringify({ permission: path.includes('/budi/') ? 'write' : 'read' }));
+  else if (path.endsWith('/permission')) console.log(JSON.stringify({ permission: path.includes('/alex/') ? 'write' : 'read' }));
   else console.log(JSON.stringify(path.includes('/pulls/7/comments') ? read().comments ?? [] : []));
 } else process.exit(2);

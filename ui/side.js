@@ -24,7 +24,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
   const active = new Map(), key = () => folder()?.toLowerCase();
   const here = () => all.filter((t) => t.key === key()), now = () => active.get(key());
 
-  // ---- Jendela sendiri ----
+  // ---- A window of its own ----
 
   /** Detached tabs. Changes and the like follow the open session; files and Preview belong to one folder. */
   const out = [], loose = (id) => out.find((x) => x.tab.id === id && (FIXED[id] && id !== 'preview' ? true : x.tab.key === key()));
@@ -85,7 +85,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
     if (!current) body.replaceChildren();
   }
 
-  // ---- File ----
+  // ---- Files ----
 
   function openFile(path) {
     path = outward(folder(), path);

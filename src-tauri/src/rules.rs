@@ -191,12 +191,12 @@ mod tests {
         std::fs::write(&path, r#"{ "z": 1, "permissions": { "defaultMode": "x", "deny": ["A", "B"] }, "a": 2 }"#).unwrap();
         change(&path, |map| edit_rule(map, "deny", "A", false)).unwrap();
         change(&path, |map| edit_rule(map, "deny", "B", true)).unwrap();
-        change(&path, |map| edit_hook(map, "PreToolUse", "Bash", "cek.sh", true)).unwrap();
+        change(&path, |map| edit_hook(map, "PreToolUse", "Bash", "check.sh", true)).unwrap();
         let (value, _) = read(&path).unwrap();
         assert_eq!(value.as_object().unwrap().keys().collect::<Vec<_>>(), ["z", "permissions", "a", "hooks"]);
         assert_eq!(rules_in(&value, "user"), [json!({ "scope": "user", "decision": "deny", "rule": "B" })]);
-        assert_eq!(hooks_in(&value["hooks"], "user"), [json!({ "scope": "user", "event": "PreToolUse", "matcher": "Bash", "kind": "command", "text": "cek.sh" })]);
-        change(&path, |map| edit_hook(map, "PreToolUse", "Bash", "cek.sh", false)).unwrap();
+        assert_eq!(hooks_in(&value["hooks"], "user"), [json!({ "scope": "user", "event": "PreToolUse", "matcher": "Bash", "kind": "command", "text": "check.sh" })]);
+        change(&path, |map| edit_hook(map, "PreToolUse", "Bash", "check.sh", false)).unwrap();
         assert!(read(&path).unwrap().0.get("hooks").is_none());
     }
 
@@ -204,12 +204,12 @@ mod tests {
     fn files_with_comments_are_read_but_not_rewritten() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("config.json");
-        let text = "{ // catatan\n \"permissions\": { \"allow\": [\"Exec(git)\"] } }";
+        let text = "{ // note\n \"permissions\": { \"allow\": [\"Exec(git)\"] } }";
         std::fs::write(&path, text).unwrap();
         assert_eq!(rules_in(&read(&path).unwrap().0, "user").len(), 1);
         assert!(change(&path, |map| edit_rule(map, "allow", "Exec(ls)", true)).unwrap_err().contains("comments"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-        std::fs::write(&path, "{ rusak").unwrap();
-        assert!(change(&path, |map| edit_rule(map, "allow", "x", true)).is_err() && std::fs::read_to_string(&path).unwrap() == "{ rusak");
+        std::fs::write(&path, "{ broken").unwrap();
+        assert!(change(&path, |map| edit_rule(map, "allow", "x", true)).is_err() && std::fs::read_to_string(&path).unwrap() == "{ broken");
     }
 }

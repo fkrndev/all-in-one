@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn saving_changes_only_what_was_edited() {
-        assert_eq!(with_endings("a\r\nb\r\nc", "a\nB\nbaru\nc"), "a\r\nB\r\nbaru\r\nc");
+        assert_eq!(with_endings("a\r\nb\r\nc", "a\nB\nadded\nc"), "a\r\nB\r\nadded\r\nc");
         assert_eq!(with_endings("a\nb\r\nc\n", "a\nb\nX\nc\n"), "a\nb\r\nX\nc\n");
         assert_eq!(with_endings("a\r\na\r\n", "a\n"), "a\r\n");
         assert_eq!(with_endings("", "x\ny"), "x\ny");
@@ -395,10 +395,10 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.txt");
         let save = async |text: &str, before: Option<&str>| save_text(path.clone(), text.into(), before.map(str::to_owned)).await;
-        std::fs::write(&path, "\u{feff}satu\r\ndua\r\n").unwrap();
-        assert_eq!(save("\u{feff}satu\ntiga\n", Some("\u{feff}satu\ndua\n")).await, Ok(true));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "\u{feff}satu\r\ntiga\r\n");
-        assert_eq!((save("x", Some("lama")).await, save("x", None).await), (Ok(false), Ok(false)));
+        std::fs::write(&path, "\u{feff}one\r\ntwo\r\n").unwrap();
+        assert_eq!(save("\u{feff}one\nthree\n", Some("\u{feff}one\ntwo\n")).await, Ok(true));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "\u{feff}one\r\nthree\r\n");
+        assert_eq!((save("x", Some("old")).await, save("x", None).await), (Ok(false), Ok(false)));
         std::fs::write(&path, [b'a', 0xe9]).unwrap();
         assert!(save("x", Some("a\u{fffd}")).await.is_err() && std::fs::read(&path).unwrap() == [b'a', 0xe9]);
         std::fs::remove_file(&path).unwrap();
@@ -439,28 +439,28 @@ mod tests {
         };
         git(&root, &["init", "-q", "-b", "main"]).await.unwrap();
         save("a b.txt", "1\n2\n3\n4\n5\n");
-        commit("awal").await;
-        git(&root, &["switch", "-qc", "fitur"]).await.unwrap();
-        git(&root, &["mv", "a b.txt", "pindah.txt"]).await.unwrap();
-        save("baru.txt", "x\n");
-        commit("kedua | bagian").await;
-        save("baru.txt", "x\ny\n");
-        save("belum.txt", "z\n");
+        commit("initial").await;
+        git(&root, &["switch", "-qc", "feature"]).await.unwrap();
+        git(&root, &["mv", "a b.txt", "moved.txt"]).await.unwrap();
+        save("added.txt", "x\n");
+        commit("second | part").await;
+        save("added.txt", "x\ny\n");
+        save("extra.txt", "z\n");
 
         let choices = compare_choices(root.clone()).await.unwrap();
-        assert_eq!((&choices["base"], choices["branches"].as_array().unwrap().len(), &choices["commits"][0]["title"], choices["commits"].as_array().unwrap().len()), (&json!("main"), 2, &json!("kedua | bagian"), 1));
+        assert_eq!((&choices["base"], choices["branches"].as_array().unwrap().len(), &choices["commits"][0]["title"], choices["commits"].as_array().unwrap().len()), (&json!("main"), 2, &json!("second | part"), 1));
         let brief = |found: &Value| found["files"].as_array().unwrap().iter().map(|f| format!("{} {} {} {}", f["kind"].as_str().unwrap(), f["path"].as_str().unwrap(), f["added"], f["removed"])).collect::<Vec<_>>();
         let all = compare(root.clone(), Some("main".into()), None).await.unwrap();
-        assert_eq!(brief(&all), ["new baru.txt 2 0", "new belum.txt 1 0", "renamed pindah.txt 0 0"]);
+        assert_eq!(brief(&all), ["new added.txt 2 0", "new extra.txt 1 0", "renamed moved.txt 0 0"]);
         assert!(all["to"].is_null() && all["files"][2]["old"] == "a b.txt" && all["files"][0]["stamp"].is_string());
-        assert_eq!(brief(&compare(root.clone(), None, None).await.unwrap()), ["modified baru.txt 1 0", "new belum.txt 1 0"]);
+        assert_eq!(brief(&compare(root.clone(), None, None).await.unwrap()), ["modified added.txt 1 0", "new extra.txt 1 0"]);
         let one = compare(root.clone(), None, choices["commits"][0]["id"].as_str().map(str::to_owned)).await.unwrap();
-        assert_eq!(brief(&one), ["new baru.txt 1 0", "renamed pindah.txt 0 0"]);
+        assert_eq!(brief(&one), ["new added.txt 1 0", "renamed moved.txt 0 0"]);
         let id = |key: &str| one[key].as_str().map(str::to_owned);
-        assert_eq!(file_versions(root.clone(), "baru.txt".into(), None, id("from"), id("to")).await.unwrap()["after"].as_str().unwrap().trim(), "x");
+        assert_eq!(file_versions(root.clone(), "added.txt".into(), None, id("from"), id("to")).await.unwrap()["after"].as_str().unwrap().trim(), "x");
         assert_eq!(brief(&compare(root.clone(), None, Some("main".into())).await.unwrap()), ["new a b.txt 5 0"]);
         assert!(compare(root.clone(), Some("--output=x".into()), None).await.is_err() && !root.join("x").exists());
-        assert!(file_versions(root, "baru.txt".into(), None, Some("HEAD --x".into()), None).await.is_err());
+        assert!(file_versions(root, "added.txt".into(), None, Some("HEAD --x".into()), None).await.is_err());
     }
 
     #[tokio::test]

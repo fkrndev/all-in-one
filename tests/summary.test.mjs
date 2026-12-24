@@ -20,7 +20,7 @@ test('counts, steps and activity', () => {
   assert.deepEqual(counts([edit('a', 'x\ny\n', 'x\nz\nw\n'), run('a')]), { added: 2, removed: 1 });
   assert.deepEqual(step(run('npm test')), { text: 'Ran', detail: 'npm test' });
   assert.deepEqual(step(read('a/b.js')), { text: 'Read', detail: 'b.js' });
-  assert.equal(activity(edit('s\\artifactd.c', undefined, 'x')), 'Writing artifactd.c');
+  assert.equal(activity(edit('s\\server.c', undefined, 'x')), 'Writing server.c');
   assert.equal(activity(run('make all\nx')), 'Running make all');
 });
 

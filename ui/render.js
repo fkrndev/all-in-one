@@ -88,7 +88,7 @@ export function parse(text) {
   return blocks;
 }
 
-/** Potongan teks: { kind: 'text' | 'code' | 'strong' | 'em' | 'link', text, url? }. */
+/** Pieces of text: { kind: 'text' | 'code' | 'strong' | 'em' | 'link', text, url? }. */
 export function inline(text) {
   const out = [], re = /`([^`]+)`|\*\*(.+?)\*\*|(?<![\w*])\*([^*\s][^*\n]*?)\*(?![\w*])|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
   let at = 0;

@@ -42,7 +42,7 @@ pub struct Translator {
     pub interrupted: bool,
 }
 
-/// Daftar perintah `/` dalam bentuk ACP.
+/// The list of `/` commands in ACP's shape.
 pub fn commands(list: &Value) -> Value {
     let list: Vec<_> = list.as_array().into_iter().flatten().map(|c| json!({ "name": c["name"], "description": c["description"], "input": { "hint": c["argumentHint"] } })).collect();
     json!({ "sessionUpdate": "available_commands_update", "availableCommands": list })

@@ -10,13 +10,13 @@ import { spawnSync } from 'node:child_process';
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'mcp' && ['add', 'add-json', 'remove', 'login'].includes(process.argv[3])) {
   const args = process.argv.slice(2), input = args.includes('-') ? readFileSync(0, 'utf8') : null;
   appendFileSync(process.env.FAKE_MCP_LOG, `${JSON.stringify({ agent: 'devin', args, input, secret: process.env.MCP_CLIENT_SECRET })}\n`);
-  if ('devin' === 'devin' && args[2] === 'gagal') { console.error('Server broken already exists'); process.exit(1); }
+  if ('devin' === 'devin' && args[2] === 'failed') { console.error('Server broken already exists'); process.exit(1); }
   process.exit();
 }
 const args = process.argv.slice(2).join(' ');
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'plugins') {
-  const log = process.env.FAKE_MCP_LOG, done = (existsSync(log) ? readFileSync(log, 'utf8') : '').includes('contoh/alat --local -y'.split(' ').join('","'));
-  if (process.argv[3] === 'list') console.log(done ? 'Plugins  1 installed\n\n  alat  v2.0.0  contoh/alat\n' : 'No plugins installed.');
+  const log = process.env.FAKE_MCP_LOG, done = (existsSync(log) ? readFileSync(log, 'utf8') : '').includes('example/tool --local -y'.split(' ').join('","'));
+  if (process.argv[3] === 'list') console.log(done ? 'Plugins  1 installed\n\n  tool  v2.0.0  example/tool\n' : 'No plugins installed.');
   else if (!args.endsWith('-y')) console.log('This install will add:\n  • tool v2.0.0\n      /tool:hello\nProceed with install? [y/N] Aborted.');
   else appendFileSync(log, `${JSON.stringify({ args: process.argv.slice(2) })}\n`);
   process.exit();
@@ -92,7 +92,7 @@ async function turn(id, whole) {
   update(id, { sessionUpdate: 'usage_update', used: 52000, size: 262144 }, false);
   await sleep(150);
   // A review's result: two findings, one on a changed line and one far away from any change.
-  if (text.startsWith('Review the code changes')) { s.seen = text; say('agent_message_chunk', text.includes('BERSIH') ? 'Nothing.\n```json\n[]\n```' : 'Here you go:\n```json\n[{"file":"src/app.js","line":2,"severity":"high","title":"b is off by one","detail":"It should be **3**."},{"file":"app.js","line":30,"severity":"low","title":"Old line is wrong","detail":""}]\n```'); return 'end_turn'; }
+  if (text.startsWith('Review the code changes')) { s.seen = text; say('agent_message_chunk', text.includes('CLEAN') ? 'Nothing.\n```json\n[]\n```' : 'Here you go:\n```json\n[{"file":"src/app.js","line":2,"severity":"high","title":"b is off by one","detail":"It should be **3**."},{"file":"app.js","line":30,"severity":"low","title":"Old line is wrong","detail":""}]\n```'); return 'end_turn'; }
   if (text.includes('QUOTA')) throw new Error('Quota exhausted.');
   if (text.includes('SHOWNOTE')) say('agent_message_chunk', `Note: ${note || 'none'}\n\n`);
   if (text.includes('SERVERS')) say('agent_message_chunk', `Servers: ${s.servers.map((x) => `${x.name} ${x.env.map((e) => e.name).join('+')}`).join() || 'none'}.\n\n`);
@@ -159,8 +159,8 @@ async function turn(id, whole) {
   }
   if (text.includes('ASKME')) { say('agent_message_chunk', 'Two options.\n\nWhich one do you want?'); return 'end_turn'; }
   // POTONG n: this answer and the next n-1 are cut off at the token limit.
-  if (text.match(/POTONG (\d+)/)) s.cut = Number(text.match(/POTONG (\d+)/)[1]);
-  if (s.cut > 0 && !state.stopped) { s.cut--; say('agent_message_chunk', `sepotong ${s.cut}`); return 'max_tokens'; }
+  if (text.match(/CUT (\d+)/)) s.cut = Number(text.match(/CUT (\d+)/)[1]);
+  if (s.cut > 0 && !state.stopped) { s.cut--; say('agent_message_chunk', `piece ${s.cut}`); return 'max_tokens'; }
   if (!state.stopped) say('agent_message_chunk', `**Echo:** ${text}${state.extra.map((x) => ` + ${x}`).join('')}`);
   return state.stopped ? 'cancelled' : 'end_turn';
 }

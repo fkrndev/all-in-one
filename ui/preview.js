@@ -105,7 +105,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
   }
   function note(p, kind, text) { p.logs.push({ kind, text: String(text).slice(0, 1500) }); if (p.logs.length > 200) p.logs.shift(); if (kind === 'error') drawBar(p); }
 
-  // ---- Halaman ----
+  // ---- Pages ----
 
   const tell = async (p, method, params) => (await connect())(method, params, p.session);
   function pageOf(cwd) {
@@ -216,7 +216,7 @@ export function previews({ approveRun, guard, folder, reveal, approve, toChat, a
     new IntersectionObserver(() => { if (p.session) cast(p, showing(p)).catch(() => {}); }).observe(p.node);
   }
 
-  // ---- Menunjuk elemen ----
+  // ---- Pointing at elements ----
 
   function picking(p, on) { p.picking = on; p.picker.ariaPressed = String(on); p.stage.dataset.picking = String(on); p.mark.hidden = true; if (on) p.stage.focus(); }
   function point(p, x, y) {

@@ -30,13 +30,13 @@ test('diff rebuilds both sides', () => {
 });
 
 test('markdown blocks', () => {
-  const blocks = parse('# Judul\nteks\nlanjut\n\n- a\n- b\n  sambung\n\n3. x\n4. y\n\n```js\n# bukan judul\n```\n| k | v |\n|---|---|\n| 1 | 2 |');
+  const blocks = parse('# Title\ntext\ncontinue\n\n- a\n- b\n  join\n\n3. x\n4. y\n\n```js\n# not title\n```\n| k | v |\n|---|---|\n| 1 | 2 |');
   assert.deepEqual(blocks, [
-    { type: 'heading', text: 'Judul' },
-    { type: 'p', text: 'teks\nlanjut' },
-    { type: 'ul', items: ['a', 'b\nsambung'], first: 1 },
+    { type: 'heading', text: 'Title' },
+    { type: 'p', text: 'text\ncontinue' },
+    { type: 'ul', items: ['a', 'b\njoin'], first: 1 },
     { type: 'ol', items: ['x', 'y'], first: 3 },
-    { type: 'code', text: '# bukan judul', lang: 'js' },
+    { type: 'code', text: '# not title', lang: 'js' },
     { type: 'table', head: ['k', 'v'], rows: [['1', '2']] },
   ]);
 });
@@ -51,8 +51,8 @@ test('inline marks', () => {
 });
 
 test('lists inside lists keep their own markers', () => {
-  const [list] = parse('1. Satu\n2. Dua:\n   - a\n   - b\n     lanjutan b\n3. Tiga');
-  assert.deepEqual([list.type, list.items[0], list.items[2], list.items[1].text], ['ol', 'Satu', 'Tiga', 'Dua:']);
-  assert.deepEqual(list.items[1].sub.map((b) => [b.type, b.items]), [['ul', ['a', 'b\nlanjutan b']]]);
-  assert.deepEqual(parse('- a\n  lanjutan\n- b')[0].items, ['a\nlanjutan', 'b']);
+  const [list] = parse('1. One\n2. Two:\n   - a\n   - b\n     more b\n3. Three');
+  assert.deepEqual([list.type, list.items[0], list.items[2], list.items[1].text], ['ol', 'One', 'Three', 'Two:']);
+  assert.deepEqual(list.items[1].sub.map((b) => [b.type, b.items]), [['ul', ['a', 'b\nmore b']]]);
+  assert.deepEqual(parse('- a\n  more\n- b')[0].items, ['a\nmore', 'b']);
 });

@@ -20,9 +20,9 @@ public static class Consoles {
 '@
 $known = [Consoles]::Now()
 $end = (Get-Date).AddMinutes(3)
-[Console]::Out.WriteLine('SIAP'); [Console]::Out.Flush()
+[Console]::Out.WriteLine('READY'); [Console]::Out.Flush()
 while ((Get-Date) -lt $end) {
   $now = [Consoles]::Now()
-  foreach ($w in $now.Keys) { if (-not $known.ContainsKey($w)) { $known[$w] = $now[$w]; [Console]::Out.WriteLine("JENDELA " + $now[$w]); [Console]::Out.Flush() } }
+  foreach ($w in $now.Keys) { if (-not $known.ContainsKey($w)) { $known[$w] = $now[$w]; [Console]::Out.WriteLine("WINDOW " + $now[$w]); [Console]::Out.Flush() } }
   Start-Sleep -Milliseconds 15
 }

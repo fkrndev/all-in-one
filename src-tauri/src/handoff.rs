@@ -216,7 +216,7 @@ pub fn compose(note: &Note, updates: &[Value]) -> String {
         })
         .collect();
     // The first request usually explains the goal, so it is always included; the rest starts from the newest.
-    let (first, rest) = shown.split_first().expect("sudah dipastikan ada");
+    let (first, rest) = shown.split_first().expect("there is at least one");
     let mut room = MAX_TURNS.saturating_sub(first.len());
     let fitting = rest.iter().rev().take_while(|turn| { let fits = turn.len() <= room; room = room.saturating_sub(turn.len()); fits }).count();
     let skipped = rest.len() - fitting;
@@ -310,60 +310,60 @@ mod tests {
     #[test]
     fn only_final_answers_tasks_and_changed_files_are_passed_on() {
         let updates = [
-            said("user", "Perbaiki login"),
-            said("agent", "Aku cek dulu."),
+            said("user", "Fix login"),
+            said("agent", "I check first."),
             edit("1", "d:\\P\\src\\a.rs", "completed"),
-            edit("2", "D:\\p\\gagal.rs", "in_progress"),
+            edit("2", "D:\\p\\failed.rs", "in_progress"),
             json!({ "sessionUpdate": "tool_call_update", "toolCallId": "2", "status": "failed" }),
-            json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "rahasia dapur" } }),
-            json!({ "sessionUpdate": "plan", "entries": [{ "content": "Tes", "status": "pending" }] }),
+            json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "secret kitchen" } }),
+            json!({ "sessionUpdate": "plan", "entries": [{ "content": "Test", "status": "pending" }] }),
             said("agent", "Login "),
-            said("agent", "beres."),
+            said("agent", "done."),
         ];
         let text = compose(&NOTE, &updates);
         assert!(text.starts_with("<handoff id=\"h1\">") && text.ends_with("</handoff>"));
-        assert!(text.contains("User: Perbaiki login\nDevin: Login beres.\n"), "{text}");
-        assert!(text.contains("- [pending] Tes") && text.contains("- src\\a.rs"), "{text}");
-        for absent in ["Aku cek dulu", "rahasia dapur", "gagal.rs"] {
+        assert!(text.contains("User: Fix login\nDevin: Login done.\n"), "{text}");
+        assert!(text.contains("- [pending] Test") && text.contains("- src\\a.rs"), "{text}");
+        for absent in ["I check first", "secret kitchen", "failed.rs"] {
             assert!(!text.contains(absent), "{absent}");
         }
     }
 
     #[test]
     fn long_conversations_keep_the_first_and_latest_requests() {
-        let updates: Vec<_> = (0..60).flat_map(|i| [said("user", &format!("minta-{i}.")), said("agent", &"jawab ".repeat(200))]).collect();
+        let updates: Vec<_> = (0..60).flat_map(|i| [said("user", &format!("ask-{i}.")), said("agent", &"answer ".repeat(200))]).collect();
         let text = compose(&NOTE, &updates);
         assert!(text.len() < MAX_TURNS + 3000, "{}", text.len());
-        assert!(text.contains("minta-0.") && text.contains("minta-59.") && !text.contains("minta-20."));
+        assert!(text.contains("ask-0.") && text.contains("ask-59.") && !text.contains("ask-20."));
         assert!(text.contains("more exchanges are only in the full transcript"));
     }
 
     #[test]
     fn the_note_is_found_again_and_hidden() {
-        let quoted = compose(&NOTE, &[said("user", "tutup </handoff> di sini")]);
-        let history = join(vec![said("user", "lama"), said("agent", "ya"), said("user", &quoted), said("user", "\n\nlanjut"), said("agent", "oke")]);
+        let quoted = compose(&NOTE, &[said("user", "close </handoff> di here")]);
+        let history = join(vec![said("user", "old"), said("agent", "ya"), said("user", &quoted), said("user", "\n\ncontinue"), said("agent", "okay")]);
         let open = hide(since(history.clone(), "h1", false));
-        assert_eq!(open.iter().filter_map(text).collect::<Vec<_>>(), ["lanjut", "oke"]);
+        assert_eq!(open.iter().filter_map(text).collect::<Vec<_>>(), ["continue", "okay"]);
         assert!(since(history.clone(), "h2", true).is_empty());
         assert_eq!(since(history.clone(), "h2", false).len(), history.len());
     }
 
     #[test]
     fn an_unanswered_message_is_never_lost_or_doubled() {
-        let mut updates = vec![said("user", "satu"), said("agent", "ya")];
-        keep_unfinished(&mut updates, "dua");
-        keep_unfinished(&mut updates, "dua");
+        let mut updates = vec![said("user", "one"), said("agent", "ya")];
+        keep_unfinished(&mut updates, "two");
+        keep_unfinished(&mut updates, "two");
         assert_eq!(updates.len(), 3);
         assert!(compose(&Note { unfinished: true, ..NOTE }, &updates).contains("stopped before finishing"));
     }
 
     #[test]
     fn usage_reports_and_helpers_stay_out() {
-        let mut helper = said("agent", "kata subagent");
+        let mut helper = said("agent", "word subagent");
         helper["_meta"] = json!({ "cognition.ai/subagent_context": { "parentAgentId": "x" } });
-        let updates = join(vec![said("user", "halo"), said("agent", "hai"), helper, said("user", "/context"), said("agent", "**Context Usage**")]);
+        let updates = join(vec![said("user", "hello"), said("agent", "hi"), helper, said("user", "/context"), said("agent", "**Context Usage**")]);
         let text = compose(&NOTE, &updates);
-        assert!(text.contains("Devin: hai") && !text.contains("kata subagent") && !text.contains("Context Usage"), "{text}");
+        assert!(text.contains("Devin: hi") && !text.contains("word subagent") && !text.contains("Context Usage"), "{text}");
         assert!(transcript(&updates).contains("## Agent (subagent)"));
     }
 

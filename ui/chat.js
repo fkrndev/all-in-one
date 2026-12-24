@@ -74,7 +74,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
       ...(point ? [el('button', { type: 'button', textContent: 'Restore files', title: `Put the project files back to how they were when ${agents[to].name} took over`, onclick: () => restore(s, point) })] : [])));
   }
 
-  // ---- Pesan ----
+  // ---- Messages ----
 
   const picture = (image) => el('img', { src: `data:${image.mimeType};base64,${image.data}`, alt: 'Attached image' });
 
@@ -155,7 +155,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     }, block.pause ?? 50);
   }
 
-  // ---- Langkah alat ----
+  // ---- Tool steps ----
 
   function group(s) {
     if (s.group) return s.group;
@@ -218,7 +218,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     });
   }
 
-  // ---- Izin ----
+  // ---- Permissions ----
 
   const label = (o) => ({ allow_once: 'Allow once', reject_once: 'Deny' })[o.optionId] ?? o.name;
 
@@ -278,7 +278,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     doing(s, 'Waiting for your answer');
   }
 
-  // ---- Baris status ----
+  // ---- The status line ----
 
   function doing(s, text) { if (s.status) s.status.text.textContent = text; }
 

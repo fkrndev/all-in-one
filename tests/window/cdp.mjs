@@ -34,10 +34,10 @@ export async function launch(exe, folder, dir, env = {}) {
   const until = async (what, expression, ms = 30000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) { const v = await js(`document.readyState === 'complete' && !!document.getElementById('input') && (${expression})`); if (v) { console.log('OK  ', what); return v; } await new Promise((r) => setTimeout(r, 150)); }
-    throw new Error('GAGAL: ' + what + '\n' + (await js('document.body.innerText')).slice(-400));
+    throw new Error('FAILED: ' + what + '\n' + (await js('document.body.innerText')).slice(-400));
   };
   const say = async (text) => { await js(`document.getElementById('input').focus()`); await cdp('Input.insertText', { text }); await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }); };
   const shot = async (name) => { const r = await cdp('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${dir}\\${name}.png`, Buffer.from(r.result.data, 'base64')); };
-  const close = async () => { const t0 = Date.now(); const ask = () => spawn('taskkill', ['/PID', String(app.pid)]), again = setInterval(ask, 1500); ask(); /* Hanya satu jendela yang ditutup setiap kali, sedangkan panel yang dilepas punya jendela sendiri. */ const t = setTimeout(() => { console.log('DIPAKSA'); app.kill(); }, 8000); const code = await exited; clearTimeout(t); clearInterval(again); ws.close(); return code + ' setelah ' + (Date.now() - t0) + ' ms'; };
+  const close = async () => { const t0 = Date.now(); const ask = () => spawn('taskkill', ['/PID', String(app.pid)]), again = setInterval(ask, 1500); ask(); /* Only one window that closed every times, while panel that detached of window own. */ const t = setTimeout(() => { console.log('FORCED'); app.kill(); }, 8000); const code = await exited; clearTimeout(t); clearInterval(again); ws.close(); return code + ' after ' + (Date.now() - t0) + ' ms'; };
   return { js, until, say, shot, close, errors, pid: app.pid, cdp };
 }

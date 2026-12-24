@@ -259,10 +259,10 @@ mod tests {
 
     /// With the real server: `cargo test -- --ignored database`. Downloads it if needed.
     #[tokio::test]
-    #[ignore = "perlu Node.js dan internet"]
+    #[ignore = "need Node.js and internet"]
     async fn a_real_database_is_checked() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("toko.db");
+        let path = folder.path().join("shop.db");
         std::fs::write(&path, "").unwrap();
         let good = servers("database", &json!({ "engine": "sqlite", "path": path })).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(check(&good[0].config).await, Ok(()));
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!((serde_json::from_str::<Value>(&input.unwrap()).unwrap()["oauth"]["clientId"].clone(), secret), (json!("id"), Some(("MCP_CLIENT_SECRET", "s".into()))));
         assert_eq!(command("devin", &made[0]).0[3..], ["--scope", "user", "--transport", "http", "--url", "https://gmailmcp.googleapis.com/mcp/v1", "--oauth-client-id", "id", "--oauth-client-secret", "s"]);
 
-        let made = servers("database", &json!({ "engine": "mysql", "host": "localhost", "port": "3306", "database": "toko", "user": "root", "password": " p" })).unwrap_or_else(|e| panic!("{e}"));
+        let made = servers("database", &json!({ "engine": "mysql", "host": "localhost", "port": "3306", "database": "shop", "user": "root", "password": " p" })).unwrap_or_else(|e| panic!("{e}"));
         let args = command("devin", &made[0]).0.join(" ");
         assert!(args.starts_with("mcp add database --scope user -e ") && args.contains("-e MYSQL_PASSWORD= p ") && args.ends_with("@toolbox-sdk/server@1.21.0 --prebuilt=mysql/data --stdio"), "{args}");
 
@@ -289,7 +289,7 @@ mod tests {
         let (args, input, _) = command("claude", &made[0]);
         // The token must not be visible in the list of processes.
         assert!(!args.join(" ").contains("Bearer") && input.unwrap().contains("Bearer t"));
-        for (kind, input) in [("github", json!({ "token": " " })), ("google", json!({ "clientId": "a", "clientSecret": "b" })), ("other", json!({ "name": "x", "url": "http://contoh.com" })), ("database", json!({ "engine": "mysql", "host": "h" })), ("lain", json!({}))] {
+        for (kind, input) in [("github", json!({ "token": " " })), ("google", json!({ "clientId": "a", "clientSecret": "b" })), ("other", json!({ "name": "x", "url": "http://example.com" })), ("database", json!({ "engine": "mysql", "host": "h" })), ("other", json!({}))] {
             assert!(servers(kind, &input).is_err(), "{kind}");
         }
         assert!(checked("a-b_1").is_ok() && checked("-x").is_err() && checked("a b").is_err());

@@ -47,9 +47,9 @@ test('a task that runs once', () => {
 });
 
 test('proposals are checked before the user sees them', () => {
-  const now = at('2026-12-24T10:00:00'), old = { name: '', prompt: '', repeat: 'daily', time: '09:00', day: 1, date: '2026-12-24', agent: 'devin', model: 'm', mode: 'ask' }, good = { name: 'Cek', message: 'cek error', repeat: 'daily', time: '09:00' };
-  assert.deepEqual(proposal(good, old, now), { ...old, name: 'Cek', prompt: 'cek error' });
-  assert.deepEqual(proposal({ ...good, agent: 'claude', repeat: 'weekly', day: 'Friday' }, old, now), { ...old, name: 'Cek', prompt: 'cek error', agent: 'claude', model: '', mode: '', repeat: 'weekly', day: 5 });
+  const now = at('2026-12-24T10:00:00'), old = { name: '', prompt: '', repeat: 'daily', time: '09:00', day: 1, date: '2026-12-24', agent: 'devin', model: 'm', mode: 'ask' }, good = { name: 'Check', message: 'check error', repeat: 'daily', time: '09:00' };
+  assert.deepEqual(proposal(good, old, now), { ...old, name: 'Check', prompt: 'check error' });
+  assert.deepEqual(proposal({ ...good, agent: 'claude', repeat: 'weekly', day: 'Friday' }, old, now), { ...old, name: 'Check', prompt: 'check error', agent: 'claude', model: '', mode: '', repeat: 'weekly', day: 5 });
   for (const [more, why] of [[{ message: ' ' }, /name and a message/], [{ repeat: 'yearly' }, /repeat must/], [{ time: '9:00' }, /HH:MM/], [{ time: undefined }, /Give the time/], [{ repeat: 'weekly' }, /Give the day/], [{ repeat: 'once' }, /Give the date/], [{ repeat: 'once', date: '2026-02-30' }, /real date/], [{ repeat: 'once', date: '2026-12-24' }, /already passed. It is now 2026-12-24 10:00/], [{ agent: 'gpt' }, /devin or claude/]]) assert.match(proposal({ ...good, ...more }, old, now), why);
-  assert.deepEqual(proposal({ time: '07:30' }, { ...old, id: 'x', name: 'Cek', prompt: 'a' }, now).time, '07:30');
+  assert.deepEqual(proposal({ time: '07:30' }, { ...old, id: 'x', name: 'Check', prompt: 'a' }, now).time, '07:30');
 });

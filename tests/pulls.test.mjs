@@ -2,20 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixRequest, pullWatch, trouble } from '../ui/pulls.js';
 
-const pr = (more = {}) => ({ number: 7, url: 'https://github.com/x/y/pull/7', state: 'OPEN', headRefOid: 'a', headRefName: 'f', mergeable: 'MERGEABLE', checks: [{ name: 'tes', result: 'failed', url: 'u' }, { name: 'b', result: 'passed' }], ...more });
+const pr = (more = {}) => ({ number: 7, url: 'https://github.com/x/y/pull/7', state: 'OPEN', headRefOid: 'a', headRefName: 'f', mergeable: 'MERGEABLE', checks: [{ name: 'test', result: 'failed', url: 'u' }, { name: 'b', result: 'passed' }], ...more });
 
 test('each failure is reported once per commit, after all checks finished', () => {
   const first = trouble(pr(), [], {});
   assert.deepEqual([first.failed.length, first.conflict], [1, false]);
   assert.equal(trouble(pr(), [], { asked: first.key }), null);
   assert.ok(trouble(pr({ headRefOid: 'b' }), [], { asked: first.key }));
-  assert.equal(trouble(pr({ checks: [{ name: 'tes', result: 'failed' }, { name: 'b', result: 'running' }] }), [], {}), null);
+  assert.equal(trouble(pr({ checks: [{ name: 'test', result: 'failed' }, { name: 'b', result: 'running' }] }), [], {}), null);
   assert.ok(trouble(pr({ checks: [], mergeable: 'CONFLICTING' }), [], {}).conflict);
-  const comments = [{ id: 'l1', who: 'budi', path: 'a.js', line: 3, text: 'ubah\nini' }];
+  const comments = [{ id: 'l1', who: 'alex', path: 'a.js', line: 3, text: 'edit\nthis' }];
   const what = trouble(pr(), comments, { asked: first.key });
   assert.deepEqual([what.failed.length, what.comments.length], [0, 1]);
   assert.equal(trouble(pr(), comments, { asked: first.key, seen: ['l1'] }), null);
-  assert.match(fixRequest(pr(), what), /budi commented on `a\.js` line 3:\n {3}> ubah\n {3}> ini\n\n[^]*Never force-push/);
+  assert.match(fixRequest(pr(), what), /alex commented on `a\.js` line 3:\n {3}> edit\n {3}> this\n\n[^]*Never force-push/);
 });
 
 test('watching asks, gives up after five tries, and archives finished work', async () => {
@@ -26,7 +26,7 @@ test('watching asks, gives up after five tries, and archives finished work', asy
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(sent.length, 1);
   await w.tick(); assert.equal(sent.length, 1);
-  branch = 'lain'; now = pr({ headRefOid: 'b' }); await w.tick(); await w.tick();
+  branch = 'other'; now = pr({ headRefOid: 'b' }); await w.tick(); await w.tick();
   assert.deepEqual([sent.length, told.length], [1, 1]);
   branch = 'f';
   for (const head of ['c', 'd', 'e', 'g', 'h']) { now = pr({ headRefOid: head }); await w.tick(); }

@@ -8,7 +8,7 @@ Object.assign(process.env, { AIO_REMOTE_DEVIN: '/mnt/d/project/duet/tests/remote
 writeFileSync(process.env.AIO_SSH_CONFIG, 'Host my-server\n  HostName 192.0.2.1\n');
 const { start } = await import('./lib.mjs');
 for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(file, { force: true });
-const h = await start('tes tempat'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
+const h = await start('test place'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
 const dialog = `(document.querySelector('.dialog')?.innerText ?? '')`, cwd = `\\\\${ssh ? 'ssh' : 'wsl.localhost'}\\${name}${root.replaceAll('/', '\\')}\\my app`, group = `[...document.querySelectorAll('#sessions section')].find((s) => s.querySelector('.name').title === ${JSON.stringify(cwd)})`, env = `${id('environment')}.innerText`, ready = `!${id('input')}.disabled && !!document.querySelector('#options .model') && document.querySelector('#mode button')?.disabled === false`;
 const field = (label, value) => js(`(()=>{const x=document.querySelector('.dialog [aria-label=${JSON.stringify(label)}]');x.value=${JSON.stringify(value)};x.dispatchEvent(new Event('change'))})()`);
 await h.run(async () => {

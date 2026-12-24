@@ -200,10 +200,10 @@ mod tests {
     #[test]
     fn output_and_exit_code_arrive() {
         let terminals = Terminals::default();
-        let (_, output, exit) = run(&terminals, &["/c", "echo halo-dunia& exit 7"]);
+        let (_, output, exit) = run(&terminals, &["/c", "echo hello-world& exit 7"]);
         assert_eq!(exit.recv_timeout(WAIT), Ok(7));
         let text: Vec<u8> = output.try_iter().flatten().collect();
-        assert!(String::from_utf8_lossy(&text).contains("halo-dunia"));
+        assert!(String::from_utf8_lossy(&text).contains("hello-world"));
         assert!(terminals.open.lock().unwrap().is_empty());
     }
 

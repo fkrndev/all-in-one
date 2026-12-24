@@ -10,7 +10,7 @@ const MAX_IMAGE = 10_000_000;
 export function composer({ input, menu, chips, folder, folders, commands, changed, submit, failed }) {
   let attachments = [], files = [], shown = [], at = 0, active = null, turn = 0;
 
-  // ---- Saran ----
+  // ---- Suggestions ----
 
   /** Project files with relative paths, and files from extra folders with full paths. */
   async function listAll() {
@@ -73,7 +73,7 @@ export function composer({ input, menu, chips, folder, folders, commands, change
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); hide(); submit(e.ctrlKey); }
   });
 
-  // ---- Lampiran ----
+  // ---- Attachments ----
 
   function drawChips() {
     chips.replaceChildren(...attachments.map((a) => el('span', { className: 'chip', title: a.path ?? a.name },

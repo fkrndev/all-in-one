@@ -266,9 +266,9 @@ mod tests {
         assert_eq!(found(root), [json!({ "name": "dev", "command": "pnpm", "args": ["run", "dev"] })]);
         assert!(verifies(root));
         std::fs::create_dir(root.join(".claude")).unwrap();
-        std::fs::write(root.join(".claude/launch.json"), "{ // komentar\n \"autoVerify\": false, /* dua */ \"configurations\": [{ \"name\": \"api // bukan komentar\", \"runtimeExecutable\": \"node\", \"runtimeArgs\": [\"s.js\"], \"port\": 81 }, { \"name\": \"rusak\" }] }").unwrap();
+        std::fs::write(root.join(".claude/launch.json"), "{ // comment\n \"autoVerify\": false, /* two */ \"configurations\": [{ \"name\": \"api // not comment\", \"runtimeExecutable\": \"node\", \"runtimeArgs\": [\"s.js\"], \"port\": 81 }, { \"name\": \"broken\" }] }").unwrap();
         let list = found(root);
-        assert_eq!((list.len(), &list[0]["name"], &list[0]["port"]), (1, &json!("api // bukan komentar"), &json!(81)));
+        assert_eq!((list.len(), &list[0]["name"], &list[0]["port"]), (1, &json!("api // not comment"), &json!(81)));
         assert!(!verifies(root));
     }
 

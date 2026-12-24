@@ -62,7 +62,7 @@ export function when(at, now) {
   return `${{ 0: 'today', 1: 'tomorrow', '-1': 'yesterday' }[days] ?? `${DAYS[a.getDay()].slice(0, 3)} ${a.getDate()} ${MONTHS[a.getMonth()]}`} at ${time}`;
 }
 
-// ---- Penjadwal ----
+// ---- The scheduler ----
 
 const STATE = { running: 'Running', done: 'Finished', failed: 'Failed', stopped: 'Interrupted', skipped: 'Skipped', missed: 'Missed' };
 
@@ -117,7 +117,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
     }));
   }
 
-  // ---- Tampilan ----
+  // ---- Display ----
 
   const select = (label, pairs, value) => el('select', { ariaLabel: label }, ...pairs.map(([v, name]) => el('option', { value: v, textContent: name, selected: v === value })));
   const field = (label, control, hint) => el('label', { className: 'form-row' }, el('span', { textContent: label }), control, ...(hint ? [el('small', { textContent: hint })] : []));

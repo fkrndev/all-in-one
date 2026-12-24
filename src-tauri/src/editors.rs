@@ -18,7 +18,7 @@ const KNOWN: [(&str, &str, &str); 7] = [
 ];
 
 fn program(id: &str) -> Option<PathBuf> {
-    // Untuk tes.
+    // For tests.
     if let Some(path) = std::env::var_os("AIO_EDITOR") {
         return (id == "vscode").then(|| path.into());
     }
@@ -93,7 +93,7 @@ mod tests {
         std::fs::write(folder.path().join("src/a b.js"), "x").unwrap();
         let find = async |text: &str| find_file(folder.path().into(), text.into()).await.map(|f| f["line"].as_u64());
         assert_eq!((find("src/a b.js").await, find("src\\a b.js:12").await, find("src/a b.js:7:3").await, find("src/a b.js:4-9").await), (Some(None), Some(Some(12)), Some(Some(7)), Some(Some(4))));
-        assert_eq!((find("src").await, find("tidak.js").await, find("").await), (None, None, None));
+        assert_eq!((find("src").await, find("never.js").await, find("").await), (None, None, None));
         assert_eq!(arguments("vscode", r"D:\a.js", Some(3)), ["--goto", r"D:\a.js:3"]);
         assert_eq!(arguments("notepadpp", r"D:\a.js", Some(3)), ["-n3", r"D:\a.js"]);
     }

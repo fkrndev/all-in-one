@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn every_server_speaks_mcp() {
-        let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("mati".to_owned()) };
+        let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("dead".to_owned()) };
         for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("devin", 3), ("claude", 3)] {
             let say = |message: Value| respond(kind, &message, &ask);
             let hello = say(json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
@@ -188,7 +188,7 @@ mod tests {
             assert_eq!(say(json!({ "id": 2, "method": "tools/list" })).unwrap()["result"]["tools"].as_array().unwrap().len(), count);
             assert_eq!(names(kind).len(), count);
             assert_eq!(say(json!({ "id": "x", "method": "tools/call", "params": { "name": "click", "arguments": { "ref": "e1" } } })).unwrap()["result"]["content"][0]["ref"], "e1");
-            assert_eq!(say(json!({ "id": 3, "method": "tools/call", "params": { "name": "lain" } })).unwrap()["result"]["isError"], true);
+            assert_eq!(say(json!({ "id": 3, "method": "tools/call", "params": { "name": "other" } })).unwrap()["result"]["isError"], true);
             assert_eq!(say(json!({ "id": 4, "method": "server/discover" })).unwrap()["error"]["code"], -32601);
         }
         assert!(team::guide("devin").contains("Devin") && !team::guide("claude").contains("Devin"));

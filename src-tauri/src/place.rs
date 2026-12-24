@@ -416,7 +416,7 @@ mod tests {
     async fn elsewhere_works_like_here() {
         use crate::{git as commits, snapshot, workspace};
         let parent = std::env::var("AIO_TEST_PLACE").expect("AIO_TEST_PLACE");
-        let cwd = PathBuf::from(format!(r"{parent}\aio-{}\a proyek", uuid::Uuid::new_v4().simple()));
+        let cwd = PathBuf::from(format!(r"{parent}\aio-{}\a project", uuid::Uuid::new_v4().simple()));
         let place = Place::of(&cwd);
         let inside = quote(&place.inside(&cwd.to_string_lossy()));
         let sh = async |script: &str| {

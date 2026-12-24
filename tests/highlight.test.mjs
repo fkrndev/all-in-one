@@ -10,12 +10,12 @@ test('languages are known by file name or label', () => {
 });
 
 test('the usual parts get a color', () => {
-  assert.deepEqual(kinds("const a = f('x // y', 0x1F); // akhir", 'js'), ['key:const', 'fn:f', "str:'x // y'", 'num:0x1F', 'com:// akhir']);
+  assert.deepEqual(kinds("const a = f('x // y', 0x1F); // end", 'js'), ['key:const', 'fn:f', "str:'x // y'", 'num:0x1F', 'com:// end']);
   assert.deepEqual(kinds('let x = a / b / c; y = /a[/]b/g', 'js'), ['key:let', 'str:/a[/]b/g']);
   assert.deepEqual(kinds("fn a<'x>(s: &'x str) -> String { println!(\"{s}\") }", 'rust'), ['key:fn', 'type:String', 'fn:println!', 'str:"{s}"']);
   assert.deepEqual(kinds('def f():\n  """a\n  b"""\n  return None # x', 'python'), ['key:def', 'fn:f', 'str:"""a\n  b"""', 'key:return', 'key:None', 'com:# x']);
   assert.deepEqual(kinds('{"a": "b", "c": [1, true]}', 'json'), ['prop:"a"', 'str:"b"', 'prop:"c"', 'num:1', 'key:true']);
-  assert.deepEqual(kinds('SELECT nama FROM toko -- semua', 'sql'), ['key:SELECT', 'key:FROM', 'com:-- semua']);
+  assert.deepEqual(kinds('SELECT name FROM shop -- all', 'sql'), ['key:SELECT', 'key:FROM', 'com:-- all']);
   assert.deepEqual(kinds('a:\n  b: "x" # y', 'conf'), ['prop:a', 'prop:  b', 'str:"x"', 'com:# y']);
   assert.deepEqual(kinds('.a { color: #fff; width: 10px }', 'css'), ['type:.a', 'prop:color', 'num:#fff', 'prop:width', 'num:10px']);
   assert.deepEqual(kinds('<a href="x">t</a>', 'html'), ['key:<a', 'prop:href', 'str:"x"', 'key:>', 'key:</a>']);

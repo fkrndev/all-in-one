@@ -30,7 +30,7 @@ export function docking({ node, middle, terminal, bar, tabAt, reorder, detach })
   };
   grip.ondblclick = () => { localStorage.removeItem(spot === 'bottom' ? 'side-height' : 'side-width'); size(0); };
 
-  // ---- Menyeret ----
+  // ---- Dragging ----
 
   bar.addEventListener('pointerdown', (e) => {
     if (e.button || e.target.closest('.x, .tool-button')) return;

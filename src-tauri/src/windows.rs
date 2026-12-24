@@ -13,7 +13,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
             if url.scheme() != "about" || !label.starts_with("panel-") {
                 return NewWindowResponse::Deny;
             }
-            let mut builder = WebviewWindowBuilder::new(&handle, label, WebviewUrl::External("about:blank".parse().expect("alamat tetap")))
+            let mut builder = WebviewWindowBuilder::new(&handle, label, WebviewUrl::External("about:blank".parse().expect("a constant address")))
                 .window_features(features)
                 .title("All in One Code")
                 .min_inner_size(360.0, 260.0)

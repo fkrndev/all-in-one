@@ -21,8 +21,8 @@ test('a later turn with the same number replaces what was undone', () => {
   let data = {};
   const turns = turnStore({ get: (k, d) => data[k] ?? d, set: (k, v) => { data[k] = v; } });
   for (const n of [1, 2, 3]) turns.put('a', { n });
-  turns.put('a', { n: 2, baru: true });
-  assert.deepEqual(turns.of('a'), [{ n: 1 }, { n: 2, baru: true }]);
+  turns.put('a', { n: 2, added: true });
+  assert.deepEqual(turns.of('a'), [{ n: 1 }, { n: 2, added: true }]);
   turns.room('a', 'a');
   turns.move('a', 'b');
   turns.room('b', 'b');

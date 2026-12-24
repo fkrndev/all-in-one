@@ -622,10 +622,10 @@ mod tests {
     fn undone_messages_disappear_and_later_ones_know_where_to_continue() {
         let said = |id: &str, text: &str| json!({ "sessionUpdate": "user_message_chunk", "content": { "type": "text", "text": text }, "_meta": { "cognition.ai/clientMessageId": id } });
         let end = |leaf: &str| json!({ "sessionUpdate": "turn_end", "leaf": leaf });
-        let mut log = vec![said("a", "satu"), said("a", "lampiran"), end("l1"), said("b", "dua"), said("c", "susulan"), end("l2"), said("d", "tiga"), end("l3")];
+        let mut log = vec![said("a", "one"), said("a", "lampiran"), end("l1"), said("b", "two"), said("c", "follow"), end("l2"), said("d", "three"), end("l3")];
         let found: Vec<_> = steps(&log).into_iter().map(|s| (s.id, s.summary, s.at, s.before)).collect();
-        assert_eq!(found, [("a".into(), "satu".into(), 0, None), ("b".into(), "dua".into(), 3, Some("l1".to_owned())), ("d".into(), "tiga".into(), 6, Some("l2".to_owned()))]);
-        log.extend([json!({ "sessionUpdate": "rewind", "to": "b" }), said("e", "ulang"), end("l4")]);
+        assert_eq!(found, [("a".into(), "one".into(), 0, None), ("b".into(), "two".into(), 3, Some("l1".to_owned())), ("d".into(), "three".into(), 6, Some("l2".to_owned()))]);
+        log.extend([json!({ "sessionUpdate": "rewind", "to": "b" }), said("e", "again"), end("l4")]);
         let log = rewound(log);
         assert_eq!(steps(&log).last().map(|s| (s.id.as_str(), s.before.as_deref())), Some(("e", Some("l1"))));
         assert_eq!(log.len(), 5);
@@ -635,7 +635,7 @@ mod tests {
     fn files_are_named_by_their_real_path() {
         assert_eq!(path("file:///D:/a%20b/%C3%A9%231.txt"), "D:/a b/é#1.txt");
         assert_eq!(path("file:///D:/100%"), "D:/100%");
-        let blocks = [json!({ "type": "text", "text": "lihat" }), json!({ "type": "resource_link", "uri": "file:///D:/x.txt" })];
+        let blocks = [json!({ "type": "text", "text": "show" }), json!({ "type": "resource_link", "uri": "file:///D:/x.txt" })];
         assert_eq!(content(&blocks)[1]["text"], "Files mentioned above:\nD:/x.txt");
     }
 

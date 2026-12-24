@@ -5,8 +5,8 @@ const { reviewText, checkText } = await import('../ui/changes.js');
 const { diffLines } = await import('../ui/render.js');
 
 test('comments name the file, the line and its code', () => {
-  const text = reviewText([{ path: 'a.js', line: 3, kind: 'add', code: '  let x;', text: 'ganti\nnamanya' }, { path: 'b.js', line: 1, kind: 'del', code: 'y', text: 'kembalikan' }]);
-  assert.match(text, /1\. `a\.js` line 3: `let x;`\n   ganti\n   namanya\n2\. `b\.js` line 1 \(removed line\)/);
+  const text = reviewText([{ path: 'a.js', line: 3, kind: 'add', code: '  let x;', text: 'change\nname' }, { path: 'b.js', line: 1, kind: 'del', code: 'y', text: 'return' }]);
+  assert.match(text, /1\. `a\.js` line 3: `let x;`\n   change\n   name\n2\. `b\.js` line 1 \(removed line\)/);
 });
 
 test('check results are summed up, failures first', () => {

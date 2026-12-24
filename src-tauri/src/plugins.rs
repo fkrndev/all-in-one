@@ -13,7 +13,7 @@ fn checked(name: &str) -> Result<&str, String> {
     if name.is_empty() || name.starts_with('-') || name.contains(['\n', '\r', '\0']) { Err("That is not a valid plugin.".into()) } else { Ok(name) }
 }
 
-/// `devin plugins list`: "  nama  v1.0.0  sumber".
+/// `devin plugins list`: "  name  v1.0.0  source".
 fn parse_devin(text: &str) -> Vec<Value> {
     text.lines()
         .filter_map(|line| line.strip_prefix("  ").filter(|rest| !rest.starts_with(' ')))
@@ -88,12 +88,12 @@ mod tests {
 
     #[test]
     fn lists_are_understood() {
-        let devin = parse_devin("Plugins  1 installed\n\n  aio-uji  v1.0.0  C:\\a b\\aio-uji\n\n");
-        assert_eq!(devin, [json!({ "id": "aio-uji", "name": "aio-uji", "version": "1.0.0", "detail": "C:\\a b\\aio-uji", "enabled": true, "removable": true })]);
+        let devin = parse_devin("Plugins  1 installed\n\n  aio-trial  v1.0.0  C:\\a b\\aio-trial\n\n");
+        assert_eq!(devin, [json!({ "id": "aio-trial", "name": "aio-trial", "version": "1.0.0", "detail": "C:\\a b\\aio-trial", "enabled": true, "removable": true })]);
         assert!(parse_devin("No plugins installed.").is_empty());
         let claude = parse_claude(&json!({
             "installed": [{ "id": "a@x", "version": "1", "scope": "user", "enabled": true }, { "id": "b@synced", "scope": "synced", "enabled": false, "displayName": "B" }],
-            "available": [{ "pluginId": "c@x", "name": "c", "description": "satu", "marketplaceName": "x", "installCount": 1 }, { "pluginId": "d@x", "name": "d", "installCount": 9 }],
+            "available": [{ "pluginId": "c@x", "name": "c", "description": "one", "marketplaceName": "x", "installCount": 1 }, { "pluginId": "d@x", "name": "d", "installCount": 9 }],
         }));
         assert_eq!((&claude["installed"][0]["name"], &claude["installed"][0]["removable"], &claude["installed"][1]["name"], &claude["installed"][1]["removable"]), (&json!("a"), &json!(true), &json!("B"), &json!(false)));
         assert_eq!(claude["available"][0]["id"], "d@x");

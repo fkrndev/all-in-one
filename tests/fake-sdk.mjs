@@ -5,7 +5,7 @@ const all = () => { const file = process.env.FAKE_SDK_STATE; return file && exis
 export const listSessions = async ({ includeProgrammatic = true } = {}) => all().filter((s) => includeProgrammatic || !s.program).map(({ messages, program, ...info }) => info);
 export const getSessionMessages = async (id) => all().find((s) => s.sessionId === id)?.messages ?? [];
 export const deleteSession = async (id) => {
-  const list = all(), log = `${process.env.FAKE_SDK_STATE}.dihapus`;
+  const list = all(), log = `${process.env.FAKE_SDK_STATE}.deleted`;
   writeFileSync(log, `${existsSync(log) ? readFileSync(log, 'utf8') : ''}${id}\n`);
   if (!list.some((s) => s.sessionId === id)) throw new Error(`Session ${id} not found`);
   writeFileSync(process.env.FAKE_SDK_STATE, JSON.stringify(list.filter((s) => s.sessionId !== id)));

@@ -123,7 +123,7 @@ mod tests {
         while let Ok(part) = rx.try_recv() {
             all.extend(part);
         }
-        println!("{} cuplikan", all.len() / 2);
+        println!("{} samples", all.len() / 2);
         assert!(all.len() > 32_000);
     }
 }

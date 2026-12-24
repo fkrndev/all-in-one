@@ -132,16 +132,16 @@ mod tests {
     fn conversations_survive_and_damage_is_skipped() {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(folder.path().join("sessions")).unwrap();
-        store.describe("a-1", json!({ "title": "Satu", "cwd": "D:\\x" })).unwrap();
+        store.describe("a-1", json!({ "title": "One", "cwd": "D:\\x" })).unwrap();
         store.append("a-1", &json!({ "n": 1 })).unwrap();
         store.append("a-1", &json!({ "n": 2 })).unwrap();
         let path = store.file("a-1", "jsonl").unwrap();
         OpenOptions::new().append(true).open(&path).unwrap().write_all(b"{\"at\":\"x\",\"upd").unwrap();
-        fs::write(folder.path().join("sessions/rusak.json"), "{").unwrap();
+        fs::write(folder.path().join("sessions/broken.json"), "{").unwrap();
 
         assert_eq!(store.read("a-1").unwrap(), [json!({ "n": 1 }), json!({ "n": 2 })]);
         assert_eq!(store.list().len(), 1);
-        assert_eq!(store.about("a-1").unwrap()["title"], "Satu");
+        assert_eq!(store.about("a-1").unwrap()["title"], "One");
         store.delete("a-1").unwrap();
         assert!(store.list().is_empty() && store.about("a-1").is_err());
         assert!(store.read("a-1").unwrap().is_empty());

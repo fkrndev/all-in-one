@@ -4,8 +4,8 @@ import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
 export async function start(name) {
   const [exe, dir] = process.argv.slice(2), repo = `${dir}\\${name}`;
   rmSync(repo, { recursive: true, force: true }); mkdirSync(repo + '\\src', { recursive: true });
-  writeFileSync(repo + '\\catatan saya.txt', 'zebra pertama\n'); writeFileSync(repo + '\\src\\app.js', 'let a = 1;\nlet b = 2;\n');
-  for (const c of ['init -q -b main', 'add .', '-c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm awal']) execSync('git ' + c, { cwd: repo, stdio: 'ignore' });
+  writeFileSync(repo + '\\note me.txt', 'zebra first\n'); writeFileSync(repo + '\\src\\app.js', 'let a = 1;\nlet b = 2;\n');
+  for (const c of ['init -q -b main', 'add .', '-c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm initial']) execSync('git ' + c, { cwd: repo, stdio: 'ignore' });
   const w = await launch(exe, repo, dir);
   const id = (x) => `document.getElementById('${x}')`;
   // Only sessions in the test folder may be touched.
@@ -27,9 +27,9 @@ export async function start(name) {
     },
     async run(steps) {
       let code = 0;
-      try { await w.until('quiet', `(['volume', 'toast'].forEach((k) => localStorage.setItem('notify-' + k, k === 'volume' ? '0' : 'false')), true)`); await w.until('ready', `!${id('input')}.disabled && !!document.querySelector('#options .model')`); await steps(); } catch (e) { code = 1; console.log(String(e.message)); await w.shot('gagal-' + name.replace(/ /g, '')); }
+      try { await w.until('quiet', `(['volume', 'toast'].forEach((k) => localStorage.setItem('notify-' + k, k === 'volume' ? '0' : 'false')), true)`); await w.until('ready', `!${id('input')}.disabled && !!document.querySelector('#options .model')`); await steps(); } catch (e) { code = 1; console.log(String(e.message)); await w.shot('failed-' + name.replace(/ /g, '')); }
       if (!await w.js(h.idle)) { await w.js(`${id('input')}.value=''; ${id('send')}.click()`); await new Promise((r) => setTimeout(r, 1500)); }
-      console.log('test sessions left:', await h.clean().catch((e) => e.message), '| galat konsol:', w.errors, '| keluar', await w.close());
+      console.log('test sessions left:', await h.clean().catch((e) => e.message), '| error console:', w.errors, '| exit', await w.close());
       process.exit(code || w.errors.length);
     } };
   return h;

@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os';
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'mcp' && ['add', 'add-json', 'remove', 'login'].includes(process.argv[3])) {
   const args = process.argv.slice(2), input = args.includes('-') ? readFileSync(0, 'utf8') : null;
   appendFileSync(process.env.FAKE_MCP_LOG, `${JSON.stringify({ agent: 'claude', args, input, secret: process.env.MCP_CLIENT_SECRET })}\n`);
-  if ('claude' === 'devin' && args[2] === 'gagal') { console.error('Server broken already exists'); process.exit(1); }
+  if ('claude' === 'devin' && args[2] === 'failed') { console.error('Server broken already exists'); process.exit(1); }
   process.exit();
 }
 if (process.env.FAKE_MCP_LOG && process.argv[2] === 'plugin') {
   const log = process.env.FAKE_MCP_LOG, args = process.argv.slice(2), done = (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : []).map((x) => JSON.parse(x).args.join(' ')), have = done.findLastIndex((x) => x.startsWith('plugin install')) > done.findLastIndex((x) => x.startsWith('plugin uninstall'));
-  if (args[1] === 'list') console.log(JSON.stringify({ installed: have ? [{ id: 'jarang@toko', version: '1.0', scope: 'user', enabled: true }] : [], available: [{ pluginId: 'jarang@toko', name: 'jarang', description: 'Membuat peta', marketplaceName: 'toko', installCount: 3 }, { pluginId: 'populer@toko', name: 'populer', description: 'Banyak dipakai', marketplaceName: 'toko', installCount: 900 }] }));
+  if (args[1] === 'list') console.log(JSON.stringify({ installed: have ? [{ id: 'rare@shop', version: '1.0', scope: 'user', enabled: true }] : [], available: [{ pluginId: 'rare@shop', name: 'rare', description: 'Make map', marketplaceName: 'shop', installCount: 3 }, { pluginId: 'popular@shop', name: 'popular', description: 'Many used', marketplaceName: 'shop', installCount: 900 }] }));
   else appendFileSync(log, `${JSON.stringify({ args })}\n`);
   process.exit();
 }
@@ -22,10 +22,10 @@ const args = process.argv.slice(2), option = (name) => (args.includes(name) ? ar
 const file = process.env.FAKE_CLAUDE_STATE ?? `${tmpdir()}/fake-claude.json`, known = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 if (args[0] === 'auth') {
   if (args[1] === 'logout') { known.account = null; writeFileSync(file, JSON.stringify(known)); }
-  else if (args[1] === 'login') { known.account = 'baru@example.com'; writeFileSync(file, JSON.stringify(known)); console.log('Login successful.'); }
+  else if (args[1] === 'login') { known.account = 'added@example.com'; writeFileSync(file, JSON.stringify(known)); console.log('Login successful.'); }
   else if (process.env.ANTHROPIC_API_KEY) console.log(JSON.stringify({ loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty' }));
   else if (known.account === null) { console.log(JSON.stringify({ loggedIn: false, authMethod: 'none' })); process.exit(1); }
-  else console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: known.account ?? 'tes@example.com', subscriptionType: 'pro' }));
+  else console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: known.account ?? 'test@example.com', subscriptionType: 'pro' }));
   process.exit();
 }
 const forked = args.includes('--fork-session'), session = forked ? option('--session-id') : option('--resume') ?? option('--session-id');
@@ -76,7 +76,7 @@ async function use(name, input, { ask = false, parent = null, done = () => ['ok'
   return input;
 }
 
-const end = (more = {}) => { memory.turns.push({ leaf, text: said }); known[session] = memory; writeFileSync(file, JSON.stringify(known)); state.cost += 0.0123; send({ type: 'result', subtype: 'success', is_error: false, result: '', stop_reason: 'end_turn', total_cost_usd: state.cost, queued_turn_count: 0, modelUsage: { [state.model]: { inputTokens: 3000, outputTokens: 100, cacheReadInputTokens: 20000, cacheCreationInputTokens: 0, contextWindow: 1000000 } }, ...more }); if (args.includes('--prompt-suggestions=true') && said.includes('SARAN')) send({ type: 'prompt_suggestion', suggestion: 'jalankan tesnya' }); };
+const end = (more = {}) => { memory.turns.push({ leaf, text: said }); known[session] = memory; writeFileSync(file, JSON.stringify(known)); state.cost += 0.0123; send({ type: 'result', subtype: 'success', is_error: false, result: '', stop_reason: 'end_turn', total_cost_usd: state.cost, queued_turn_count: 0, modelUsage: { [state.model]: { inputTokens: 3000, outputTokens: 100, cacheReadInputTokens: 20000, cacheCreationInputTokens: 0, contextWindow: 1000000 } }, ...more }); if (args.includes('--prompt-suggestions=true') && said.includes('SARAN')) send({ type: 'prompt_suggestion', suggestion: 'run tests' }); };
 
 async function answer(text) {
   known[session] = memory; writeFileSync(file, JSON.stringify(known));
@@ -100,7 +100,7 @@ async function answer(text) {
     const reply = await request({ subtype: 'can_use_tool', tool_name: 'AskUserQuestion', tool_use_id: 'q', input });
     if (reply.interrupt) turn.stopped = true; else await say(`Answer: ${JSON.stringify(reply.updatedInput?.answers ?? reply.message)}`);
   }
-  if (text.includes('PROPOSE')) { const ok = await use('ExitPlanMode', { plan: '# Rencana\n\n- langkah satu' }, { ask: true }); if (ok) { state.mode = 'acceptEdits'; send({ type: 'system', subtype: 'status', status: null, permissionMode: state.mode }); } }
+  if (text.includes('PROPOSE')) { const ok = await use('ExitPlanMode', { plan: '# Plan\n\n- step one' }, { ask: true }); if (ok) { state.mode = 'acceptEdits'; send({ type: 'system', subtype: 'status', status: null, permissionMode: state.mode }); } }
   if (text.includes('SUBAGENT')) {
     const id = `toolu_${randomUUID().slice(0, 8)}`;
     assistant([{ type: 'tool_use', id, name: 'Agent', input: { description: 'Count files', prompt: 'Count the files here.', subagent_type: 'Explore' } }]);
@@ -134,7 +134,7 @@ const controls = {
   get_context_usage: () => ({ model: 'claude-opus-5-6', totalTokens: 26675, maxTokens: 1000000, categories: [{ name: 'System prompt', tokens: 2669, kind: 'used' }, { name: 'Messages', tokens: 1188, kind: 'used' }, { name: 'Free space', tokens: 940325, kind: 'free' }] }),
   get_usage: () => ({ rate_limits: { limits: [{ kind: 'session', group: 'session', percent: 23, resets_at: new Date(Date.now() + 7200_000).toISOString() }, { kind: 'weekly_all', group: 'weekly', percent: 41, resets_at: new Date(Date.now() + 4 * 86400_000).toISOString() }] }, session: { total_cost_usd: state.cost, model_usage: { [state.model]: { inputTokens: 3000, outputTokens: 860, cacheReadInputTokens: 20000, cacheCreationInputTokens: 0 } } } }),
   mcp_status: () => ({ mcpServers: servers }),
-  side_question: ({ question, history = [] }) => ({ response: question.includes('KOSONG') ? null : `Aside: ${question.slice(0, 40)} (${history.length} before)`, synthetic: false }),
+  side_question: ({ question, history = [] }) => ({ response: question.includes('EMPTY') ? null : `Aside: ${question.slice(0, 40)} (${history.length} before)`, synthetic: false }),
   mcp_toggle: ({ serverName, enabled }) => { servers.find((x) => x.name === serverName).status = enabled ? 'connected' : 'disabled'; },
   mcp_reconnect: ({ serverName }) => { servers.find((x) => x.name === serverName).status = 'connected'; },
   rewind_files: ({ user_message_id, dry_run }) => {

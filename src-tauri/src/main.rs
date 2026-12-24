@@ -572,7 +572,7 @@ fn main() {
             terminal::open_terminal, terminal::write_terminal, terminal::terminal_drawn, terminal::resize_terminal, terminal::close_terminal
         ])
         .build(tauri::generate_context!())
-        .expect("gagal menyiapkan aplikasi")
+        .expect("could not set up the app")
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 app.state::<terminal::Terminals>().close_all();

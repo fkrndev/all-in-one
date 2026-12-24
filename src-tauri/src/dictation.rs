@@ -277,22 +277,22 @@ mod tests {
         let sound = Sound::new(Plain::new(Some(played)));
         let heard = Arc::new(Plain::new(Vec::new()));
         let copy = heard.clone();
-        let task = tokio::spawn(listen(listener, "k1".into(), "halaman".into(), sound, stopped, move |m| { copy.lock().unwrap().push(m); true }));
+        let task = tokio::spawn(listen(listener, "k1".into(), "page".into(), sound, stopped, move |m| { copy.lock().unwrap().push(m); true }));
 
-        assert!(ask(port, "GET /k1/ HTTP/1.1\r\n\r\n").await.ends_with("halaman"));
-        play.send(b"suara".to_vec()).unwrap();
+        assert!(ask(port, "GET /k1/ HTTP/1.1\r\n\r\n").await.ends_with("page"));
+        play.send(b"sound".to_vec()).unwrap();
         drop(play);
-        assert!(ask(port, "GET /lain/sound HTTP/1.1\r\n\r\n").await.starts_with("HTTP/1.1 404"));
-        assert!(ask(port, "GET /k1/sound HTTP/1.1\r\n\r\n").await.ends_with("suara"));
-        assert!(ask(port, &post("/salah/say", r#"{"text":"penyusup"}"#)).await.starts_with("HTTP/1.1 404"));
+        assert!(ask(port, "GET /other/sound HTTP/1.1\r\n\r\n").await.starts_with("HTTP/1.1 404"));
+        assert!(ask(port, "GET /k1/sound HTTP/1.1\r\n\r\n").await.ends_with("sound"));
+        assert!(ask(port, &post("/wrong/say", r#"{"text":"intruder"}"#)).await.starts_with("HTTP/1.1 404"));
         ask(port, &post("/k1/say", r#"{"listening":true}"#)).await;
         let waiting = tokio::spawn(async move { ask(port, "GET /k1/stop HTTP/1.1\r\n\r\n").await });
         tokio::time::sleep(Duration::from_millis(100)).await;
         stop.send(true).unwrap();
         assert!(waiting.await.unwrap().ends_with("stop"));
-        ask(port, &post("/k1/say", r#"{"text":"kata terakhir é"}"#)).await;
+        ask(port, &post("/k1/say", r#"{"text":"word last é"}"#)).await;
         ask(port, &post("/k1/say", r#"{"ended":true}"#)).await;
         tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap();
-        assert_eq!(*heard.lock().unwrap(), [json!({ "listening": true }), json!({ "text": "kata terakhir é" })]);
+        assert_eq!(*heard.lock().unwrap(), [json!({ "listening": true }), json!({ "text": "word last é" })]);
     }
 }

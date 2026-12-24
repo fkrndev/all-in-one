@@ -17,6 +17,6 @@ test('the marker shows how much of a limit period has passed', async () => {
   const { elapsedShare } = await import('../ui/usage.js'), now = 1e12, h = 3600_000;
   assert.equal(elapsedShare({ kind: 'five_hour', resets: now + 2.5 * h }, now), 50);
   assert.equal(elapsedShare({ kind: 'weekly_all', resets: now + 42 * h }, now), 75);
-  assert.equal(elapsedShare({ kind: 'lain', resets: now + h }, now), null);
+  assert.equal(elapsedShare({ kind: 'other', resets: now + h }, now), null);
   assert.equal(elapsedShare({ kind: 'session', resets: null }, now), null);
 });

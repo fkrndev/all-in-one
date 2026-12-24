@@ -37,13 +37,13 @@ fn streamed_text_shows_once_but_is_recorded_whole() {
     let mut outs = t.feed(json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_start", "message": { "id": "m1" } } }));
     outs.extend(t.feed(delta("Ha")));
     outs.extend(t.feed(delta("lo")));
-    outs.extend(t.feed(says("m1", None, json!([{ "type": "text", "text": "Halo" }]))));
+    outs.extend(t.feed(says("m1", None, json!([{ "type": "text", "text": "Hello" }]))));
     let shown: Vec<_> = updates(&outs).iter().map(|u| u["content"]["text"].as_str().unwrap().to_owned()).collect();
     assert_eq!(shown, ["Ha", "lo"]);
-    assert_eq!(records(&outs)[0]["content"]["text"], "Halo");
+    assert_eq!(records(&outs)[0]["content"]["text"], "Hello");
     // Without streaming, the complete message is shown.
-    let outs = t.feed(says("m2", None, json!([{ "type": "text", "text": "Utuh" }])));
-    assert_eq!(updates(&outs)[0]["content"]["text"], "Utuh");
+    let outs = t.feed(says("m2", None, json!([{ "type": "text", "text": "Whole" }])));
+    assert_eq!(updates(&outs)[0]["content"]["text"], "Whole");
 }
 
 #[test]
@@ -81,10 +81,10 @@ fn subagents_own_their_steps() {
 #[test]
 fn tasks_follow_their_real_ids() {
     let mut t = Translator::new("s");
-    t.feed(says("m", None, json!([{ "type": "tool_use", "id": "x", "name": "TaskCreate", "input": { "subject": "Tulis" } }])));
+    t.feed(says("m", None, json!([{ "type": "tool_use", "id": "x", "name": "TaskCreate", "input": { "subject": "Write" } }])));
     t.feed(result_of("x", "ok", json!({ "task": { "id": "7" } })));
     let plan = updates(&t.feed(says("m", None, json!([{ "type": "tool_use", "id": "y", "name": "TaskUpdate", "input": { "taskId": "7", "status": "completed" } }]))));
-    assert_eq!(plan[0]["entries"], json!([{ "content": "Tulis", "status": "completed" }]));
+    assert_eq!(plan[0]["entries"], json!([{ "content": "Write", "status": "completed" }]));
 }
 
 #[test]
@@ -194,11 +194,11 @@ fn an_awaited_subagent_reports_once_without_internal_notes() {
     let mut t = Translator::new("s");
     let mut outs = t.feed(says("m", None, json!([{ "type": "tool_use", "id": "a1", "name": "Agent", "input": { "description": "List files", "prompt": "List", "subagent_type": "Explore" } }])));
     outs.extend(t.feed(json!({ "type": "system", "subtype": "task_started", "task_id": "x", "tool_use_id": "a1", "is_backgrounded": false, "task_type": "local_agent" })));
-    outs.extend(t.feed(json!({ "type": "system", "subtype": "task_notification", "task_id": "x", "tool_use_id": "a1", "status": "completed", "summary": "halo.txt" })));
-    outs.extend(t.feed(result_of("a1", "  <tools-used-before-summary>Glob</tools-used-before-summary>\n[Subagent hand-back] ...\n  halo.txt", json!({ "status": "completed", "agentId": "x", "content": [{ "type": "text", "text": "halo.txt" }] }))));
+    outs.extend(t.feed(json!({ "type": "system", "subtype": "task_notification", "task_id": "x", "tool_use_id": "a1", "status": "completed", "summary": "hello.txt" })));
+    outs.extend(t.feed(result_of("a1", "  <tools-used-before-summary>Glob</tools-used-before-summary>\n[Subagent hand-back] ...\n  hello.txt", json!({ "status": "completed", "agentId": "x", "content": [{ "type": "text", "text": "hello.txt" }] }))));
     let text = serde_json::to_string(&records(&outs)).unwrap();
     assert_eq!(text.matches("subagent_completed").count(), 1, "{text}");
-    assert!(text.contains("halo.txt") && !text.contains("hand-back"), "{text}");
+    assert!(text.contains("hello.txt") && !text.contains("hand-back"), "{text}");
 }
 
 #[test]
@@ -233,28 +233,28 @@ fn continuing_from_a_point_and_forking_use_the_official_flags() {
 fn a_session_from_elsewhere_becomes_an_ordinary_record() {
     let user = |uuid: &str, content: Value| json!({ "type": "user", "uuid": uuid, "parent_tool_use_id": null, "message": { "content": content } });
     let claude = |uuid: &str, content: Value| json!({ "type": "assistant", "uuid": uuid, "parent_tool_use_id": null, "message": { "id": uuid, "content": content } });
-    let mut hidden = user("x", "rahasia".into());
+    let mut hidden = user("x", "secret".into());
     hidden["is_meta"] = true.into();
     let mut summary = user("s", "This session is being continued".into());
     summary["isCompactSummary"] = true.into();
     let log = translate::replay(&[
         summary,
-        user("u1", "<system-reminder>abaikan</system-reminder>\nhalo".into()),
+        user("u1", "<system-reminder>ignore</system-reminder>\nhello".into()),
         hidden,
-        claude("a1", json!([{ "type": "text", "text": "hai" }, { "type": "tool_use", "id": "t1", "name": "TaskCreate", "input": { "subject": "satu" } }])),
-        user("r1", json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "Task #7 created successfully: satu" }])),
+        claude("a1", json!([{ "type": "text", "text": "hi" }, { "type": "tool_use", "id": "t1", "name": "TaskCreate", "input": { "subject": "one" } }])),
+        user("r1", json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "Task #7 created successfully: one" }])),
         claude("a2", json!([{ "type": "tool_use", "id": "t2", "name": "TaskUpdate", "input": { "taskId": "7", "status": "completed" } }])),
         user("n", "<task-notification><x>1</x></task-notification>".into()),
         user("i", json!([{ "type": "text", "text": "[Request interrupted by user]" }])),
         user("u2", "<command-message>review</command-message><command-name>/review</command-name><command-args>12</command-args>".into()),
-        user("u3", json!([{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AA" } }, { "type": "text", "text": "ini" }])),
+        user("u3", json!([{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AA" } }, { "type": "text", "text": "this" }])),
         claude("a3", json!([{ "type": "text", "text": "ya" }])),
     ]);
     let kinds: Vec<_> = log.iter().map(|u| u["sessionUpdate"].as_str().unwrap()).collect();
     assert_eq!(kinds, ["agent_message_chunk", "user_message_chunk", "agent_message_chunk", "plan", "plan", "turn_end", "user_message_chunk", "turn_end", "user_message_chunk", "user_message_chunk", "agent_message_chunk", "turn_end"]);
-    assert_eq!((&log[1]["content"]["text"], &log[1]["_meta"]["cognition.ai/clientMessageId"]), (&json!("halo"), &json!("u1")));
+    assert_eq!((&log[1]["content"]["text"], &log[1]["_meta"]["cognition.ai/clientMessageId"]), (&json!("hello"), &json!("u1")));
     assert_eq!(log[4]["entries"][0]["status"], "completed");
     assert_eq!((&log[5]["leaf"], &log[11]["leaf"]), (&json!("a2"), &json!("a3")));
     assert_eq!(log[6]["content"]["text"], "/review 12");
-    assert_eq!((&log[8]["content"]["mimeType"], &log[9]["content"]["text"]), (&json!("image/png"), &json!("ini")));
+    assert_eq!((&log[8]["content"]["mimeType"], &log[9]["content"]["text"]), (&json!("image/png"), &json!("this")));
 }

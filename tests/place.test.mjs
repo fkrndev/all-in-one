@@ -10,8 +10,8 @@ test('folders elsewhere are recognized and their paths translated both ways', ()
   assert.equal(outward(wsl, '/home/me/app/a b.js'), `${wsl}\\a b.js`);
   assert.equal(outward('D:\\x', '/home'), '/home');
   assert.equal(inward(ssh, `${ssh}\\src\\a.js`), '/srv/app/src/a.js');
-  assert.equal(inward(wsl, 'D:\\foto\\a.png'), '/mnt/d/foto/a.png');
-  assert.throws(() => inward(ssh, 'D:\\foto\\a.png'), /me@server cannot read it/);
+  assert.equal(inward(wsl, 'D:\\photo\\a.png'), '/mnt/d/photo/a.png');
+  assert.throws(() => inward(ssh, 'D:\\photo\\a.png'), /me@server cannot read it/);
 });
 
 test('updates from an agent there name files as the app knows them', () => {

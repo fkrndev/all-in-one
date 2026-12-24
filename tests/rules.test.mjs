@@ -11,5 +11,5 @@ test('rules are written in each agent’s own language', () => {
 });
 
 test('rules are explained in plain words', () => {
-  for (const [rule, text] of [['Exec(npm run)', 'Commands that start with “npm run”'], ['Bash(git:*)', 'Commands that start with “git”'], ['Bash(npm test)', 'The command “npm test”'], ['PowerShell(git *)', 'Commands that start with “git” in PowerShell'], ['Edit(src/**)', 'Changing src/**'], ['WebFetch(domain:a.com)', 'Opening a.com'], ['mcp__github__list', 'Connector tool github · list'], ['aneh', '']]) assert.equal(meaning(rule), text, rule);
+  for (const [rule, text] of [['Exec(npm run)', 'Commands that start with “npm run”'], ['Bash(git:*)', 'Commands that start with “git”'], ['Bash(npm test)', 'The command “npm test”'], ['PowerShell(git *)', 'Commands that start with “git” in PowerShell'], ['Edit(src/**)', 'Changing src/**'], ['WebFetch(domain:a.com)', 'Opening a.com'], ['mcp__github__list', 'Connector tool github · list'], ['odd', '']]) assert.equal(meaning(rule), text, rule);
 });

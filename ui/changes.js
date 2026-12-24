@@ -131,7 +131,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
   /** While its checks run and the panel is visible, the status updates by itself. */
   function again(cwd, pr) { if (pr?.checks.some((c) => c.result === 'running')) watch = setTimeout(() => { if (visible() && cwd === folder()) lookUp(cwd); }, 30_000); }
 
-  // ---- Komentar ----
+  // ---- Comments ----
 
   let last = null;
   const bar = el('div', { className: 'review-bar', hidden: true });
@@ -240,7 +240,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     return { node, ready };
   }
 
-  // ---- Pembanding ----
+  // ---- What to compare with ----
 
   const versus = new Map(), kept = () => versus.get(folder()?.toLowerCase()) ?? { kind: 'work' };
   const choose = (next) => { versus.set(folder().toLowerCase(), next); drawn.clear(); panel.scrollTop = 0; return refresh(); };

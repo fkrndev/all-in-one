@@ -21,7 +21,7 @@ const toggle = (label, on, change) => {
   return b;
 };
 
-// ---- Menambah konektor ----
+// ---- Adding a connector ----
 
 const GOOGLE = 'https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true';
 const KINDS = {
@@ -121,7 +121,7 @@ function connector(c, { agent, claude, guard, signIn, signedIn, changed, tools, 
   return row;
 }
 
-// ---- Plugin ----
+// ---- Plugins ----
 
 const RISK = 'Plugins can run commands on your computer, with your rights. Only install what you trust.';
 const FEW = 30;

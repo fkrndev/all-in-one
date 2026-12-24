@@ -20,7 +20,7 @@ test('rank prefers file names over folders', () => {
 
 test('mentions only finds real files, with or without punctuation', () => {
   const files = ['a.js', 'my file.txt', 'dir/b.c'];
-  assert.deepEqual(mentions(`cek @a.js, ${mention('my file.txt')} (dan) @dir/b.c. x@a.js @tidak`, files), files);
+  assert.deepEqual(mentions(`check @a.js, ${mention('my file.txt')} (and) @dir/b.c. x@a.js @never`, files), files);
 });
 
 test('fileUri escapes special characters', () => {

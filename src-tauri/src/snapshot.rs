@@ -170,7 +170,7 @@ async fn put_back(cwd: &Path, point: &str, files: Vec<(&'static str, String)>) -
     Ok(())
 }
 
-// ---- Perubahan per giliran ----
+// ---- Changes per turn ----
 
 /// New files of this size, such as videos, are not copied into git just for a card about changes.
 const MAX_NEW: u64 = 50_000_000;
@@ -274,31 +274,31 @@ mod tests {
         for args in [&["init", "-q"][..], &["config", "core.autocrlf", "false"]] {
             git(&cwd, None, args, None).await.unwrap();
         }
-        fs::write(cwd.join("a b.txt"), "satu\ndua\n").unwrap();
-        fs::write(cwd.join("hapus.txt"), "x\n").unwrap();
-        fs::write(cwd.join("lain.txt"), "tetap\n").unwrap();
+        fs::write(cwd.join("a b.txt"), "one\ntwo\n").unwrap();
+        fs::write(cwd.join("gone.txt"), "x\n").unwrap();
+        fs::write(cwd.join("other.txt"), "kept\n").unwrap();
         let from = turn_start(cwd.clone(), "claude:x".into()).await.unwrap();
-        fs::write(cwd.join("a b.txt"), "satu\nDUA\ntiga\n").unwrap();
-        fs::remove_file(cwd.join("hapus.txt")).unwrap();
-        fs::write(cwd.join("baru.bin"), [0, 1, 2]).unwrap();
+        fs::write(cwd.join("a b.txt"), "one\nTWO\nthree\n").unwrap();
+        fs::remove_file(cwd.join("gone.txt")).unwrap();
+        fs::write(cwd.join("added.bin"), [0, 1, 2]).unwrap();
         let end = turn_end(cwd.clone(), "claude:x".into(), from.clone()).await.unwrap();
         let to = end["to"].as_str().unwrap().to_owned();
         assert_eq!(end["files"], json!([
-            { "path": "a b.txt", "kind": "modified", "added": 2, "removed": 1 }, { "path": "baru.bin", "kind": "new", "added": null, "removed": null }, { "path": "hapus.txt", "kind": "deleted", "added": 0, "removed": 1 },
+            { "path": "a b.txt", "kind": "modified", "added": 2, "removed": 1 }, { "path": "added.bin", "kind": "new", "added": null, "removed": null }, { "path": "gone.txt", "kind": "deleted", "added": 0, "removed": 1 },
         ]));
         // The user's edits in other files neither get in the way nor go back.
-        fs::write(cwd.join("lain.txt"), "suntinganku\n").unwrap();
+        fs::write(cwd.join("other.txt"), "mine\n").unwrap();
         let swap = |now: &String, back: &String, force| turn_swap(cwd.clone(), "claude:x".into(), now.clone(), back.clone(), force);
         assert_eq!(swap(&to, &from, false).await, Ok(vec![]));
-        assert_eq!((read("a b.txt"), read("hapus.txt"), read("baru.bin"), read("lain.txt")), (Some("satu\ndua\n".into()), Some("x\n".into()), None, Some("suntinganku\n".into())));
+        assert_eq!((read("a b.txt"), read("gone.txt"), read("added.bin"), read("other.txt")), (Some("one\ntwo\n".into()), Some("x\n".into()), None, Some("mine\n".into())));
         assert_eq!(swap(&from, &to, false).await, Ok(vec![]));
-        assert_eq!((read("a b.txt"), read("hapus.txt")), (Some("satu\nDUA\ntiga\n".into()), None));
+        assert_eq!((read("a b.txt"), read("gone.txt")), (Some("one\nTWO\nthree\n".into()), None));
         // In the same file: nothing is written until the user confirms.
-        fs::write(cwd.join("a b.txt"), "punyaku\n").unwrap();
+        fs::write(cwd.join("a b.txt"), "mine\n").unwrap();
         assert_eq!(swap(&to, &from, false).await, Ok(vec!["a b.txt".into()]));
-        assert_eq!((read("a b.txt"), read("hapus.txt")), (Some("punyaku\n".into()), None));
+        assert_eq!((read("a b.txt"), read("gone.txt")), (Some("mine\n".into()), None));
         assert_eq!(swap(&to, &from, true).await, Ok(vec!["a b.txt".into()]));
-        assert_eq!((read("a b.txt"), read("hapus.txt")), (Some("satu\ndua\n".into()), Some("x\n".into())));
+        assert_eq!((read("a b.txt"), read("gone.txt")), (Some("one\ntwo\n".into()), Some("x\n".into())));
         assert!(!line(git(&cwd, None, &["for-each-ref", "refs/all-in-one"], None).await.unwrap()).is_empty());
         turn_forget(cwd.clone(), "claude:x".into()).await;
         assert!(line(git(&cwd, None, &["for-each-ref", "refs/all-in-one"], None).await.unwrap()).is_empty());
@@ -332,26 +332,26 @@ mod tests {
         for args in [&["init", "-q"][..], &["config", "core.autocrlf", "false"]] {
             git(cwd, None, args, None).await.unwrap();
         }
-        fs::write(cwd.join(".gitignore"), "rahasia\n").unwrap();
-        fs::write(cwd.join("a b.txt"), "satu\n").unwrap();
-        fs::write(cwd.join("hapus.txt"), "ada\n").unwrap();
+        fs::write(cwd.join(".gitignore"), "secret\n").unwrap();
+        fs::write(cwd.join("a b.txt"), "one\n").unwrap();
+        fs::write(cwd.join("gone.txt"), "there\n").unwrap();
         git(cwd, None, &["add", "a b.txt"], None).await.unwrap();
         let status = git(cwd, None, &["status", "--porcelain"], None).await.unwrap();
 
         let point = take(cwd, "s1").await.unwrap();
         assert_eq!(git(cwd, None, &["status", "--porcelain"], None).await.unwrap(), status);
-        fs::write(cwd.join("a b.txt"), "dua\n").unwrap();
-        fs::write(cwd.join("baru.txt"), "x\n").unwrap();
-        fs::write(cwd.join("rahasia"), "tetap\n").unwrap();
-        fs::remove_file(cwd.join("hapus.txt")).unwrap();
+        fs::write(cwd.join("a b.txt"), "two\n").unwrap();
+        fs::write(cwd.join("added.txt"), "x\n").unwrap();
+        fs::write(cwd.join("secret"), "kept\n").unwrap();
+        fs::remove_file(cwd.join("gone.txt")).unwrap();
         let mut kinds: Vec<_> = preview(cwd, "s1", &point).await.unwrap().as_array().unwrap().iter().map(|f| format!("{} {}", f["kind"].as_str().unwrap(), f["path"].as_str().unwrap())).collect();
         kinds.sort();
-        assert_eq!(kinds, ["delete baru.txt", "recreate hapus.txt", "restore a b.txt"]);
+        assert_eq!(kinds, ["delete added.txt", "recreate gone.txt", "restore a b.txt"]);
 
         let undo = restore(cwd, "s1", &point).await.unwrap();
-        assert_eq!((read("a b.txt"), read("baru.txt"), read("hapus.txt"), read("rahasia")), (Some("satu\n".into()), None, Some("ada\n".into()), Some("tetap\n".into())));
+        assert_eq!((read("a b.txt"), read("added.txt"), read("gone.txt"), read("secret")), (Some("one\n".into()), None, Some("there\n".into()), Some("kept\n".into())));
         restore(cwd, "s1", &undo).await.unwrap();
-        assert_eq!((read("a b.txt"), read("baru.txt"), read("hapus.txt")), (Some("dua\n".into()), Some("x\n".into()), None));
+        assert_eq!((read("a b.txt"), read("added.txt"), read("gone.txt")), (Some("two\n".into()), Some("x\n".into()), None));
         assert!(git(cwd, None, &["branch", "-a"], None).await.unwrap().is_empty());
 
         forget(cwd, "s1").await;

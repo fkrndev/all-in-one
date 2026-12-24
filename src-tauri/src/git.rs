@@ -279,19 +279,19 @@ mod tests {
 
     #[test]
     fn branches_and_checks_are_understood() {
-        let state = parse_branch("# branch.oid abc\n# branch.head fitur\n# branch.upstream origin/fitur\n# branch.ab +2 -1\n1 .M N... x");
-        assert_eq!((&state["branch"], &state["ahead"], &state["behind"], &state["commits"]), (&json!("fitur"), &json!(2), &json!(1), &json!(true)));
+        let state = parse_branch("# branch.oid abc\n# branch.head feature\n# branch.upstream origin/feature\n# branch.ab +2 -1\n1 .M N... x");
+        assert_eq!((&state["branch"], &state["ahead"], &state["behind"], &state["commits"]), (&json!("feature"), &json!(2), &json!(1), &json!(true)));
         assert_eq!(parse_branch("# branch.oid (initial)\n# branch.head (detached)")["branch"], Value::Null);
-        let pr = summary(json!({ "number": 1, "statusCheckRollup": [{ "name": "tes", "conclusion": "FAILURE", "detailsUrl": "u" }, { "name": "build", "conclusion": "", "status": "IN_PROGRESS" }, { "context": "luar", "state": "SUCCESS" }] }));
+        let pr = summary(json!({ "number": 1, "statusCheckRollup": [{ "name": "test", "conclusion": "FAILURE", "detailsUrl": "u" }, { "name": "build", "conclusion": "", "status": "IN_PROGRESS" }, { "context": "outside", "state": "SUCCESS" }] }));
         assert_eq!(pr["checks"].as_array().unwrap().iter().map(|c| c["result"].as_str().unwrap()).collect::<Vec<_>>(), ["failed", "running", "passed"]);
     }
 
     #[test]
     fn only_new_comments_from_other_people_count() {
         let by = |id: u64, login: &str, kind: &str, at: &str, body: &str| json!({ "id": id, "user": { "login": login, "type": kind }, "created_at": at, "body": body, "path": "a.rs", "line": null, "original_line": 4 });
-        let list = json!([by(1, "budi", "User", "2026-12-24T10:00:00Z", "ubah ini"), by(2, "saya", "User", "2026-12-24T10:00:00Z", "x"), by(3, "alat[bot]", "Bot", "2026-12-24T10:00:00Z", "x"), by(4, "budi", "User", "2026-12-23T10:00:00Z", "lama"), by(5, "budi", "User", "2026-12-24T11:00:00Z", " ")]);
-        assert_eq!(comments("l", list, &json!("saya"), "2026-12-24T09:00:00.000Z"), [json!({ "id": "l1", "who": "budi", "path": "a.rs", "line": 4, "text": "ubah ini" })]);
-        assert!(comments("l", json!({ "message": "Not Found" }), &json!("saya"), "").is_empty());
+        let list = json!([by(1, "alex", "User", "2026-12-24T10:00:00Z", "edit this"), by(2, "me", "User", "2026-12-24T10:00:00Z", "x"), by(3, "helper[bot]", "Bot", "2026-12-24T10:00:00Z", "x"), by(4, "alex", "User", "2026-12-23T10:00:00Z", "old"), by(5, "alex", "User", "2026-12-24T11:00:00Z", " ")]);
+        assert_eq!(comments("l", list, &json!("me"), "2026-12-24T09:00:00.000Z"), [json!({ "id": "l1", "who": "alex", "path": "a.rs", "line": 4, "text": "edit this" })]);
+        assert!(comments("l", json!({ "message": "Not Found" }), &json!("me"), "").is_empty());
         assert_eq!(summary(json!({ "autoMergeRequest": { "mergeMethod": "SQUASH" } }))["autoMerge"], true);
     }
 
@@ -304,15 +304,15 @@ mod tests {
             git(&root, args).await.unwrap();
         }
         assert!(worktree_add(root.clone(), "x".into()).await.unwrap_err().contains("Commit something first"));
-        fs::write(root.join("sub/a.txt"), "satu\n").unwrap();
-        git_commit(root.clone(), "awal".into(), vec!["sub/a.txt".into()], None).await.unwrap();
+        fs::write(root.join("sub/a.txt"), "one\n").unwrap();
+        git_commit(root.clone(), "initial".into(), vec!["sub/a.txt".into()], None).await.unwrap();
 
-        let made = worktree_add(root.join("sub"), "Perbaiki Login! dan hal lain yang sangat panjang sekali".into()).await.unwrap();
+        let made = worktree_add(root.join("sub"), "Repair Login! and other very long things to do".into()).await.unwrap();
         let (path, place, branch) = (PathBuf::from(made["path"].as_str().unwrap()), PathBuf::from(made["root"].as_str().unwrap()), made["branch"].as_str().unwrap().to_owned());
-        assert!(path.ends_with("sub") && path.join("a.txt").is_file() && branch.starts_with("aio/perbaiki-login-dan-hal-lain-"), "{made}");
-        fs::write(path.join("a.txt"), "dua\n").unwrap();
+        assert!(path.ends_with("sub") && path.join("a.txt").is_file() && branch.starts_with("aio/repair-login-and-other-very-"), "{made}");
+        fs::write(path.join("a.txt"), "two\n").unwrap();
         assert!(worktree_remove(root.clone(), place.clone(), branch.clone()).await.unwrap_err().contains("was kept"));
-        git_commit(place.clone(), "kerja".into(), vec!["sub/a.txt".into()], None).await.unwrap();
+        git_commit(place.clone(), "work".into(), vec!["sub/a.txt".into()], None).await.unwrap();
         assert_eq!(worktree_state(place.clone(), branch.clone()).await.unwrap(), json!({ "dirty": 0, "commits": 1 }));
         assert!(worktree_remove(root.clone(), place.clone(), branch.clone()).await.is_err() && path.is_dir());
         git(&root, &["merge", "-q", &branch]).await.unwrap();
@@ -328,28 +328,28 @@ mod tests {
         for args in [&["init", "-q", "-b", "main"][..], &["config", "user.name", "t"], &["config", "user.email", "t@t"], &["config", "commit.gpgsign", "false"], &["config", "core.autocrlf", "false"]] {
             git(&root, args).await.unwrap();
         }
-        for name in ["lama.txt", "ubah.txt", "hapus.txt", "diam.txt"] {
-            fs::write(root.join(name), "isi yang cukup panjang supaya terbaca sebagai pindah\n").unwrap();
+        for name in ["old.txt", "edit.txt", "gone.txt", "still.txt"] {
+            fs::write(root.join(name), "enough content to be recognized as moved\n").unwrap();
         }
         let all = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        git_commit(root.clone(), "awal".into(), all(&["lama.txt", "ubah.txt", "hapus.txt", "diam.txt"]), None).await.unwrap();
+        git_commit(root.clone(), "initial".into(), all(&["old.txt", "edit.txt", "gone.txt", "still.txt"]), None).await.unwrap();
 
-        git(&root, &["mv", "lama.txt", "baru.txt"]).await.unwrap();
-        fs::remove_file(root.join("hapus.txt")).unwrap();
-        fs::write(root.join("ubah.txt"), "x\n").unwrap();
-        fs::write(root.join("[u]bah.txt"), "nama aneh\n").unwrap();
-        fs::write(root.join("diam.txt"), "sudah di-stage pengguna\n").unwrap();
-        git(&root, &["add", "diam.txt"]).await.unwrap();
-        git_commit(root.clone(), "Judul \"kutip\"\n\nIsi".into(), all(&["lama.txt", "baru.txt", "hapus.txt", "[u]bah.txt"]), Some("fitur/satu".into())).await.unwrap();
+        git(&root, &["mv", "old.txt", "added.txt"]).await.unwrap();
+        fs::remove_file(root.join("gone.txt")).unwrap();
+        fs::write(root.join("edit.txt"), "x\n").unwrap();
+        fs::write(root.join("[u]bah.txt"), "name odd\n").unwrap();
+        fs::write(root.join("still.txt"), "already di-stage user\n").unwrap();
+        git(&root, &["add", "still.txt"]).await.unwrap();
+        git_commit(root.clone(), "Title \"quote\"\n\nContent".into(), all(&["old.txt", "added.txt", "gone.txt", "[u]bah.txt"]), Some("feature/one".into())).await.unwrap();
 
         let changed = git(&root, &["show", "--no-renames", "--name-status", "--format=%s", "HEAD"]).await.unwrap();
-        for line in ["Judul \"kutip\"", "D\tlama.txt", "A\tbaru.txt", "D\thapus.txt", "[u]bah.txt"] {
+        for line in ["Title \"quote\"", "D\told.txt", "A\tadded.txt", "D\tgone.txt", "[u]bah.txt"] {
             assert!(changed.contains(line), "{line}: {changed}");
         }
-        assert!(!changed.contains("ubah.txt") && !changed.contains("diam.txt"), "{changed}");
-        assert_eq!(git(&root, &["diff", "--cached", "--name-only"]).await.unwrap(), "diam.txt");
-        assert_eq!(git_state(root.clone()).await.unwrap()["branch"], "fitur/satu");
-        assert!(git_commit(root.clone(), "x".into(), all(&["ubah.txt"]), Some("nama buruk..".into())).await.unwrap_err().contains("not a valid"));
+        assert!(!changed.contains("edit.txt") && !changed.contains("still.txt"), "{changed}");
+        assert_eq!(git(&root, &["diff", "--cached", "--name-only"]).await.unwrap(), "still.txt");
+        assert_eq!(git_state(root.clone()).await.unwrap()["branch"], "feature/one");
+        assert!(git_commit(root.clone(), "x".into(), all(&["edit.txt"]), Some("name bad..".into())).await.unwrap_err().contains("not a valid"));
         assert!(git_push(root).await.is_err());
     }
 }
