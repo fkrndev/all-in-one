@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..'), here = import.meta.dirname;
-const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'compare', 'review', 'pulls', 'worktree', 'signin', 'auto', 'wake', 'alarm', 'term', 'letters', 'tones', 'dictate', 'map', 'connect', 'plugins', 'split', 'many', 'long', 'smooth', 'preview', 'team', 'outside', 'schedule', 'propose', 'cross', 'console'];
+const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'compare', 'review', 'pulls', 'worktree', 'signin', 'auto', 'wake', 'alarm', 'term', 'letters', 'tones', 'dictate', 'map', 'connect', 'plugins', 'split', 'many', 'long', 'smooth', 'preview', 'server', 'team', 'outside', 'schedule', 'propose', 'cross', 'console'];
 // Di luar layar dan tanpa mengambil fokus, supaya tidak mengganggu orang yang sedang memakai komputernya. LIHAT=1 menampilkannya.
 const away = process.env.LIHAT ? {} : { x: -4000, y: 0, focus: false, skipTaskbar: true };
 // Port debug hanya ada di build tes; aplikasi rilis tidak membukanya.

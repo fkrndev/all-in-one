@@ -1,7 +1,7 @@
 //! Server MCP bawaan: program ini sendiri yang dijalankan agent dengan `--mcp`, lalu meneruskan setiap permintaan alat
 //! ke aplikasi. Tampilanlah yang mengerjakannya, karena sesi, izin, dan browsernya ada di sana.
 
-use crate::{agenda, crossing, preview, team};
+use crate::{agenda, crossing, devserver, preview, team};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -31,13 +31,16 @@ impl Relay {
     /// Program, argumen, dan lingkungan untuk satu server. `kind` adalah nama servernya.
     pub async fn entry(&self, app: &AppHandle, kind: &str, folder: &str, caller: &str) -> Option<(PathBuf, Vec<String>, Vec<(&'static str, String)>)> {
         let (address, key) = self.door.get_or_try_init(|| open_door(app.clone())).await.ok()?;
-        let environment = vec![
+        let mut environment = vec![
             ("AIO_RELAY", address.clone()),
             ("AIO_RELAY_KEY", key.clone()),
             ("AIO_RELAY_KIND", kind.to_owned()),
             ("AIO_RELAY_FOLDER", folder.to_owned()),
             ("AIO_RELAY_CALLER", caller.to_owned()),
         ];
+        if kind == preview::SERVER && app.state::<preview::Preview>().verify.load(Ordering::Relaxed) {
+            environment.push(("AIO_RELAY_VERIFY", "1".into()));
+        }
         Some((std::env::current_exe().ok()?, vec![FLAG.into()], environment))
     }
 
@@ -150,7 +153,11 @@ fn respond(kind: &str, message: &Value, ask: &dyn Fn(&Value, &Value) -> Result<V
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"), "capabilities": { "tools": {} },
             "serverInfo": { "name": kind, "version": env!("CARGO_PKG_VERSION") },
             "instructions": match kind {
-                preview::SERVER => preview::GUIDE.to_owned(),
+                preview::SERVER => {
+                    let folder = std::env::var_os("AIO_RELAY_FOLDER").unwrap_or_default();
+                    let verify = std::env::var_os("AIO_RELAY_VERIFY").is_some() && devserver::verifies(folder.as_ref());
+                    format!("{}{}", preview::GUIDE, if verify { preview::VERIFY } else { "" })
+                }
                 agenda::SERVER => agenda::GUIDE.to_owned(),
                 crossing::SERVER => crossing::GUIDE.to_owned(),
                 _ => team::guide(kind),
@@ -171,7 +178,7 @@ mod tests {
     #[test]
     fn every_server_speaks_mcp() {
         let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("mati".to_owned()) };
-        for (kind, count) in [("preview", 7), ("schedule", 3), ("sessions", 4), ("devin", 3), ("claude", 3)] {
+        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("devin", 3), ("claude", 3)] {
             let say = |message: Value| respond(kind, &message, &ask);
             let hello = say(json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
             assert_eq!((&hello["result"]["protocolVersion"], &hello["result"]["serverInfo"]["name"]), (&json!("2025-03-26"), &json!(kind)));

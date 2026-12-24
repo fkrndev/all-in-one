@@ -195,7 +195,19 @@ async function spawn(s, { title, message }, tree) {
   return made;
 }
 function agentPreview() { return store.get('agent-preview', true); }
+function verifies() { return store.get('verify', true); }
+const tellPreview = () => invoke('preview_for_agents', { on: agentPreview(), verify: verifies() });
 const browser = previews({
+  /** Perintahnya berasal dari berkas proyek, yang bisa ditulis agent sendiri, jadi ditanyakan sekali per perintah. */
+  async approveRun(cwd, command) {
+    const key = `${cwd.toLowerCase()}|${command}`, known = store.get('servers-allowed', []), s = [...sessions.values()].find((x) => x.busy && x.cwd.toLowerCase() === cwd.toLowerCase()) ?? current;
+    if (known.includes(key) || (s && unasked(s))) return true;
+    const who = s ? agentOf(s).name : 'the agent';
+    if (s) bell.needsUser(s, `${who} wants to start the dev server`, command);
+    const yes = await confirmAction(`Let ${who} start the dev server?`, ['It runs in the background until you stop it or close the app. You are asked again if the command changes.', el('pre', { textContent: command })], 'Allow', false).finally(() => { if (s) bell.answered(s); });
+    if (yes) store.set('servers-allowed', [...store.get('servers-allowed', []), key].slice(-100));
+    return Boolean(yes);
+  },
   guard, folder: () => current?.cwd, toChat: (text) => { if (current) box.insert(text); }, addImage: (image) => { if (current) box.addImage(image); }, openUrl: (url) => invoke('open_url', { url }),
   reveal: (cwd) => { if (current?.cwd.toLowerCase() === cwd.toLowerCase()) dock.open('preview'); },
   approve(key, host) {
@@ -755,7 +767,7 @@ function openSettings() {
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), update: (agent, done) => guard(() => updateAgent(agent, done)),
     theme: () => store.get('theme', 'system'), setTheme, continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -1793,6 +1805,7 @@ await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
 
 await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
+await listen('dev-server', ({ payload }) => browser.heardServer(payload));
 await listen('code-map', ({ payload }) => mapped(payload));
 
 await listen('terminal-exit', ({ payload: [id, code] }) => shells.ended(id, code));
@@ -1899,7 +1912,7 @@ document.addEventListener('click', (e) => {
 focused = await appWindow.isFocused();
 // Sebelum sesi pertama dibuat, supaya sesi itu sudah membawanya.
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
-await invoke('preview_for_agents', { on: agentPreview() });
+await tellPreview();
 await invoke('team_for_agents', { on: teamwork() });
 await invoke('sessions_for_agents', { on: crossed() });
 await invoke('claude_suggestions', { on: suggestions() });

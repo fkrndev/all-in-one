@@ -18,7 +18,7 @@ await h.run(async () => {
   child = spawn(config.command, config.args, { env: { ...process.env, ...config.env }, windowsHide: true }); let b = '', n = 0; const wait = new Map();
   child.stdout.on('data', (d) => { b += d; let i; while ((i = b.indexOf('\n')) >= 0) { const m = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); wait.get(m.id)?.(m.result ?? m.error); } });
   const ask = (method, params) => new Promise((r) => { wait.set(++n, r); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: n, method, params })}\n`); }), use = async (name, args = {}) => { const r = await ask('tools/call', { name, arguments: args }); return { ...r, text: r.content?.map((c) => c.text ?? `[${c.type}]`).join(' ') ?? JSON.stringify(r) }; };
-  await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {} }); ok('alatnya terdaftar', (await ask('tools/list', {})).tools.length === 7);
+  await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {} }); ok('alatnya terdaftar', (await ask('tools/list', {})).tools.length === 10);
   ok('belum ada halaman: diberi tahu', /Use open_page first/.test((await use('screenshot')).text));
 
   const opened = await use('open_page', { url: `localhost:${port}` }); ok('agent membuka halaman', /Opened/.test(opened.text) && /1 console error/.test(opened.text)); await until('pengguna melihat halaman yang sama', `${img}?.naturalWidth > 100 && document.querySelector('.page-bar input').value === 'http://localhost:${port}/' && document.querySelector('.page-errors').textContent === '1 error'`); await sleep(400); await h.shot('pratinjau');
