@@ -78,8 +78,10 @@ const dock = sidePanel({
   mention: (path) => { if (current) box.insert(`${mention(path)} `); }, openTerminal: () => shells.toggle(true),
   shown: () => panel('side'), hide: () => panel(null),
 });
+// Tanpa sesi, terminal terbuka di folder home, supaya login tidak perlu menunggu folder proyek.
+const home = await window.__TAURI__.path.homeDir();
 const shells = terminals({
-  panel: $('terminal'), guard, folder: () => current?.cwd, addToChat: (text) => { if (current) box.insert(text); },
+  panel: $('terminal'), guard, folder: () => current?.cwd ?? home, addToChat: (text) => { if (current) box.insert(text); },
   visible: (shown) => { $('toggle-terminal').ariaPressed = String(shown); },
 });
 
@@ -335,7 +337,6 @@ function drawAccount(agent) {
 let signing = 0;
 async function signIn(agent) {
   if ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) return guard(() => { throw `Wait until ${agent.name} is done.`; });
-  if (!current) return guard(() => { throw 'Open a project folder first.'; });
   const mine = ++signing, before = JSON.stringify(await readAccount(agent).catch(() => null));
   await shells.run(await invoke('sign_in_command', { agent: agent.id }));
   for (let i = 0; i < 100 && mine === signing; i++) {

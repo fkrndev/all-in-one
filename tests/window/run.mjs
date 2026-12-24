@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..'), here = import.meta.dirname;
-const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'question', 'extras', 'claude', 'auto', 'alarm', 'term', 'letters', 'tones'];
+const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'question', 'extras', 'claude', 'signin', 'auto', 'alarm', 'term', 'letters', 'tones'];
 // Port debug hanya ada di build tes; aplikasi rilis tidak membukanya.
 const window = { title: 'All in One Code (tes)', width: 1366, height: 729, decorations: false, backgroundColor: '#191919', additionalBrowserArgs: '--remote-debugging-port=9333' };
 const now = new Date();
