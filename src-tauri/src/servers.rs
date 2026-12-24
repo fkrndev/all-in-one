@@ -4,7 +4,7 @@
 use crate::relay::{self, Relay};
 use crate::place::Place;
 use crate::team::Team;
-use crate::{agenda, code_map, crossing, preview};
+use crate::{agenda, code_map, computer, crossing, preview};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -26,7 +26,8 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     // Sesi pembantu tidak bisa memanggil agent lain, tidak mengusulkan jadwal, dan tidak tahu tentang sesi lain.
     let agenda = team.map(|_| agenda::SERVER);
     let crossing = team.filter(|_| app.state::<crossing::Crossing>().on()).map(|_| crossing::SERVER);
-    for kind in page.into_iter().chain(agenda).chain(crossing).chain(team.filter(|_| app.state::<Team>().on())) {
+    let computer = team.filter(|_| app.state::<computer::Computer>().on()).map(|_| computer::SERVER);
+    for kind in page.into_iter().chain(agenda).chain(crossing).chain(computer).chain(team.filter(|_| app.state::<Team>().on())) {
         if let Some((program, args, environment)) = app.state::<Relay>().entry(app, kind, cwd, caller).await {
             out.push((kind, program, args, environment));
         }

@@ -1,7 +1,7 @@
 //! Server MCP bawaan: program ini sendiri yang dijalankan agent dengan `--mcp`, lalu meneruskan setiap permintaan alat
 //! ke aplikasi. Tampilanlah yang mengerjakannya, karena sesi, izin, dan browsernya ada di sana.
 
-use crate::{agenda, crossing, devserver, preview, team};
+use crate::{agenda, computer, crossing, devserver, preview, team};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -109,6 +109,7 @@ fn tools(kind: &str) -> Value {
         preview::SERVER => preview::tools(),
         agenda::SERVER => agenda::tools(),
         crossing::SERVER => crossing::tools(),
+        computer::SERVER => computer::tools(),
         _ => team::tools(kind),
     }
 }
@@ -160,6 +161,7 @@ fn respond(kind: &str, message: &Value, ask: &dyn Fn(&Value, &Value) -> Result<V
                 }
                 agenda::SERVER => agenda::GUIDE.to_owned(),
                 crossing::SERVER => crossing::GUIDE.to_owned(),
+                computer::SERVER => computer::GUIDE.to_owned(),
                 _ => team::guide(kind),
             },
         }),
@@ -178,7 +180,7 @@ mod tests {
     #[test]
     fn every_server_speaks_mcp() {
         let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("mati".to_owned()) };
-        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("devin", 3), ("claude", 3)] {
+        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("devin", 3), ("claude", 3)] {
             let say = |message: Value| respond(kind, &message, &ask);
             let hello = say(json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
             assert_eq!((&hello["result"]["protocolVersion"], &hello["result"]["serverInfo"]["name"]), (&json!("2025-03-26"), &json!(kind)));

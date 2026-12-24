@@ -7,7 +7,7 @@ import { agents } from './agents.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, update, theme, setTheme, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, verifies, setVerifies, resumes, setResumes, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
+export function settings({ get, set, preview, version, update, theme, setTheme, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, verifies, setVerifies, resumes, setResumes, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -81,6 +81,7 @@ export function settings({ get, set, preview, version, update, theme, setTheme, 
     item('Let sessions know about each other', 'Ask an agent what another session did, or have it pass on a message. Agents can also suggest a task for a new session. Reading another project and sending messages ask you first. Applies to sessions you open from now on.', toggle('Let sessions know about each other', crossed, setCrossed)),
     item('Let agents use the preview', 'Agents can open pages in the Preview panel, see them, click and type. Sites other than localhost ask you first. Applies to sessions you open from now on.', toggle('Let agents use the preview', agentPreview, setAgentPreview)),
     item('Check web changes in the preview', 'In projects with a dev server, agents look at the page after changing it and fix what is wrong before they finish. Uses a little more of your quota. Applies to sessions you open from now on.', toggle('Check web changes in the preview', verifies, setVerifies)),
+    item('Let agents use applications on this computer', 'Agents can look at a window and press, type and scroll in it, for example in Excel or a program you are building. Each application asks you first, in every session and every permission mode. Terminals, browsers, password managers and Windows settings are never available. Applies to sessions you open from now on.', toggle('Let agents use applications on this computer', operates, setOperates)),
     item('Dictation language', 'Speak with the microphone button or Ctrl+M. Google Chrome turns your voice into text online.', spoken),
     item('Theme', 'Follow Windows, or always light or dark.', look),
     item('Interface size', 'You can also use Ctrl + and Ctrl −.', size));

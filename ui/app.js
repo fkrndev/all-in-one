@@ -11,6 +11,7 @@ import { composer } from './composer.js';
 import { mention, isOwnTool } from './match.js';
 import { previews, TOOLS as PREVIEW_TOOLS } from './preview.js';
 import { team, modeFor, TOOLS as TEAM_TOOLS } from './team.js';
+import { computer, TOOLS as COMPUTER_TOOLS } from './computer.js';
 import { crossing, unrelay, TOOLS as SESSION_TOOLS } from './crossing.js';
 import { changesPanel } from './changes.js';
 import { pullWatch } from './pulls.js';
@@ -199,6 +200,24 @@ async function spawn(s, { title, message }, tree) {
   deliver(made, { text: message, blocks: [{ type: 'text', text: message }] }).then(() => { if (!made.link) invoke('rename_session', { session: made.id, title }).catch(() => {}); });
   return made;
 }
+function operates() { return store.get('computer', false); }
+let usingTimer = null;
+const desk = computer({
+  invoke, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
+  async approve(s, app, title) {
+    const me = agentOf(s).name;
+    bell.needsUser(s, `${me} wants to use ${app}`, title ?? s.title);
+    return confirmAction(`Let ${me} use ${app}?`, [title ? `It can then see the window “${title}” and others of this application, and press, type and scroll in them. This applies to this session.` : `It opens ${app}, and can then see its windows, and press, type and scroll in them. This applies to this session.`, 'What it sees is sent to the model. While you use the mouse or keyboard yourself, it waits.'], 'Allow', false).finally(() => bell.answered(s));
+  },
+  using(s, app) {
+    $('using').hidden = false;
+    $('using').querySelector('span').textContent = app;
+    $('using').title = `${agentOf(s).name} is using ${app}. Click to stop it`;
+    $('using').onclick = () => { stop(s); $('using').hidden = true; };
+    clearTimeout(usingTimer);
+    usingTimer = setTimeout(() => { $('using').hidden = true; }, 20_000);
+  },
+});
 function agentPreview() { return store.get('agent-preview', true); }
 function verifies() { return store.get('verify', true); }
 const tellPreview = () => invoke('preview_for_agents', { on: agentPreview(), verify: verifies() });
@@ -813,7 +832,7 @@ function openSettings() {
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), update: (agent, done) => guard(() => updateAgent(agent, done)),
     theme: () => store.get('theme', 'system'), setTheme, continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    resumes, setResumes: (on) => store.set('resume', on), archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, resumes, setResumes: (on) => store.set('resume', on), archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -1802,7 +1821,7 @@ await listen('permission', ({ payload: { id, params } }) => {
   }
   // Judulnya biasanya sudah datang bersama langkahnya, bukan bersama permintaan izinnya.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
-  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
+  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
   const main = front(s);
   if (s.helperOf) (s.asking ??= new Set()).add(id);
   talk.ask(main, id, params, (...answer) => { s.asking?.delete(id); return reply(...answer); }, s.helperOf && !agentOf(s).editsCommands ? null : (text) => runEdited(s, text), s);
@@ -1880,7 +1899,7 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
 
-await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
+await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('dev-server', ({ payload }) => browser.heardServer(payload));
 await listen('code-map', ({ payload }) => mapped(payload));
 
@@ -2035,6 +2054,7 @@ codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 await tellPreview();
 await invoke('team_for_agents', { on: teamwork() });
 await invoke('sessions_for_agents', { on: crossed() });
+await invoke('computer_for_agents', { on: operates() });
 await invoke('claude_suggestions', { on: suggestions() });
 setZoom(zoom);
 toggleSidebar(store.get('no-sidebar', false));
