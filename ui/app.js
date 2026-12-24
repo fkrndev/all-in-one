@@ -23,7 +23,7 @@ import { rulesPage } from './rules.js';
 import { terminals } from './terminal.js';
 import { sidePanel } from './side.js';
 import { taskView } from './taskview.js';
-import { track, end, report, describe, wakesItself } from './tasks.js';
+import { track, end, report, describe, resume, wakesItself } from './tasks.js';
 import { category } from './summary.js';
 import { ownerOf, trackAgent } from './subagents.js';
 import { sideChat, RECAP } from './sidechat.js';
@@ -780,7 +780,7 @@ function openSettings() {
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), update: (agent, done) => guard(() => updateAgent(agent, done)),
     theme: () => store.get('theme', 'system'), setTheme, continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    resumes, setResumes: (on) => store.set('resume', on), archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -1086,7 +1086,7 @@ function drawOptions(s) {
 
 const STOP = {
   cancelled: 'Stopped.',
-  max_tokens: 'Stopped because the token limit was reached.',
+  max_tokens: 'The answer was cut off because it reached the output limit.',
   max_turn_requests: 'Stopped because the step limit was reached.',
   refusal: 'The model declined this request.',
 };
@@ -1160,6 +1160,9 @@ async function submit(queue = false) {
 
 // Sesudah sebanyak ini giliran otomatis tanpa pesan pengguna, All in One Code berhenti supaya tidak berputar tanpa akhir.
 const AUTO_LIMIT = 10;
+/** Jawaban yang terpotong dilanjutkan sendiri, paling banyak sekian kali berturut-turut. */
+const CUTS = 3;
+function resumes() { return store.get('resume', true); }
 function continues() { return store.get('auto-continue', true); }
 
 /** Perintah latar selesai sendiri: kabari agent, digabung dengan yang selesai hampir bersamaan. */
@@ -1301,6 +1304,7 @@ function dressIn(s, box, offset) {
 
 async function deliver(s, message) {
   s.running++;
+  if (!message.auto) s.cuts = 0;
   if (message.auto) s.autoTurns++;
   else { s.auto = true; s.autoTurns = 0; s.hops = message.hops ?? 0; }
   if (s.empty) { s.empty = false; unused.remove(s.id); s.title ||= (message.text || 'Attachment').slice(0, 80); trail.list.splice(++trail.at, Infinity, s.id); }
@@ -1342,10 +1346,15 @@ async function deliver(s, message) {
   if (s.busy) return { reason, failed };
   s.approved = null;
   talk.finish(s);
-  if (STOP[reason]) talk.note(s, STOP[reason]);
+  const cut = ['max_tokens', 'max_turn_requests'].includes(reason) && !failed;
+  s.cuts = cut ? (s.cuts ?? 0) + 1 : 0;
+  const onward = cut && resumes() && s.cuts <= CUTS && !s.queue.length;
+  if (STOP[reason] && !onward) talk.note(s, STOP[reason]);
   closeTurn(s);
   showHint(s);
   if (s === current) { changes.soon(); dock.reload(); }
+  if (onward) { const text = resume(s.cuts, reason); return deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); }
+  if (cut && s.cuts > CUTS && !s.queue.length) talk.offer(s, `${agentOf(s).name} hit the limit ${s.cuts} times in a row. It may be going around in circles; a smaller or clearer request often helps.`, 'Continue anyway', () => { s.cuts = 0; const text = resume(2, reason); deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); });
   // Antrean ditahan kalau giliran ini dihentikan atau gagal, supaya pengguna yang memutuskan.
   if (s.queue.length && !failed && reason !== 'cancelled') { deliver(s, s.queue.shift()); return { reason, failed }; }
   s.usedAt = Date.now();

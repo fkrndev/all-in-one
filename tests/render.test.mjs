@@ -49,3 +49,10 @@ test('half-streamed markdown always terminates', () => {
 test('inline marks', () => {
   assert.deepEqual(inline('a `b*c*` **d** 2*3*4 [t](u)').map((s) => s.kind), ['text', 'code', 'text', 'strong', 'text', 'link']);
 });
+
+test('lists inside lists keep their own markers', () => {
+  const [list] = parse('1. Satu\n2. Dua:\n   - a\n   - b\n     lanjutan b\n3. Tiga');
+  assert.deepEqual([list.type, list.items[0], list.items[2], list.items[1].text], ['ol', 'Satu', 'Tiga', 'Dua:']);
+  assert.deepEqual(list.items[1].sub.map((b) => [b.type, b.items]), [['ul', ['a', 'b\nlanjutan b']]]);
+  assert.deepEqual(parse('- a\n  lanjutan\n- b')[0].items, ['a\nlanjutan', 'b']);
+});

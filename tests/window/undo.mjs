@@ -21,7 +21,7 @@ await h.run(async () => {
   await js(`location.reload()`); await sleep(1000); await until('dibuka lagi', `${ready} && !!(${h.mine})?.querySelector('li')`); await js(`(${h.mine}).querySelector('.open').click()`); await until('riwayatnya tetap benar', `${users} === 'satu|empat MEMORY' && ${able} === 2 && ${ready}`);
   await send('lima MEMORY'); await until('ingatannya juga', `${idle} && (${last}).includes('Memory: satu,empat.')`);
 
-  await act(0, 'Fork'); await until('cabang dari pesan pertama', `${users} === 'satu' && ${id('title')}.textContent === 'satu (fork)' && ${ready}`); await send('enam MEMORY'); await until('cabang hanya tahu sampai sana', `${idle} && (${last}).includes('Memory: satu.')`); ok('sesi aslinya tetap ada', await js(`(${h.mine}).querySelectorAll('li').length === 2`));
+  await act(0, 'Fork'); await until('cabang dari pesan pertama', `${users} === 'satu' && ${id('title')}.textContent === 'satu (2)' && ${ready}`); await send('enam MEMORY'); await until('cabang hanya tahu sampai sana', `${idle} && (${last}).includes('Memory: satu.')`); ok('sesi aslinya tetap ada', await js(`(${h.mine}).querySelectorAll('li').length === 2`));
   await act(0, 'Revert'); await until('minta pastikan', `!!document.querySelector('.dialog .danger-fill')`); await confirm(); await until('pesan pertama pun bisa dibatalkan', `${users} === '' && ${id('input')}.value === 'satu' && ${ready}`); await empty(); await send('tujuh MEMORY'); await until('mulai bersih', `${idle} && (${last}).includes('Memory: empty.') && ${users} === 'tujuh MEMORY'`);
 
   const row = `[...document.querySelectorAll('#environment div')].find((x) => /^\\s*Plan usage/.test(x.innerText))?.innerText`; await until('sisa kuota di panel', `/41%/.test(${row})`);

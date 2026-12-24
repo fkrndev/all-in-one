@@ -83,7 +83,9 @@ async function turn(id, whole) {
     update(id, { sessionUpdate: 'tool_call_update', toolCallId, status: state.stopped ? 'failed' : 'completed', ...done });
   };
   const plan = (n) => update(id, { sessionUpdate: 'plan', entries: ['Edit app.js', 'Create new.txt', 'Run ping'].map((content, i) => ({ content, status: i < n ? 'completed' : i === n ? 'in_progress' : 'pending' })) });
-  const diff = (path, oldText, newText) => { writeFileSync(path, newText); return [{ type: 'diff', path, oldText, newText }]; };
+  // Git yang sedang membaca file yang sama membuat Windows menolak tulisan sesaat.
+  const write = (path, text, left = 20) => { try { writeFileSync(path, text); } catch (e) { if (!left) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); write(path, text, left - 1); } };
+  const diff = (path, oldText, newText) => { write(path, newText); return [{ type: 'diff', path, oldText, newText }]; };
   say('agent_thought_chunk', 'Thinking about it.');
   update(id, { sessionUpdate: 'usage_update', used: 52000, size: 262144 }, false);
   await sleep(150);
@@ -154,6 +156,9 @@ async function turn(id, whole) {
     return 'end_turn';
   }
   if (text.includes('ASKME')) { say('agent_message_chunk', 'Two options.\n\nWhich one do you want?'); return 'end_turn'; }
+  // POTONG n: jawaban ini dan n-1 berikutnya terpotong batas token.
+  if (text.match(/POTONG (\d+)/)) s.cut = Number(text.match(/POTONG (\d+)/)[1]);
+  if (s.cut > 0 && !state.stopped) { s.cut--; say('agent_message_chunk', `sepotong ${s.cut}`); return 'max_tokens'; }
   if (!state.stopped) say('agent_message_chunk', `**Echo:** ${text}${state.extra.map((x) => ` + ${x}`).join('')}`);
   return state.stopped ? 'cancelled' : 'end_turn';
 }

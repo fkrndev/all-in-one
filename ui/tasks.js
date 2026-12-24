@@ -47,8 +47,15 @@ export function report(list) {
   return `${AUTO} ${list.length === 1 ? 'Something you started in the background has finished.' : `${list.length} things you started in the background have finished.`}\n\n${list.map(one).join('\n\n')}\n\nContinue the task if this result matters for it. Otherwise reply in one short sentence.`;
 }
 
+const CUT = 'Your last response was cut off because it reached the output limit.';
+const STEPS = 'You reached the step limit of one turn.';
+/** Pesan untuk agent yang jawabannya terpotong. Yang sering terpotong biasanya berpikir terlalu panjang sebelum bertindak. */
+export const resume = (times, why = 'max_tokens') => `${AUTO} ${why === 'max_tokens' ? CUT : STEPS} Continue from where it stopped, without starting over or repeating yourself. ${times > 1 ? 'This has happened several times in a row, so do not think it through again: take the next concrete step now, or write down what you have so far.' : 'Keep your reasoning short and work in smaller steps.'}`;
+
 /** Baris singkat untuk percakapan, dari isi pesan yang sama. */
 export function describe(text) {
+  if (text.includes(CUT)) return 'The answer was cut off at the output limit. Continuing.';
+  if (text.includes(STEPS)) return 'The step limit of one turn was reached. Continuing.';
   const names = [...text.matchAll(/^Command: (.*)\nShell ID: .*\nExit code: (.*)$/gm)].map((m) => `${m[1]} (exit ${m[2]})`);
   names.push(...[...text.matchAll(/^Subagent: (.*)\nAgent ID: .*\nResult: (.*)$/gm)].map((m) => `${m[1]} (subagent ${m[2]})`));
   return `Background ${names.length === 1 ? 'task' : 'tasks'} finished: ${names.join(', ')}`;

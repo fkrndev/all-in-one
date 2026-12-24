@@ -62,15 +62,18 @@ export function parse(text) {
       blocks.push({ type: 'code', text: code.join('\n'), ...(langOf(label) ? { lang: langOf(label) } : {}) });
     } else if ((m = l.match(/^#{1,6} +(.*)/))) { blocks.push({ type: 'heading', text: m[1] }); i++; }
     else if ((m = l.match(/^\s*([-*+]|\d+[.)]) /))) {
-      const ordered = /\d/.test(m[1]), items = [], first = parseInt(m[1]) || 1;
+      const ordered = /\d/.test(m[1]), items = [], first = parseInt(m[1]) || 1, base = l.search(/\S/), kids = [];
       for (; i < lines.length && lines[i].trim(); i++) {
+        // Yang menjorok lebih dalam adalah daftar di dalam butir terakhir.
+        const deep = lines[i].search(/\S/) > base + 1;
+        if (items.length && deep && (kids[items.length - 1] || /^\s*([-*+]|\d+[.)]) /.test(lines[i])) && !/^\s*```/.test(lines[i])) { (kids[items.length - 1] ??= []).push(lines[i]); continue; }
         const item = lines[i].match(/^\s*([-*+]|\d+[.)]) +(.*)/);
         if (item && /\d/.test(item[1]) !== ordered && !/^\s/.test(lines[i])) break;
         if (item) items.push(item[2]);
         else if (/^\s*```/.test(lines[i])) break;
         else items[items.length - 1] += '\n' + lines[i].trim();
       }
-      blocks.push({ type: ordered ? 'ol' : 'ul', items, first });
+      blocks.push({ type: ordered ? 'ol' : 'ul', items: items.map((t, n) => (kids[n] ? { text: t, sub: parse(kids[n].join('\n')) } : t)), first });
     } else if (l.trim().startsWith('|') && /^\s*\|?[\s:|-]+$/.test(lines[i + 1] ?? '') && lines[i + 1].includes('-')) {
       const cells = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
       const head = cells(l), rows = [];
@@ -134,13 +137,14 @@ export function markdownInto(node, text) {
   blocksOf.set(node, now);
 }
 
+const listItem = (t) => (typeof t === 'string' ? el('li', {}, ...spans(t)) : el('li', {}, ...spans(t.text), ...draw(t.sub)));
 function draw(blocks) {
   return blocks.map((b) => {
     switch (b.type) {
       case 'code': return el('div', { className: 'code' }, el('button', { className: 'copy', textContent: 'Copy' }), el('pre', {}, el('code', {}, ...(b.lang && b.text.length < MAX ? paint(tokens(b.text, b.lang)) : [b.text]))));
       case 'heading': return el('h3', {}, ...spans(b.text));
-      case 'ul': return el('ul', {}, ...b.items.map((t) => el('li', {}, ...spans(t))));
-      case 'ol': return el('ol', { start: b.first }, ...b.items.map((t) => el('li', {}, ...spans(t))));
+      case 'ul': return el('ul', {}, ...b.items.map(listItem));
+      case 'ol': return el('ol', { start: b.first }, ...b.items.map(listItem));
       case 'table': {
         const row = (tag) => (cells) => el('tr', {}, ...cells.map((c) => el(tag, {}, ...spans(c))));
         return el('table', {}, row('th')(b.head), ...b.rows.map(row('td')));

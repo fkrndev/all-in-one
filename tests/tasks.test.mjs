@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { track, report, describe, isAuto, AUTO, wakesItself } from '../ui/tasks.js';
+import { track, report, describe, isAuto, AUTO, resume, wakesItself } from '../ui/tasks.js';
 
 const bg = (id, extra = {}) => ({ toolCallId: `call-${id}`, status: 'completed', rawInput: { command: `run ${id}` }, _meta: { 'cognition.ai/backgroundShellId': id, ...extra } });
 
@@ -34,6 +34,12 @@ test('the automatic report carries the result and reads back as one line', () =>
   assert.equal(describe(helper), 'Background task finished: Count files (subagent finished)');
   assert.ok(isAuto(text) && isAuto('[Automatic message from Duet] A background command') && !isAuto('[Automatic'));
   assert.ok(report([{ id: 'a', command: 'y', code: 0, output: 'z'.repeat(9999) }]).length < 2500);
+});
+
+test('a cut-off answer is continued, more firmly when it keeps happening', () => {
+  assert.ok(isAuto(resume(1)) && /smaller steps/.test(resume(1)) && /several times in a row/.test(resume(2)));
+  assert.match(describe(resume(2)), /cut off at the output limit/);
+  assert.match(describe(resume(1, 'max_turn_requests')), /step limit/);
 });
 
 test('only newer Devin versions wake up by themselves', () => {
