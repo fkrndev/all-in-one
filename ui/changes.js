@@ -5,6 +5,7 @@ import { icon } from './icons.js';
 import { langOf } from './highlight.js';
 import { form, menu } from './ui.js';
 import { folderName } from './sidebar.js';
+import { anchor, inline, numbered } from './review.js';
 
 const { invoke } = window.__TAURI__.core;
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -20,9 +21,9 @@ export function checkText(checks) {
   return parts.length ? `Checks: ${parts.join(', ')}` : 'No checks';
 }
 
-export function changesPanel({ panel, visible, folder, title, agent, busy, send, guard, openFile, mention, found: report }) {
+export function changesPanel({ panel, visible, folder, title, agent, busy, send, guard, openFile, mention, found: report, review = () => null, reviewers = [], startReview, findingActions }) {
   const opened = new Set(), shut = new Set(), seen = new Map(), drawn = new Map(), comments = new Map(), pulls = new Map();
-  let timer = null, watch = null, turn = 0, writing = false, late = false, state = null;
+  let wanted = null, timer = null, watch = null, turn = 0, writing = false, late = false, state = null;
   const mine = () => { const k = folder()?.toLowerCase(); if (!comments.has(k)) comments.set(k, []); return comments.get(k); };
 
   async function refresh() {
@@ -54,6 +55,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
       ...(rows.length ? rows.map((x) => x.node) : [el('p', { className: 'note', textContent: empty })]), bar);
     drawBar();
     panel.scrollTop = top;
+    if (wanted) go();
     if (found) lookUp(cwd);
   }
 
@@ -65,6 +67,7 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     if (found.files.length) list.push(button('Commit…', 'Save these changes to git', () => commit(cwd, found), true));
     if (state?.remote && state.commits && state.branch && (!state.upstream || ahead)) list.push(button(state.upstream ? `Push ${plural(ahead, 'commit')}` : 'Push branch', 'Upload your commits to the server', () => work(() => invoke('git_push', { cwd }))));
     if (state?.remote && state.upstream && state.branch !== state.base && !ahead && pulls.get(cwd.toLowerCase())?.pr === null) list.push(button('Create pull request…', 'Open a pull request on GitHub', () => create(cwd, found)));
+    if (startReview) { const b = button('Review', 'Have an agent look for problems in these changes', () => menu(b, reviewers().map((a) => ({ label: `Review with ${a.name}`, detail: a.now ? 'Starts fresh, without this conversation' : 'A second pair of eyes, with its own quota', run: () => startReview(a.id) })))); b.append(icon('down')); list.push(b); }
     return el('div', { className: 'git-actions' }, ...list, ...(state?.behind ? [el('small', { textContent: `${plural(state.behind, 'commit')} behind the server` })] : []));
   }
 
@@ -124,10 +127,16 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
 
   // ---- Komentar ----
 
+  let last = null;
   const bar = el('div', { className: 'review-bar', hidden: true });
   function drawBar() {
-    const list = mine();
-    bar.hidden = !list.length;
+    const list = mine(), open = (review()?.list ?? []).filter((f) => f.state === 'open');
+    bar.hidden = !list.length && !open.length;
+    if (!list.length && open.length) {
+      const move = (n) => el('button', { type: 'button', className: 'tool-button', title: n > 0 ? 'Next finding' : 'Previous finding', ariaLabel: n > 0 ? 'Next finding' : 'Previous finding', onclick: () => { const at = open.findIndex((f) => f.id === last); const f = open[at < 0 ? 0 : (at + n + open.length) % open.length]; last = f.id; walk(f); } }, icon(n > 0 ? 'down' : 'up'));
+      bar.replaceChildren(el('span', { textContent: plural(open.length, 'finding') }), move(-1), move(1), el('span', { className: 'space' }), el('button', { type: 'button', className: 'primary', textContent: `Fix all with ${agent()}`, onclick: () => findingActions.fix(review(), open) }));
+      return;
+    }
     bar.replaceChildren(el('span', { textContent: plural(list.length, 'comment') }), el('span', { className: 'space' }),
       el('button', { type: 'button', textContent: 'Discard', onclick: () => { list.length = 0; drawBar(); refresh(); } }),
       el('button', { type: 'button', className: 'primary', textContent: `Send to ${agent()}`, onclick: () => { const text = reviewText(list); list.length = 0; drawBar(); send(text); refresh(); } }));
@@ -150,22 +159,53 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     field.focus();
   }
 
+  // ---- Code review ----
+
+  /** Perubahan yang sedang dibandingkan, sebagai diff bernomor untuk diperiksa. */
+  async function patches() {
+    const cwd = folder(), side = kept(), view = await invoke('compare', { cwd, base: side.kind === 'base' ? side.name : null, commit: side.kind === 'commit' ? side.name : null });
+    const files = await Promise.all(view.files.map(async (f) => {
+      const versions = await invoke('file_versions', { root: view.root, path: f.path, old: f.old, from: view.from, to: view.to }).catch(() => null);
+      return { path: f.path, kind: f.kind, text: versions ? numbered(versions.before, versions.after) : null, lines: versions?.after.replace(/\r\n/g, '\n').split('\n') ?? [] };
+    }));
+    return files;
+  }
+  const findings = (path) => (review()?.list ?? []).filter((f) => f.path === path && f.state === 'open');
+  /** Membuka dan menggulir ke satu temuan. */
+  function go() {
+    const f = wanted, node = [...panel.querySelectorAll('details.change')].find((x) => x.dataset.path === f.path);
+    wanted = null;
+    if (!node) return;
+    const at = () => { const spot = node.querySelector(`.finding[data-id="${f.id}"]`); if (spot) { spot.scrollIntoView({ block: 'center' }); spot.focus({ preventScroll: true }); } return spot; };
+    if (at()) return;
+    node.open = true;
+    let tries = 0;
+    const look = setInterval(() => { if (at() || ++tries > 20) clearInterval(look); }, 100);
+  }
+  function walk(f) { wanted = f; const key = [...drawn.keys()].find((k) => k.endsWith(`/${f.path}`)); if (key) { shut.delete(key); opened.add(key); } return refresh(); }
+
   // ---- File dan diff-nya ----
 
   function table(path, versions) {
-    return diffTable(versions.before, versions.after, langOf(path), (line, node) => {
+    const lines = versions.after.replace(/\r\n/g, '\n').split('\n'), spots = new Map(), placed = new Set();
+    for (const f of findings(path)) { const at = anchor(f, lines); spots.set(at, [...(spots.get(at) ?? []), f]); }
+    const show = (f) => { placed.add(f); const node = inline(review(), f, findingActions); node.dataset.id = f.id; return node; };
+    const made = diffTable(versions.before, versions.after, langOf(path), (line, node) => {
       const at = line.now ?? line.old, spot = { ...line, at };
       node.append(el('button', { type: 'button', className: 'add-comment', title: 'Comment on this line', ariaLabel: `Comment on line ${at}`, onclick: () => comment(path, spot, node) }, icon('plus')));
       const here = mine().filter((c) => c.path === path && c.line === at && c.kind === line.kind);
-      return here.map((c) => el('button', { type: 'button', className: 'line-comment', title: 'Edit this comment', textContent: c.text, onclick: (e) => comment(path, spot, e.currentTarget, c) }));
+      return [...here.map((c) => el('button', { type: 'button', className: 'line-comment', title: 'Edit this comment', textContent: c.text, onclick: (e) => comment(path, spot, e.currentTarget, c) })), ...(line.kind === 'del' ? [] : (spots.get(line.now) ?? []).map(show))];
     });
+    // Yang barisnya tidak terlihat di diff ini tampil di atasnya.
+    made.prepend(...findings(path).filter((f) => !placed.has(f)).map(show));
+    return made;
   }
 
   /** Terbuka sendiri kalau tidak terlalu besar, kecuali pengguna menutupnya atau sudah meninjaunya. */
   const wide = (file, i) => i < 12 && file.kind !== 'deleted' && (file.added ?? 0) + (file.removed ?? 0) <= 600;
 
   function row(view, file, i) {
-    const { root, from, to } = view, key = `${root}/${file.path}`, sign = JSON.stringify([from, to, file.stamp, file.kind, file.added, file.removed]), notes = () => JSON.stringify(mine().filter((c) => c.path === file.path));
+    const { root, from, to } = view, key = `${root}/${file.path}`, sign = JSON.stringify([from, to, file.stamp, file.kind, file.added, file.removed]), notes = () => JSON.stringify([mine().filter((c) => c.path === file.path), findings(file.path)]);
     const body = el('div', { className: 'change-body' }), parts = file.path.split('/'), done = seen.get(key) === sign, full = `${root}/${file.path}`.replaceAll('/', '\\');
     const act = (name, label, run) => el('button', { type: 'button', className: 'tool-button', title: label, ariaLabel: label, onclick: (e) => { e.preventDefault(); run(e.currentTarget); } }, icon(name));
     const check = el('button', { type: 'button', className: 'seen', title: done ? 'Reviewed. Click to undo' : 'Mark as reviewed', ariaLabel: `Reviewed ${file.path}`, ariaPressed: String(done), onclick: (e) => { e.preventDefault(); if (done) seen.delete(key); else { seen.set(key, sign); shut.add(key); opened.delete(key); } refresh(); } }, ...(done ? [icon('check')] : []));
@@ -212,5 +252,5 @@ export function changesPanel({ panel, visible, folder, title, agent, busy, send,
     return b;
   }
 
-  return { refresh, soon() { clearTimeout(timer); timer = setTimeout(refresh, 400); } };
+  return { patches, walk(f) { last = f.id; return walk(f); }, refresh, soon() { clearTimeout(timer); timer = setTimeout(refresh, 400); } };
 }

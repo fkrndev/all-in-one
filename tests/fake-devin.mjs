@@ -87,6 +87,8 @@ async function turn(id, whole) {
   say('agent_thought_chunk', 'Thinking about it.');
   update(id, { sessionUpdate: 'usage_update', used: 52000, size: 262144 }, false);
   await sleep(150);
+  // Hasil review: dua temuan, satu di baris yang berubah dan satu jauh dari perubahan.
+  if (text.startsWith('Review the code changes')) { s.seen = text; say('agent_message_chunk', text.includes('BERSIH') ? 'Nothing.\n```json\n[]\n```' : 'Here you go:\n```json\n[{"file":"src/app.js","line":2,"severity":"high","title":"b is off by one","detail":"It should be **3**."},{"file":"app.js","line":30,"severity":"low","title":"Old line is wrong","detail":""}]\n```'); return 'end_turn'; }
   if (text.includes('QUOTA')) throw new Error('Quota exhausted.');
   if (text.includes('SHOWNOTE')) say('agent_message_chunk', `Note: ${note || 'none'}\n\n`);
   if (text.includes('SERVERS')) say('agent_message_chunk', `Servers: ${s.servers.map((x) => `${x.name} ${x.env.map((e) => e.name).join('+')}`).join() || 'none'}.\n\n`);

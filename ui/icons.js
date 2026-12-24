@@ -4,7 +4,7 @@ const SHAPES = {
   folder: 'M2 12.5v-9h4l1.5 2H14v7H2Z', skill: 'M3 2.5h3v11H3zM6 2.5h3v11H6zM10 3.2l2.8-.7 1.7 10.3-2.8.7z',
   plug: 'M6 2v3M10 2v3M4.5 5h7v2.5a3.5 3.5 0 0 1-7 0V5ZM8 11v3', more: 'M3.5 8h.01M8 8h.01M12.5 8h.01',
   menu: 'M2.5 4h11M2.5 8h11M2.5 12h11', sidebar: 'M2 3h12v10H2zM6 3v10', panel: 'M2 3h12v10H2zM10 3v10',
-  back: 'M9.5 3.5 5 8l4.5 4.5', forward: 'M6.5 3.5 11 8l-4.5 4.5', down: 'M4.5 6.5 8 10l3.5-3.5', right: 'M6.5 4.5 10 8l-3.5 3.5',
+  back: 'M9.5 3.5 5 8l4.5 4.5', forward: 'M6.5 3.5 11 8l-4.5 4.5', down: 'M4.5 6.5 8 10l3.5-3.5', up: 'M4.5 9.5 8 6l3.5 3.5', right: 'M6.5 4.5 10 8l-3.5 3.5',
   share: 'M8 10V2.5M5 5l3-3 3 3M3 9v4.5h10V9', list: 'M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01',
   minimize: 'M3 8h10', maximize: 'M3.5 3.5h9v9h-9z', close: 'M3.5 3.5l9 9M12.5 3.5l-9 9', laptop: 'M3.5 3h9v7h-9zM1.5 13h13',
   edit: 'M3 13l.7-3L10.500 3.200l2.300 2.300L6 12.300zM9.200 4.500l2.300 2.300',

@@ -13,6 +13,7 @@ import { previews, TOOLS as PREVIEW_TOOLS } from './preview.js';
 import { team, modeFor, TOOLS as TEAM_TOOLS } from './team.js';
 import { crossing, unrelay, TOOLS as SESSION_TOOLS } from './crossing.js';
 import { changesPanel } from './changes.js';
+import { card as reviewCard, fixText, parse as parseReview, request as reviewRequest } from './review.js';
 import { environment } from './environment.js';
 import { page } from './pages.js';
 import { terminals } from './terminal.js';
@@ -87,7 +88,7 @@ const bell = alarm({ setting: preference, present, failed: (error) => guard(() =
 const LOCAL = [
   { name: 'btw', description: 'Ask a side question without interrupting the work' }, { name: 'recap', description: 'Summarize this session so far, in the side chat' }, { name: 'fork', description: 'Continue from here in a new session' },
   { name: 'revert', description: 'Undo a message, its file changes and everything after it' }, { name: 'usage', description: 'Show context and token usage' },
-  { name: 'add-dir', description: 'Let the agent work in another folder too' },
+  { name: 'code-review', description: 'Have an agent look for problems in your changes' }, { name: 'add-dir', description: 'Let the agent work in another folder too' },
 ];
 const box = composer({
   input, menu: $('menu'), chips: $('chips'), submit,
@@ -121,21 +122,13 @@ async function askAside(s, text) {
   history.push({ question: text, response });
   talk.stream(side, 'agent', { type: 'text', text: response });
 }
-const changes = changesPanel({ openFile: (path) => dock.openFile(path), mention: (path) => { if (current) box.insert(`${mention(path)} `); }, panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
+const changes = changesPanel({ review: () => current?.review ?? null, reviewers: () => { const now = current ? agentOf(current) : agents.devin; return [now, otherThan(now)].map((a) => ({ id: a.id, name: a.name, now: a === now })); }, startReview: (id) => { if (current) startReview(current, agents[id]); }, findingActions: { fix: fixFindings, change: findingsChanged }, openFile: (path) => dock.openFile(path), mention: (path) => { if (current) box.insert(`${mention(path)} `); }, panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
   send: (text) => { const s = current; if (!s) return; guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }); }, found: (git) => { env.setGit(git); env.draw(current); } });
 function suggestions() { return store.get('suggestions', true); }
 function teamwork() { return store.get('teamwork', true); }
 /** Sesi yang dilihat pengguna: sesi pembantu diwakili sesi yang memintanya. */
 const front = (s) => s.helperOf ?? s;
-const crew = team({
-  find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
-  async allow(s, other) {
-    if (s.teamAllowed) return true;
-    const me = agentOf(s).name;
-    bell.needsUser(s, `${me} wants help from ${other.name}`, s.title);
-    s.teamAllowed = Boolean(await confirmAction(`Let ${me} work with ${other.name}?`, `${me} can ask ${other.name} questions and give it tasks in this project for the rest of this session. ${other.name} uses its own quota. You still approve commands as usual.`, 'Allow', false).finally(() => bell.answered(s)));
-    return s.teamAllowed;
-  },
+const helpers = {
   async create(s, agent) {
     const made = await invoke('new_session', { cwd: s.cwd, agent: agent.id, helper: true });
     const x = session(made.sessionId, s.cwd);
@@ -161,6 +154,17 @@ const crew = team({
     return { reply: x.lastText.trim(), files: [...new Set(files)] };
   },
   cancel(x) { for (const id of x.asking ?? []) x.helperOf.asks.get(id)?.(null); invoke('cancel', { session: x.id }).catch(() => {}); },
+};
+const crew = team({
+  ...helpers,
+  find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
+  async allow(s, other) {
+    if (s.teamAllowed) return true;
+    const me = agentOf(s).name;
+    bell.needsUser(s, `${me} wants help from ${other.name}`, s.title);
+    s.teamAllowed = Boolean(await confirmAction(`Let ${me} work with ${other.name}?`, `${me} can ask ${other.name} questions and give it tasks in this project for the rest of this session. ${other.name} uses its own quota. You still approve commands as usual.`, 'Allow', false).finally(() => bell.answered(s)));
+    return s.teamAllowed;
+  },
   changed: refresh, within: store.get('team-within', undefined),
 });
 function crossed() { return store.get('crossing', true); }
@@ -458,6 +462,7 @@ async function openPast(s) {
   const nodes = await paintTurns(s, s.hidden ? s.hidden + 1 : 0, Infinity);
   dress(s, nodes, s.hidden);
   s.log.prepend(...nodes);
+  if (s.review?.node && !s.log.contains(s.review.node)) s.log.append(s.review.node);
   talk.mark(s);
   s.block = s.group = null;
 }
@@ -1063,9 +1068,10 @@ async function runLocal(s, name, text) {
   if (name === 'btw' && !text) { dock.open('side'); box.clear(); return; }
   await prepare(s);
   if (name === 'add-dir') { box.clear(); return addFolder(s, text); }
-  if (name !== 'usage' && s.empty) throw 'Send a message first.';
+  if (!['usage', 'code-review'].includes(name) && s.empty) throw 'Send a message first.';
   box.clear();
   if (name === 'usage') dock.open('usage');
+  if (name === 'code-review') startReview(s, agents[text?.toLowerCase()] ?? agentOf(s));
   if (name === 'btw') { dock.open('side'); sidePage.ask(s, text); }
   if (name === 'recap') { dock.open('side'); sidePage.ask(s, RECAP, 'Recap this session'); }
   if (name === 'fork') await fork(s, s.steps.at(-1)?.stepId);
@@ -1108,7 +1114,7 @@ async function submit(queue = false) {
     // Sebelum isinya dibaca, supaya file yang disebut menunjuk ke salinannya.
     if (s.empty && s.apart && !/^\/(usage|add-dir)\b/.test(input.value)) { const old = s; input.readOnly = true; try { s = await branchOff(old); s.reading = true; } finally { old.reading = false; input.readOnly = false; } }
     const message = await box.read();
-    const [, local, rest] = message.text.match(/^\/(btw|recap|fork|revert|usage|add-dir)(?:\s+([^]*))?$/) ?? [];
+    const [, local, rest] = message.text.match(/^\/(btw|recap|code-review|fork|revert|usage|add-dir)(?:\s+([^]*))?$/) ?? [];
     if (local) return await runLocal(s, local, rest?.trim());
     if (!scroll.contains(s.log) && s === current) show(s);
     // Isi kotak dibiarkan sampai sesi siap, supaya tidak hilang kalau Devin gagal menyambung.
@@ -1334,6 +1340,60 @@ function tellUser(s, reason, failed) {
   else bell.finished(s, `${agentOf(s).name} finished`, name);
 }
 
+// ---- Code review ----
+
+const findingActions = { fix: fixFindings, change: findingsChanged, walk: (review, f) => { dock.open('changes'); changes.walk(f); } };
+function findingsChanged(review) { review.paint?.(); changes.refresh(); }
+function fixFindings(review, list) {
+  const s = [...sessions.values()].find((x) => x.review === review);
+  if (!s) return;
+  for (const f of list) f.state = 'sent';
+  findingsChanged(review);
+  guard(async () => { await prepare(s); const text = fixText(list, review.who), message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); });
+}
+/** Diperiksa oleh sesi baru yang belum melihat percakapannya, lalu sesi itu dihapus. */
+function startReview(s, agent = agentOf(s)) {
+  return guard(async () => {
+    if (s.reviewing) throw 'A review is already running.';
+    if (s.busy) throw `Wait until ${agentOf(s).name} is done, so the files do not change during the review.`;
+    await prepare(s);
+    const files = await changes.patches();
+    if (!files.length) throw 'There are no changes to review.';
+    const id = `r${Date.now()}`, task = { kind: 'agent', id, call: null, command: `Code review by ${agent.name}`, task: `Look for problems in ${files.length} changed ${files.length === 1 ? 'file' : 'files'}.`, profile: 'Review', model: '', background: false, parent: null, start: Date.now(), end: null, code: null, stopping: false, summary: '', view: null };
+    let x = null, stopped = false;
+    Object.defineProperty(task, 'cancel', { value: () => { stopped = true; if (x) helpers.cancel(x); }, enumerable: false });
+    s.reviewing = true;
+    s.agents.set(id, task);
+    talk.note(s, `${agent.name} is reviewing ${files.length} changed ${files.length === 1 ? 'file' : 'files'}. You can follow it under Background tasks.`);
+    refresh();
+    try {
+      x = await helpers.create(s, agent);
+      Object.defineProperty(task, 'view', { value: x, enumerable: false });
+      refresh();
+      if (stopped) throw STOP.cancelled;
+      const { reply } = await helpers.run(x, 'ask', reviewRequest(files)), list = parseReview(reply, files);
+      if (!list) throw `${agent.name} did not answer in the expected form. Its answer is under Background tasks.`;
+      for (const f of list) f.code = files.find((y) => y.path === f.path)?.lines[f.line - 1] ?? '';
+      const old = s.review;
+      s.review = { who: agent.name, list };
+      if (old?.node) old.node.remove();
+      s.review.node = reviewCard(s.review, findingActions);
+      talk.add(s, s.review.node);
+      Object.assign(task, { end: Date.now(), code: 0, summary: list.length ? `${list.length} found.` : 'No problems found.' });
+      bell.finished(s, `${agent.name} finished the review`, list.length ? `${list.length} ${list.length === 1 ? 'problem' : 'problems'} found` : 'No problems found');
+      if (dock.showing('changes') && s === current) changes.refresh();
+    } catch (error) {
+      Object.assign(task, { end: Date.now(), code: 1, summary: String(error?.message ?? error) });
+      if (stopped) talk.note(s, 'Review stopped.'); else throw error;
+    } finally {
+      s.reviewing = false;
+      // Tampilannya tetap ada di Background tasks; sesinya sendiri tidak dipakai lagi.
+      if (x) { x.ready = false; remove(x).catch(() => {}); }
+      refresh();
+    }
+  });
+}
+
 // ---- Pindah agent ----
 
 /** Agent lain melanjutkan sesi ini. `unfinished`: pesan yang belum sempat dikerjakan agent sebelumnya. */
@@ -1511,7 +1571,7 @@ async function handOff(s) {
 async function kill(s, task) {
   task.stopping = true;
   refresh();
-  const stopIt = () => (task.helper ? crew.stop(s, task.id) : !agentOf(s).extras ? invoke('claude_control', { session: s.id, request: { subtype: 'stop_task', task_id: task.taskId ?? task.id } }) : task.kind === 'agent' ? extra(s, 'subagent/cancel', { agentId: task.id }) : invoke('kill_task', { session: s.id, task: task.id }));
+  const stopIt = () => (task.cancel ? task.cancel() : task.helper ? crew.stop(s, task.id) : !agentOf(s).extras ? invoke('claude_control', { session: s.id, request: { subtype: 'stop_task', task_id: task.taskId ?? task.id } }) : task.kind === 'agent' ? extra(s, 'subagent/cancel', { agentId: task.id }) : invoke('kill_task', { session: s.id, task: task.id }));
   // Devin menjawab "ok" bahkan untuk perintah yang tidak dikenalnya, jadi yang dipercaya hanya kabar bahwa prosesnya keluar.
   await guard(async () => {
     try {
