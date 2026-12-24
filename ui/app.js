@@ -11,13 +11,14 @@ import { composer } from './composer.js';
 import { mention, isOwnTool } from './match.js';
 import { previews, TOOLS as PREVIEW_TOOLS } from './preview.js';
 import { team, modeFor, TOOLS as TEAM_TOOLS } from './team.js';
+import { crossing, unrelay, TOOLS as SESSION_TOOLS } from './crossing.js';
 import { changesPanel } from './changes.js';
 import { environment } from './environment.js';
 import { page } from './pages.js';
 import { terminals } from './terminal.js';
 import { sidePanel } from './side.js';
 import { taskView } from './taskview.js';
-import { track, end, report, describe } from './tasks.js';
+import { track, end, report, describe, wakesItself } from './tasks.js';
 import { category } from './summary.js';
 import { ownerOf, trackAgent } from './subagents.js';
 import { sideChat } from './sidechat.js';
@@ -75,7 +76,7 @@ function setLimits(s, next) {
   refresh();
 }
 let focused = true;
-const talk = chat({ scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
+const talk = chat({ openSession: (mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark || x.id === mark); if (s) select(s); else guard(() => { throw 'That session is no longer here.'; }); }, scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
 // All in One Code yang terbuka tapi tidak disentuh selama ini dianggap ditinggal pergi.
 const AWAY = 60_000;
@@ -105,7 +106,7 @@ const mic = dictation({
 const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, beside: (s) => openBeside(s), create: startIn, actions: (s) => actions(s), marked: (name) => new Set(store.get(name, [])) });
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
-  continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
+  continues, wakes, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
   saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill,
 });
 const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1, plan });
@@ -152,6 +153,32 @@ const crew = team({
   cancel(x) { for (const id of x.asking ?? []) x.helperOf.asks.get(id)?.(null); invoke('cancel', { session: x.id }).catch(() => {}); },
   changed: refresh, within: store.get('team-within', undefined),
 });
+function crossed() { return store.get('crossing', true); }
+const unasked = (s) => /^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue);
+const links = crossing({
+  sessions: () => [...sessions.values()].filter((s) => !s.helperOf && !s.empty && !s.outside && !marked('archived', s)),
+  find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, unasked,
+  async updates(s, n) { await prepare(s); return s.past ? s.past.read(Math.max(0, s.past.count - n + 1), Infinity) : []; },
+  async allow(s, to, what) {
+    const me = agentOf(s).name, risky = what === 'send' && unasked(to);
+    bell.needsUser(s, `${me} wants to ${what === 'read' ? 'read' : 'message'} another session`, to.title);
+    return confirmAction(what === 'read' ? `Let ${me} read “${to.title}”?` : `Let ${me} send messages to “${to.title}”?`, what === 'read' ? `It is a session in another project, ${folderName(to.home)}. This applies until you close the app.` : `${agentOf(to).name} answers there with its own quota${risky ? '. That session bypasses permissions, so whatever it is told to do runs without asking you' : ' and that session’s permissions'}. This applies until you close the app.`, 'Allow', risky).finally(() => bell.answered(s));
+  },
+  async deliver(s, message) { await prepare(s); if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); },
+  suggested(s, task) {
+    const start = (tree) => (over) => guard(async () => { const made = await spawn(s, task, tree); over('Started in its own session'); talk.offer(s, `“${task.title}” is running in its own session.`, 'Open', () => select(made)); });
+    const here = (over) => guard(async () => { await prepare(s); over('Doing it here'); const message = { text: task.message, blocks: [{ type: 'text', text: task.message }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); });
+    talk.suggestion(s, task, [['Dismiss', (over) => over('Dismissed')], ['Do it here', here], ['Start in a worktree', start(true)], ['Start session', start(false), true]]);
+  },
+});
+/** Sesi baru di belakang, dengan agent dan pilihan yang sama seperti sesi asalnya. */
+async function spawn(s, { title, message }, tree) {
+  const agent = agentOf(s), cwd = tree ? await newTree(s.home, title) : s.home, made = await create(cwd, agent);
+  await applyOptions(made, keepable(s));
+  Object.assign(made, { title, named: true });
+  deliver(made, { text: message, blocks: [{ type: 'text', text: message }] }).then(() => { if (!made.link) invoke('rename_session', { session: made.id, title }).catch(() => {}); });
+  return made;
+}
 function agentPreview() { return store.get('agent-preview', true); }
 const browser = previews({
   guard, folder: () => current?.cwd, toChat: (text) => { if (current) box.insert(text); }, addImage: (image) => { if (current) box.addImage(image); }, openUrl: (url) => invoke('open_url', { url }),
@@ -663,7 +690,7 @@ async function setCodeMap(on) {
 
 const planner = schedule({
   store, guard, within: store.get('team-within', undefined), find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
-  unasked: (s) => /^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue), note: (s, text) => talk.note(s, text),
+  unasked, note: (s, text) => talk.note(s, text),
   ask: (s, text) => bell.needsUser(s, text, s.title), answered: (s) => { if (!s.asks.size) bell.answered(s); }, folders: () => [...new Set([folder(), ...store.get('recent', [])].filter(Boolean))], pick: () => invoke('pick_folder'),
   models: (agent) => (store.get('offers', {})[agent.id]?.model ?? []).map(([value, name]) => { const free = agent === agents.devin ? prices.get(value)?.free : undefined; return [value, free === undefined ? name : `${name} · ${free ? 'Free' : agent.paidBadge}`]; }),
   modes: (agent) => { const known = store.get('offers', {})[agent.id]?.mode ?? []; return known.length ? known : [[agent.startMode, 'Default']]; },
@@ -710,8 +737,9 @@ setTheme(store.get('theme', 'system'));
 function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
+    version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), update: (agent, done) => guard(() => updateAgent(agent, done)),
     theme: () => store.get('theme', 'system'), setTheme, continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -834,6 +862,20 @@ async function signOut(agent) {
     refresh();
   });
 }
+/** Update resmi CLI-nya di panel terminal, karena ia bisa bertanya. Versi barunya dipakai begitu agent-nya tidak bekerja. */
+async function updateAgent(agent, done) {
+  const before = versions[agent.id];
+  await shells.run(await invoke('update_command', { agent: agent.id }));
+  for (let i = 0; i < 200; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    if (await readVersion(agent) === before || !versions[agent.id]) continue;
+    done();
+    while ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) await new Promise((r) => setTimeout(r, 2000));
+    await invoke('restart_agent', { agent: agent.id });
+    if (current) talk.note(current, `${agent.name} is now on version ${versions[agent.id]}.`);
+    return;
+  }
+}
 /** Menjalankan login resmi CLI-nya di panel terminal, lalu menunggu sampai akunnya terbaca. */
 let signing = 0;
 async function signIn(agent) {
@@ -874,7 +916,7 @@ function refresh() {
 
 /** Pesan yang menunggu giliran: dikirim sekarang juga ke pekerjaan yang berjalan, atau dibatalkan. */
 const queueRows = (s) => (s?.queue ?? []).map((message) => el('div', {},
-    el('small', { textContent: 'Queued' }), el('span', { textContent: message.text || 'Attachment' }),
+    el('small', { textContent: 'Queued' }), el('span', { textContent: unrelay(message.text)?.text ?? (message.text || 'Attachment') }),
     el('button', { type: 'button', textContent: 'Send now', onclick: () => { s.queue = s.queue.filter((x) => x !== message); deliver(s, message); } }),
     el('button', { type: 'button', textContent: '×', title: 'Remove', onclick: () => { s.queue = s.queue.filter((x) => x !== message); refresh(); } })));
 function draw() {
@@ -1022,13 +1064,18 @@ async function runLocal(s, name, text) {
   }
 }
 
+/** Salinan proyek di cabang baru; hasilnya folder kerjanya. */
+async function newTree(home, name) {
+  const made = await invoke('worktree_add', { cwd: home, name: name.slice(0, 80) });
+  worktrees[made.path.toLowerCase()] = { home, root: made.root, branch: made.branch };
+  store.set('worktrees', worktrees);
+  return made.path;
+}
+
 /** Memindahkan sesi kosong ke salinan proyek di cabang baru, dengan pilihan yang sama. */
 async function branchOff(s) {
   const home = s.cwd, wanted = keepable(s), agent = agentOf(s), { folders } = s;
-  const made = await invoke('worktree_add', { cwd: home, name: input.value.trim().slice(0, 80) });
-  worktrees[made.path.toLowerCase()] = { home, root: made.root, branch: made.branch };
-  store.set('worktrees', worktrees);
-  const next = await create(made.path, agent);
+  const next = await create(await newTree(home, input.value.trim()), agent);
   await applyOptions(next, wanted);
   if (folders.length) await setFolders(next, folders, []);
   current = null;
@@ -1073,10 +1120,16 @@ function continues() { return store.get('auto-continue', true); }
 
 /** Perintah latar selesai sendiri: kabari agent, digabung dengan yang selesai hampir bersamaan. */
 function announce(s, task) {
-  if (agentOf(s).continuesAlone || !s.auto || !continues()) return;
+  if (agentOf(s).continuesAlone) return;
+  s.exited = Date.now();
+  if (!s.auto || !continues() || (task.kind !== 'agent' && !s.busy && wakes())) return;
   s.finished.push(task);
   clearTimeout(s.timer);
-  s.timer = setTimeout(() => {
+  // Devin yang baru biasanya bangun sendiri. Kabar dari sini hanya cadangan kalau ternyata tidak.
+  const patient = wakesItself(versions.devin);
+  s.timer = setTimeout(tell, 1500);
+  function tell() {
+    if (patient && !s.busy && Date.now() - s.exited < PATIENCE) { s.timer = setTimeout(tell, PATIENCE); return; }
     const list = s.finished.splice(0);
     if (!s.auto || !continues() || !s.ready || !sessions.has(s.id)) return;
     if (s.autoTurns >= AUTO_LIMIT) {
@@ -1087,7 +1140,47 @@ function announce(s, task) {
     const output = (t) => (t.kind === 'agent' ? t.summary : ((s.tools.get(t.call)?.data ?? s.kept?.get(t.call))?.content ?? []).map((c) => c.content?.text ?? '').join('\n'));
     const text = report(list.map((t) => ({ kind: t.kind, id: t.id, command: t.command, code: t.code, output: output(t) })));
     deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] });
-  }, 1500);
+  }
+}
+
+// ---- Giliran yang dimulai agent sendiri ----
+
+const versions = {}, PATIENCE = store.get('patience', 10_000);
+const readVersion = (agent) => invoke('agent_version', { agent: agent.id }).catch(() => null).then((version) => (versions[agent.id] = version));
+/** Devin versi ini sudah pernah terlihat bangun sendiri. */
+function wakes() { return Boolean(versions.devin) && store.get('devin-wakes', null) === versions.devin; }
+
+function aloneBegin(s) { s.alone = true; s.running++; s.lastText = ''; talk.begin(s); refresh(); }
+function aloneEnd(s, quiet = false) {
+  if (!s.alone) return;
+  clearTimeout(s.calm);
+  s.alone = false;
+  s.running--;
+  if (s.busy) return;
+  talk.finish(s);
+  s.unread = !scrollerOf(s);
+  if (s === current) { changes.soon(); dock.reload(); }
+  if (s.queue.length && !quiet) deliver(s, s.queue.shift()); else if (!quiet) tellUser(s, 'end_turn', null);
+  refresh();
+}
+/** Devin tidak mengabarkan awal dan akhir giliran yang dimulainya sendiri, jadi keduanya dikenali dari kegiatannya. */
+function stir(s, u) {
+  if (agentOf(s) !== agents.devin || s.loading) return;
+  // Keluaran perintah yang masih jalan di latar bukan tanda Devin sedang bekerja.
+  if (u.toolCallId && [...s.tasks.values()].some((t) => t.call === u.toolCallId)) return;
+  if (!s.alone) {
+    if (s.running || !s.exited || Date.now() - s.exited > 90_000 || !['agent_message_chunk', 'agent_thought_chunk', 'tool_call'].includes(u.sessionUpdate)) return;
+    if (versions.devin) store.set('devin-wakes', versions.devin);
+    clearTimeout(s.timer);
+    s.finished = [];
+    talk.note(s, 'Devin continued by itself after a background task finished.');
+    aloneBegin(s);
+  }
+  s.exited = Date.now();
+  clearTimeout(s.calm);
+  const rest = () => { if (s.asks.size) s.calm = setTimeout(rest, 4000); else aloneEnd(s); };
+  // Sesudah jawaban biasanya memang selesai; sesudah langkah lain masih ada lanjutannya.
+  s.calm = setTimeout(rest, u.sessionUpdate === 'agent_message_chunk' ? 4000 : 45_000);
 }
 
 // ---- Penutup giliran ----
@@ -1165,7 +1258,7 @@ function dressIn(s, box, offset) {
 async function deliver(s, message) {
   s.running++;
   if (message.auto) s.autoTurns++;
-  else { s.auto = true; s.autoTurns = 0; }
+  else { s.auto = true; s.autoTurns = 0; s.hops = message.hops ?? 0; }
   if (s.empty) { s.empty = false; unused.remove(s.id); s.title ||= (message.text || 'Attachment').slice(0, 80); trail.list.splice(++trail.at, Infinity, s.id); }
   s.updatedAt = new Date().toISOString();
   s.outside = false;
@@ -1201,6 +1294,7 @@ async function deliver(s, message) {
     }
   }
   s.running--;
+  if (s.alone && agentOf(s) === agents.devin) aloneEnd(s, true);
   if (s.busy) return { reason, failed };
   s.approved = null;
   talk.finish(s);
@@ -1423,6 +1517,7 @@ function stop(s) {
   s.auto = false;
   crew.stop(s);
   for (const answer of [...s.asks.values()]) answer(null);
+  if (s.alone && agentOf(s) === agents.devin) { s.exited = 0; aloneEnd(s, true); }
   invoke('cancel', { session: s.id }).catch((e) => talk.note(s, String(e), 'error'));
 }
 
@@ -1470,6 +1565,7 @@ function receive(s, u, about) {
     return;
   }
   if (KINDS.has(u.sessionUpdate)) {
+    stir(s, u);
     s.past ??= past();
     s.past.add(u);
     // Riwayat dicatat dulu; yang digambar hanya giliran terakhirnya, sesudah semuanya datang.
@@ -1517,7 +1613,7 @@ await listen('permission', ({ payload: { id, params } }) => {
   }
   // Judulnya biasanya sudah datang bersama langkahnya, bukan bersama permintaan izinnya.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
-  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
+  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
   const main = front(s);
   if (s.helperOf) (s.asking ??= new Set()).add(id);
   talk.ask(main, id, params, (...answer) => { s.asking?.delete(id); return reply(...answer); }, s.helperOf && !agentOf(s).editsCommands ? null : (text) => runEdited(s, text), s);
@@ -1541,8 +1637,8 @@ let reading = null;
 function claudeNotice(s, name, params) {
   if (name === 'turn') {
     // Claude bisa memulai giliran sendiri, misalnya setelah tugas latarnya selesai.
-    if (params.running && !s.running) { s.alone = true; s.running++; s.lastText = ''; talk.begin(s); }
-    if (!params.running && s.alone) { s.alone = false; s.running--; if (!s.busy) { talk.finish(s); s.unread = !scrollerOf(s); if (s === current) { changes.soon(); dock.reload(); } tellUser(s, 'end_turn', null); } }
+    if (params.running && !s.running) aloneBegin(s);
+    if (!params.running) aloneEnd(s);
   }
   if (name === 'suggestion') { s.hint = params.text ?? null; if (!s.busy) showHint(s); return; }
   if (name === 'context') s.usage = { used: params.used, size: s.window ?? 0 };
@@ -1595,7 +1691,7 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
 
-await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
+await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('code-map', ({ payload }) => mapped(payload));
 
 await listen('terminal-exit', ({ payload: [id, code] }) => shells.ended(id, code));
@@ -1704,11 +1800,13 @@ focused = await appWindow.isFocused();
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 await invoke('preview_for_agents', { on: agentPreview() });
 await invoke('team_for_agents', { on: teamwork() });
+await invoke('sessions_for_agents', { on: crossed() });
 await invoke('claude_suggestions', { on: suggestions() });
 setZoom(zoom);
 toggleSidebar(store.get('no-sidebar', false));
 panel(store.get('panel', 'environment'));
 env.loadConnectors().then(() => env.draw(current));
+Object.values(agents).forEach(readVersion);
 invoke('devin_info', { kind: 'models' }).then((text) => { prices = parseModels(text); refresh(); }).catch(() => {});
 guard(loadList).then(refresh).then(loadOutside).finally(planner.begin);
 const first = (await invoke('initial_folder')) ?? folder();

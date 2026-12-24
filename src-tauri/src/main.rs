@@ -6,6 +6,7 @@ mod claude_sessions;
 mod code_map;
 mod combined;
 mod connectors;
+mod crossing;
 mod dictation;
 mod download;
 mod git;
@@ -199,6 +200,21 @@ async fn list_claude_sessions(app: AppHandle, claude: State<'_, Sessions>) -> An
 fn sign_in_command(agent: String) -> String {
     let program = if agent == "claude" { claude_sessions::program() } else { program() };
     format!("& '{}' auth login", program.display().to_string().replace('\'', "''"))
+}
+
+/// Versi CLI yang terpasang, misalnya "3000.17.16".
+#[tauri::command]
+async fn agent_version(agent: String) -> Result<Option<String>, String> {
+    let program = if agent == "claude" { claude_sessions::program() } else { program() };
+    let text = run(program, &["--version"], 30).await?;
+    Ok(text.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit()) && word.contains('.')).map(str::to_owned))
+}
+
+/// Perintah update resmi agent, untuk dijalankan pengguna di panel terminal.
+#[tauri::command]
+fn update_command(agent: String) -> String {
+    let program = if agent == "claude" { claude_sessions::program() } else { program() };
+    format!("& '{}' update", program.display().to_string().replace('\'', "''"))
 }
 
 /// Logout lewat perintah resmi CLI-nya. Sesi yang tersimpan tidak ikut terhapus.
@@ -436,12 +452,13 @@ fn main() {
         .manage(preview::Preview::default())
         .manage(relay::Relay::default())
         .manage(team::Team::default())
+        .manage(crossing::Crossing::default())
         .manage(outside::Outside::default())
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             snapshot::turn_start, snapshot::turn_end, snapshot::turn_swap, snapshot::turn_forget, combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_suggestions, claude_sleep, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
+            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, update_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::compare, workspace::compare_choices, workspace::read_image, workspace::read_text, workspace::save_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, plugins::list_plugins, plugins::preview_plugin, plugins::change_plugin, connectors::add_connector, connectors::remove_connector, connectors::sign_in_connector, kill_task,

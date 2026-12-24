@@ -3,7 +3,7 @@
 
 use crate::relay::{self, Relay};
 use crate::team::Team;
-use crate::{agenda, code_map, preview};
+use crate::{agenda, code_map, crossing, preview};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -16,9 +16,10 @@ type Entry = (&'static str, PathBuf, Vec<String>, Vec<(&'static str, String)>);
 async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static str>) -> Vec<Entry> {
     let mut out: Vec<Entry> = code_map::ready(app).map(|(program, environment)| (code_map::SERVER, program, Vec::new(), environment)).into_iter().collect();
     let page = app.state::<preview::Preview>().usable().then_some(preview::SERVER);
-    // Sesi pembantu tidak bisa memanggil agent lain, dan tidak mengusulkan jadwal.
+    // Sesi pembantu tidak bisa memanggil agent lain, tidak mengusulkan jadwal, dan tidak tahu tentang sesi lain.
     let agenda = team.map(|_| agenda::SERVER);
-    for kind in page.into_iter().chain(agenda).chain(team.filter(|_| app.state::<Team>().on())) {
+    let crossing = team.filter(|_| app.state::<crossing::Crossing>().on()).map(|_| crossing::SERVER);
+    for kind in page.into_iter().chain(agenda).chain(crossing).chain(team.filter(|_| app.state::<Team>().on())) {
         if let Some((program, args, environment)) = app.state::<Relay>().entry(app, kind, cwd, caller).await {
             out.push((kind, program, args, environment));
         }

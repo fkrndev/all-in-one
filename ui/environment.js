@@ -11,7 +11,7 @@ const CODE = /\.(m?[jt]sx?|py|rs|c|h|cc|cpp|hpp|cs|go|java|kt|rb|php|lua|luau|sh
 
 const codeMapLabel = ({ on, status }) => (!on ? 'Off' : { ready: 'On', downloading: 'Downloading…', failed: 'Failed' }[status] ?? 'Off');
 
-export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, continues, setContinues, codeMap, openSettings, plan, openUsage }) {
+export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, continues, wakes = () => false, setContinues, codeMap, openSettings, plan, openUsage }) {
   let shown = '', connectors = null, git = null, last = null;
   const instructions = new Map(), signIn = new Set(), expanded = { files: false, done: false };
 
@@ -62,7 +62,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     const files = outputs(s), has = instructions.get(notes), changed = git?.files.length, isSaved = saved(s);
     const tasks = [...s.agents.values(), ...s.tasks.values()], running = tasks.filter((t) => t.end === null), done = tasks.filter((t) => t.end !== null).reverse();
     const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
-    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, git?.added, git?.removed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues(), codeMap(), plan(s).limits]);
+    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, git?.added, git?.removed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues(), wakes(), codeMap(), plan(s).limits]);
     if (key === shown) return;
     shown = key;
     const parent = s.cwd.replace(/[\\/][^\\/]*$/, '');
@@ -103,7 +103,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
       if (done.length) parts.push(row('stack', `${done.length} finished`, { run: () => { expanded.done = !expanded.done; draw(last); } }));
       if (expanded.done) parts.push(...done.slice(0, 50).map((t) => { const r = task(s, t, t.code ? `exit ${t.code}` : elapsed(t.end - t.start)); r.classList.add('done'); return r; }));
     }
-    if (tasks.length && !agent.continuesAlone) parts.push(auto());
+    if (tasks.length && !agent.continuesAlone && !wakes()) parts.push(auto());
     const top = node.scrollTop;
     node.replaceChildren(...parts);
     node.scrollTop = top;

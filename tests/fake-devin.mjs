@@ -21,6 +21,10 @@ if (process.env.FAKE_MCP_LOG && process.argv[2] === 'plugins') {
   else appendFileSync(log, `${JSON.stringify({ args: process.argv.slice(2) })}\n`);
   process.exit();
 }
+// Versinya tersimpan di samping datanya, supaya update bisa ditiru.
+const versionFile = `${process.env.FAKE_DEVIN_STATE}.version`, version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8') : '3000.17.16';
+if (args === '--version') { console.log(`devin ${version} (fake)`); process.exit(); }
+if (args === 'update') { writeFileSync(versionFile, '3000.18.2'); console.log('Updated to 3000.18.2'); process.exit(); }
 if (args === 'auth status') { console.log('User:\n  Name:              Tes Akun\n  Email:             tes@example.com\n\nAccount:\n  Tier:              Devin Pro'); process.exit(); }
 if (args === 'mcp login example_server') { console.log('Logged in.'); process.exit(); }
 if (args === 'mcp list') { console.log('Configured MCP servers\n\n  • example_server\n    Command: cmd.exe\n\n  ✗ chrome-devtools  (disabled)\n    Command: npx x'); process.exit(); }
@@ -121,7 +125,7 @@ async function turn(id, whole) {
     post({ status: 'in_progress', _meta: { ...exec, 'cognition.ai/background': true, 'cognition.ai/backgroundRequested': true, 'cognition.ai/backgroundShellId': shell, 'cognition.ai/backgroundCommand': command } });
     let lines = '';
     const preview = setInterval(() => post({ content: [{ type: 'content', content: { type: 'text', text: (lines += `${command} output\n`) } }], _meta: { 'cognition.ai/terminalPreview': true } }, false), 300);
-    const exit = (exit_code) => { clearInterval(preview); shells.delete(shell); post({ status: 'completed', content: [{ type: 'content', content: { type: 'text', text: lines } }], _meta: { ...exec, terminal_exit: { terminal_id: shell, exit_code, signal: null } } }); };
+    const exit = (exit_code) => { clearInterval(preview); shells.delete(shell); post({ status: 'completed', content: [{ type: 'content', content: { type: 'text', text: lines } }], _meta: { ...exec, terminal_exit: { terminal_id: shell, exit_code, signal: null } } }); if (text.includes('WAKE') && shell === 'sh1') setTimeout(() => { say('agent_thought_chunk', 'It exited.'); update(id, { sessionUpdate: 'tool_call', toolCallId: `${toolCallId}-w`, title: 'Read output', kind: 'read' }); update(id, { sessionUpdate: 'tool_call_update', toolCallId: `${toolCallId}-w`, status: 'completed' }); setTimeout(() => say('agent_message_chunk', 'Woke up by myself.'), 600); }, 500); };
     shells.set(shell, exit);
     if (ms) setTimeout(() => exit(2), ms);
   }

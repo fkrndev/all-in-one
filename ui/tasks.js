@@ -29,6 +29,14 @@ export const AUTO = '[Automatic message from All in One Code]';
 export const isAuto = (text) => text.startsWith(AUTO) || text.startsWith('[Automatic message from Duet]');
 const TAIL = 2000;
 
+/** Sejak versi ini Devin bangun sendiri saat perintah latarnya selesai. */
+export function wakesItself(version, since = [3000, 18, 2]) {
+  const parts = (version ?? '').split('.').map(Number);
+  if (parts.length < 3 || parts.some(Number.isNaN)) return false;
+  const i = since.findIndex((n, at) => n !== parts[at]);
+  return i < 0 || parts[i] > since[i];
+}
+
 /** Kabar untuk agent bahwa perintah latarnya selesai. list: { id, command, code, output }. */
 export function report(list) {
   const one = ({ kind, id, command, code, output }) => {

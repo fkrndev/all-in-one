@@ -6,6 +6,7 @@ import { menu } from './ui.js';
 import { agents, agentOf } from './agents.js';
 import { describe, isAuto, isBackground } from './tasks.js';
 import { questionCard } from './questions.js';
+import { unrelay } from './crossing.js';
 import { category, summarize, counts, step, activity, elapsed } from './summary.js';
 
 const DONE = new Set(['completed', 'failed', 'stopped']);
@@ -13,7 +14,7 @@ const DONE = new Set(['completed', 'failed', 'stopped']);
 const plain = (text) => text.replace(/\s+/g, ' ').trim();
 
 /** `scroller(s)`: wadah gulir tempat sesi ini sedang terlihat, atau `null`. `expanded()`: langkah-langkahnya langsung terbuka. */
-export function chat({ scroller, expanded = () => false, watched, answered, fork, revert, restore }) {
+export function chat({ openSession = () => {}, scroller, expanded = () => false, watched, answered, fork, revert, restore }) {
   function reset(s) {
     s.log ??= el('div', { className: 'log' });
     Object.assign(s, { block: null, group: null, plan: null, status: null, tools: new Map(), asks: new Map(), marker: null, said: new WeakMap() });
@@ -48,6 +49,22 @@ export function chat({ scroller, expanded = () => false, watched, answered, fork
 
   /** Keterangan dengan satu tombol, misalnya untuk login. */
   const offer = (s, text, label, run) => { split(s); add(s, el('div', { className: 'offer' }, el('span', { textContent: text }), el('button', { type: 'button', textContent: label, onclick: run }))); };
+
+  /** Usulan tugas dari agent. Setiap tombol: [label, aksi, utama?]. Kartunya diganti satu baris begitu diputuskan. */
+  function suggestion(s, { title, why }, buttons) {
+    split(s);
+    const card = el('div', { className: 'ask idea', role: 'group' }, el('small', { textContent: 'Suggested task' }), el('strong', { textContent: title }), ...(why ? [el('p', { textContent: why })] : []));
+    const over = (text) => edit(s, () => card.replaceWith(el('div', { className: 'note', textContent: `${text}: ${title}` })));
+    card.append(el('div', { className: 'buttons' }, ...buttons.map(([label, run, main]) => el('button', { type: 'button', textContent: label, className: main ? 'primary' : '', onclick: () => run(over) }))));
+    add(s, card);
+  }
+
+  /** Pesan dari sesi lain: judul asalnya di atas, isinya tanpa kalimat untuk agent. */
+  function relayed(body, text) {
+    const from = unrelay(text), bubble = body.parentNode;
+    if (from && !bubble.querySelector('.from')) bubble.prepend(el('button', { type: 'button', className: 'from', title: 'Open that session', onclick: () => openSession(from.id) }, icon('chat'), `From “${from.title}”`));
+    return from?.text ?? text;
+  }
 
   /** Batas antara dua agent di sesi yang sama. */
   function switched(s, { from, to, point }) {
@@ -98,7 +115,7 @@ export function chat({ scroller, expanded = () => false, watched, answered, fork
     add(s, el('div', { className: 'message' }, bubble, el('div', { className: 'actions' }, copy, steps)));
     mark(s);
     s.block = { kind: 'user', id, text, body, queued: false };
-    body.replaceChildren(...markdown(text));
+    body.replaceChildren(...markdown(relayed(body, text)));
     return bubble;
   }
 
@@ -132,7 +149,7 @@ export function chat({ scroller, expanded = () => false, watched, answered, fork
     setTimeout(() => {
       const from = performance.now();
       block.queued = false;
-      edit(s, () => (kind === 'thought' ? (block.body.textContent = block.text) : markdownInto(block.body, block.text)));
+      edit(s, () => (kind === 'thought' ? (block.body.textContent = block.text) : markdownInto(block.body, kind === 'user' ? relayed(block.body, block.text) : block.text)));
       // Kalau menggambarnya mulai berat, jedanya diperpanjang supaya animasi dan ketikan tetap lancar.
       block.pause = Math.min(400, Math.max(50, (performance.now() - from) * 8));
     }, block.pause ?? 50);
@@ -279,5 +296,5 @@ export function chat({ scroller, expanded = () => false, watched, answered, fork
     s.block = null;
   }
 
-  return { reset, add, after, suggest, note, offer, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
+  return { reset, add, after, suggest, suggestion, note, offer, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
 }

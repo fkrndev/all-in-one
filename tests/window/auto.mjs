@@ -1,5 +1,5 @@
 import { rmSync } from 'node:fs'; import { start } from './lib.mjs';
-rmSync(process.env.FAKE_DEVIN_STATE, { force: true });
+rmSync(process.env.FAKE_DEVIN_STATE, { force: true }); rmSync(`${process.env.FAKE_DEVIN_STATE}.version`, { force: true });
 const h = await start('tes o'), { until, js, id, key, type, shot, idle, text } = h, log = `document.querySelector('.log').innerText`, users = `document.querySelectorAll('.user').length`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), notes = `[...document.querySelectorAll('.note')].filter((n) => /Background task finished/.test(n.textContent)).length`;
 const send = async (t) => { await type(t); await key('Enter'); }, toggle = `document.querySelector('#environment .row .switch')`;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { track, report, describe, isAuto, AUTO } from '../ui/tasks.js';
+import { track, report, describe, isAuto, AUTO, wakesItself } from '../ui/tasks.js';
 
 const bg = (id, extra = {}) => ({ toolCallId: `call-${id}`, status: 'completed', rawInput: { command: `run ${id}` }, _meta: { 'cognition.ai/backgroundShellId': id, ...extra } });
 
@@ -34,6 +34,10 @@ test('the automatic report carries the result and reads back as one line', () =>
   assert.equal(describe(helper), 'Background task finished: Count files (subagent finished)');
   assert.ok(isAuto(text) && isAuto('[Automatic message from Duet] A background command') && !isAuto('[Automatic'));
   assert.ok(report([{ id: 'a', command: 'y', code: 0, output: 'z'.repeat(9999) }]).length < 2500);
+});
+
+test('only newer Devin versions wake up by themselves', () => {
+  for (const [v, yes] of [['3000.17.16', false], ['3000.18.1', false], ['3000.18.2', true], ['3000.19.0', true], ['3001.0.0', true], [null, false], ['x', false]]) assert.equal(wakesItself(v), yes, String(v));
 });
 
 test('a reused shell id starts a new task, but reading its output does not', () => {

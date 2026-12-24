@@ -3,10 +3,11 @@ import { el } from './render.js';
 import { icon } from './icons.js';
 import { SOUNDS } from './sounds.js';
 import { LANGUAGES } from './dictation.js';
+import { agents } from './agents.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, theme, setTheme, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
+export function settings({ get, set, preview, version, update, theme, setTheme, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -51,6 +52,13 @@ export function settings({ get, set, preview, theme, setTheme, continues, setCon
     outsideAbout.textContent = !on ? `${what} Needs Node.js, and downloads Anthropic's Agent SDK once (2 MB).` : { loading: `${what} Reading…`, failed: `${error} Turn it off and on to try again.` }[status] ?? `${what} Found ${count}.`;
   });
 
+  const tools = Object.values(agents).map((agent) => {
+    const row = item(`${agent.name} command line`, 'Reading its version…', el('button', { textContent: 'Check for updates', title: 'Runs its official update in the terminal panel', onclick: () => update(agent, show) })), about = row.querySelector('p');
+    const show = () => version(agent).then((v) => { about.textContent = v ? `Version ${v}. Updating takes effect here as soon as ${agent.name} is not working.` : 'Not found on this computer.'; });
+    show();
+    return row;
+  });
+
   function sync() { urgent.disabled = done.disabled = volume.disabled = !get('sound'); }
   sync();
 
@@ -61,12 +69,14 @@ export function settings({ get, set, preview, theme, setTheme, continues, setCon
     item('Volume', 'Your Windows volume applies on top of this.', volume),
     option('Keep ringing when it is urgent', `Permission, questions and errors ring until you open All in One Code, for up to 5 minutes.`, 'repeat'),
     option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session.', 'toast'),
+    el('h3', { textContent: 'Agents' }), ...tools,
     el('h3', { textContent: 'General' }),
-    item('Continue when background commands finish', 'Tells Devin the result so it can continue on its own. Each time uses one turn. Claude always does this.', toggle('Continue when background commands finish', continues, setContinues)),
+    item('Continue when background commands finish', 'Tells Devin the result so it can continue on its own. Each time uses one turn. Claude always does this, and so does Devin from version 3000.18.2.', toggle('Continue when background commands finish', continues, setContinues)),
     outsideItem,
     item('Suggest the next message', 'Claude guesses what you might ask next and shows it below its answer. Click it to put it in the message box. Applies to sessions you open from now on.', toggle('Suggest the next message', suggestions, setSuggestions)),
     mapItem,
     item('Let Devin and Claude help each other', 'Ask one to question the other or give it a task as a subagent. The helper uses its own quota, and you confirm it once per session. Applies to sessions you open from now on.', toggle('Let Devin and Claude help each other', teamwork, setTeamwork)),
+    item('Let sessions know about each other', 'Ask an agent what another session did, or have it pass on a message. Agents can also suggest a task for a new session. Reading another project and sending messages ask you first. Applies to sessions you open from now on.', toggle('Let sessions know about each other', crossed, setCrossed)),
     item('Let agents use the preview', 'Agents can open pages in the Preview panel, see them, click and type. Sites other than localhost ask you first. Applies to sessions you open from now on.', toggle('Let agents use the preview', agentPreview, setAgentPreview)),
     item('Dictation language', 'Speak with the microphone button or Ctrl+M. Google Chrome turns your voice into text online.', spoken),
     item('Theme', 'Follow Windows, or always light or dark.', look),
