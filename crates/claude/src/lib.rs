@@ -36,6 +36,8 @@ impl Options {
             "--include-partial-messages", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
             // Hanya membuka pilihannya; Bypass tetap mati sampai pengguna memilihnya.
             "--allow-dangerously-skip-permissions",
+            // Tanpa ini isi proses berpikirnya kosong.
+            "--thinking-display", "summarized",
         ]
         .map(OsString::from)
         .to_vec();

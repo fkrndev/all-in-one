@@ -82,7 +82,7 @@ async function answer(text) {
     assistant([{ type: 'tool_use', id, name: 'Agent', input: { description: 'Count files', prompt: 'Count the files here.', subagent_type: 'Explore' } }]);
     assistant([{ type: 'text', text: 'Helper is thinking.' }], id);
     await use('Glob', { pattern: '*' }, { parent: id, done: () => ['helper-only-output', {}] });
-    result(id, '**2 files** found.', { status: 'completed' });
+    result(id, [{ type: 'text', text: '[Subagent hand-back] internal note\n  **2 files** found.' }], { status: 'completed', content: [{ type: 'text', text: '**2 files** found.' }] });
   }
   if (text.includes('BACKGROUND')) {
     await use('Bash', { command: 'npm run build', run_in_background: true }, { done: (_, id) => {

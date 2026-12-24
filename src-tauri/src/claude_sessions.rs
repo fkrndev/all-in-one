@@ -78,13 +78,7 @@ impl Sessions {
         let claude = Arc::new(claude);
         running.insert(id.to_owned(), claude.clone());
         drop(running);
-        let commands: Vec<_> = claude.hello["commands"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|c| json!({ "name": c["name"], "description": c["description"], "input": { "hint": c["argumentHint"] } }))
-            .collect();
-        let _ = app.emit("update", json!({ "sessionId": format!("{PREFIX}{id}"), "update": { "sessionUpdate": "available_commands_update", "availableCommands": commands } }));
+        let _ = app.emit("update", json!({ "sessionId": format!("{PREFIX}{id}"), "update": claude::translate::commands(&claude.hello["commands"]) }));
         Ok(claude)
     }
 

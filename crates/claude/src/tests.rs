@@ -187,3 +187,22 @@ fn arguments_only_carry_real_choices() {
     let old = list(&Options { id: "u".into(), resume: true, effort: Some("high".into()), mode: Some("plan".into()), ..Options::default() });
     assert!(old.contains("--resume u") && old.contains("--effort high") && old.contains("--permission-mode plan"));
 }
+
+/// Bentuk pesannya disalin dari Claude Code 2.1.357 yang asli.
+#[test]
+fn an_awaited_subagent_reports_once_without_internal_notes() {
+    let mut t = Translator::new("s");
+    let mut outs = t.feed(says("m", None, json!([{ "type": "tool_use", "id": "a1", "name": "Agent", "input": { "description": "List files", "prompt": "List", "subagent_type": "Explore" } }])));
+    outs.extend(t.feed(json!({ "type": "system", "subtype": "task_started", "task_id": "x", "tool_use_id": "a1", "is_backgrounded": false, "task_type": "local_agent" })));
+    outs.extend(t.feed(json!({ "type": "system", "subtype": "task_notification", "task_id": "x", "tool_use_id": "a1", "status": "completed", "summary": "halo.txt" })));
+    outs.extend(t.feed(result_of("a1", "  <tools-used-before-summary>Glob</tools-used-before-summary>\n[Subagent hand-back] ...\n  halo.txt", json!({ "status": "completed", "agentId": "x", "content": [{ "type": "text", "text": "halo.txt" }] }))));
+    let text = serde_json::to_string(&records(&outs)).unwrap();
+    assert_eq!(text.matches("subagent_completed").count(), 1, "{text}");
+    assert!(text.contains("halo.txt") && !text.contains("hand-back"), "{text}");
+}
+
+#[test]
+fn changed_commands_reach_the_interface() {
+    let outs = Translator::new("s").feed(json!({ "type": "system", "subtype": "commands_changed", "commands": [{ "name": "pdf", "description": "Read PDFs", "argumentHint": "" }] }));
+    assert_eq!(updates(&outs)[0]["availableCommands"][0]["name"], "pdf");
+}

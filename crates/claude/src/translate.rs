@@ -40,6 +40,12 @@ pub struct Translator {
     pub interrupted: bool,
 }
 
+/// Daftar perintah `/` dalam bentuk ACP.
+pub fn commands(list: &Value) -> Value {
+    let list: Vec<_> = list.as_array().into_iter().flatten().map(|c| json!({ "name": c["name"], "description": c["description"], "input": { "hint": c["argumentHint"] } })).collect();
+    json!({ "sessionUpdate": "available_commands_update", "availableCommands": list })
+}
+
 impl Translator {
     pub fn new(session: impl Into<String>) -> Self {
         Self { session: session.into(), ..Self::default() }
@@ -228,7 +234,9 @@ impl Translator {
             if matches!(name.as_str(), "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" | "AskUserQuestion") {
                 continue;
             }
-            let text = output(&block["content"]);
+            // Hasil subagent untuk Claude dibungkus catatan internal; laporannya sendiri ada di `tool_use_result`.
+            let report = is_agent(&name).then(|| output(&extra["content"])).filter(|text| !text.is_empty());
+            let text = report.unwrap_or_else(|| output(&block["content"]));
             // Perintah yang dipindah ke latar belum selesai; akhirnya datang lewat `task_notification`.
             let background = extra["backgroundTaskId"].as_str();
             if let Some(task) = background {
@@ -274,6 +282,9 @@ impl Translator {
                     self.begin(out);
                 }
             }
+            // Subagent yang ditunggu selesai lewat hasil alatnya, jadi hanya yang di latar yang dicatat di sini.
+            "task_started" if message["task_type"] == "local_agent" && message["is_backgrounded"] == false => {}
+            "commands_changed" => out.push(self.update(commands(&message["commands"]))),
             "task_started" => {
                 if let (Some(task), Some(tool)) = (message["task_id"].as_str(), message["tool_use_id"].as_str()) {
                     self.tasks.insert(task.to_owned(), (tool.to_owned(), message["task_type"] == "local_agent"));

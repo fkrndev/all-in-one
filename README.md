@@ -10,7 +10,7 @@ Aplikasinya bernama **All in One Code**: aplikasi desktop Windows yang ringan (T
 | | |
 |---|---|
 | Devin CLI | Sudah bisa dipakai |
-| Claude Code CLI | Sudah tersambung sebagai sesi sendiri; baru diuji dengan CLI tiruan |
+| Claude Code CLI | Sudah tersambung sebagai sesi sendiri |
 | Pindah agent di tengah sesi | Berikutnya |
 
 Yang sudah ada untuk Devin: sesi dari semua folder, izin dan pertanyaan dari agent, daftar tugas, pesan susulan dan antrean,
