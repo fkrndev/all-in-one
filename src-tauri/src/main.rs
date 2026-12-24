@@ -244,7 +244,7 @@ async fn claude_account(claude: State<'_, Sessions>) -> Answer {
 /// Permintaan kendali Claude yang dipakai tampilan.
 #[tauri::command]
 async fn claude_control(app: AppHandle, claude: State<'_, Sessions>, session: String, request: Value) -> Answer {
-    const ALLOWED: [&str; 6] = ["get_context_usage", "get_usage", "mcp_status", "mcp_toggle", "mcp_reconnect", "stop_task"];
+    const ALLOWED: [&str; 9] = ["side_question", "get_hooks_listing", "list_permission_rules", "get_context_usage", "get_usage", "mcp_status", "mcp_toggle", "mcp_reconnect", "stop_task"];
     let id = own(&session).ok_or("Not a Claude session")?;
     if !request["subtype"].as_str().is_some_and(|name| ALLOWED.contains(&name)) {
         return Err("Unknown request".into());

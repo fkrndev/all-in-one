@@ -134,6 +134,7 @@ const controls = {
   get_context_usage: () => ({ model: 'claude-opus-5-6', totalTokens: 26675, maxTokens: 1000000, categories: [{ name: 'System prompt', tokens: 2669, kind: 'used' }, { name: 'Messages', tokens: 1188, kind: 'used' }, { name: 'Free space', tokens: 940325, kind: 'free' }] }),
   get_usage: () => ({ rate_limits: { limits: [{ kind: 'session', group: 'session', percent: 23, resets_at: new Date(Date.now() + 7200_000).toISOString() }, { kind: 'weekly_all', group: 'weekly', percent: 41, resets_at: new Date(Date.now() + 4 * 86400_000).toISOString() }] }, session: { total_cost_usd: state.cost, model_usage: { [state.model]: { inputTokens: 3000, outputTokens: 860, cacheReadInputTokens: 20000, cacheCreationInputTokens: 0 } } } }),
   mcp_status: () => ({ mcpServers: servers }),
+  side_question: ({ question, history = [] }) => ({ response: question.includes('KOSONG') ? null : `Aside: ${question.slice(0, 40)} (${history.length} before)`, synthetic: false }),
   mcp_toggle: ({ serverName, enabled }) => { servers.find((x) => x.name === serverName).status = enabled ? 'connected' : 'disabled'; },
   mcp_reconnect: ({ serverName }) => { servers.find((x) => x.name === serverName).status = 'connected'; },
   rewind_files: ({ user_message_id, dry_run }) => {

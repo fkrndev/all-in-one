@@ -21,7 +21,7 @@ import { taskView } from './taskview.js';
 import { track, end, report, describe, wakesItself } from './tasks.js';
 import { category } from './summary.js';
 import { ownerOf, trackAgent } from './subagents.js';
-import { sideChat } from './sidechat.js';
+import { sideChat, RECAP } from './sidechat.js';
 import { usageView, isReport } from './usage.js';
 import { agents, agentOf, agentsOf, otherThan, outOfQuota } from './agents.js';
 import { contextOf, sessionOf, limitsOf, freshen, resetText, limitText, connectorsOf, accountOf } from './claude.js';
@@ -85,13 +85,13 @@ const present = () => focused && Date.now() - touched < AWAY;
 const bell = alarm({ setting: preference, present, failed: (error) => guard(() => { throw error; }) });
 // Perintah yang dijalankan aplikasi ini sendiri, bukan dikirim sebagai pesan.
 const LOCAL = [
-  { name: 'btw', extra: true, description: 'Ask a side question without interrupting the work' }, { name: 'fork', description: 'Continue from here in a new session' },
+  { name: 'btw', description: 'Ask a side question without interrupting the work' }, { name: 'recap', description: 'Summarize this session so far, in the side chat' }, { name: 'fork', description: 'Continue from here in a new session' },
   { name: 'revert', description: 'Undo a message, its file changes and everything after it' }, { name: 'usage', description: 'Show context and token usage' },
   { name: 'add-dir', description: 'Let the agent work in another folder too' },
 ];
 const box = composer({
   input, menu: $('menu'), chips: $('chips'), submit,
-  folder: () => current?.cwd, folders: () => current?.folders ?? [], commands: () => { const mine = LOCAL.filter((x) => agentOf(current).extras || !x.extra); return [...mine, ...(commands.get(current?.id) ?? []).filter((c) => !mine.some((x) => x.name === c.name))]; },
+  folder: () => current?.cwd, folders: () => current?.folders ?? [], commands: () => { const mine = LOCAL; return [...mine, ...(commands.get(current?.id) ?? []).filter((c) => !mine.some((x) => x.name === c.name))]; },
   changed: refreshSend, failed: (message) => guard(() => { throw message; }),
 });
 const mic = dictation({
@@ -110,7 +110,17 @@ const env = environment({ node: $('environment'), guard, listConnectors, addFold
   saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill,
 });
 const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1, plan });
-const sidePage = sideChat({ talk, view: subview, send: (s, text) => invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true }) });
+const sidePage = sideChat({ talk, view: subview, send: askAside });
+/** Devin mengalirkan jawabannya; Claude menjawab sekaligus dan tidak mengingat pertanyaan sebelumnya. */
+async function askAside(s, text) {
+  await prepare(s);
+  if (agentOf(s) === agents.devin) return invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true });
+  const side = s.side, history = side.history ??= [];
+  const { response } = await invoke('claude_control', { session: s.id, request: { subtype: 'side_question', question: text, history } });
+  if (!response) throw 'Claude had no answer. Try again, or ask in the main chat.';
+  history.push({ question: text, response });
+  talk.stream(side, 'agent', { type: 'text', text: response });
+}
 const changes = changesPanel({ openFile: (path) => dock.openFile(path), mention: (path) => { if (current) box.insert(`${mention(path)} `); }, panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
   send: (text) => { const s = current; if (!s) return; guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }); }, found: (git) => { env.setGit(git); env.draw(current); } });
 function suggestions() { return store.get('suggestions', true); }
@@ -1057,6 +1067,7 @@ async function runLocal(s, name, text) {
   box.clear();
   if (name === 'usage') dock.open('usage');
   if (name === 'btw') { dock.open('side'); sidePage.ask(s, text); }
+  if (name === 'recap') { dock.open('side'); sidePage.ask(s, RECAP, 'Recap this session'); }
   if (name === 'fork') await fork(s, s.steps.at(-1)?.stepId);
   if (name === 'revert') {
     if (!s.steps.length) throw 'There is nothing to revert yet.';
@@ -1097,7 +1108,7 @@ async function submit(queue = false) {
     // Sebelum isinya dibaca, supaya file yang disebut menunjuk ke salinannya.
     if (s.empty && s.apart && !/^\/(usage|add-dir)\b/.test(input.value)) { const old = s; input.readOnly = true; try { s = await branchOff(old); s.reading = true; } finally { old.reading = false; input.readOnly = false; } }
     const message = await box.read();
-    const [, local, rest] = message.text.match(/^\/(btw|fork|revert|usage|add-dir)(?:\s+([^]*))?$/) ?? [];
+    const [, local, rest] = message.text.match(/^\/(btw|recap|fork|revert|usage|add-dir)(?:\s+([^]*))?$/) ?? [];
     if (local) return await runLocal(s, local, rest?.trim());
     if (!scroll.contains(s.log) && s === current) show(s);
     // Isi kotak dibiarkan sampai sesi siap, supaya tidak hilang kalau Devin gagal menyambung.

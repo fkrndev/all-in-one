@@ -1,28 +1,33 @@
 // Tab "Side chat": pertanyaan sampingan yang memakai konteks percakapan tanpa masuk ke dalamnya.
 import { el } from './render.js';
 import { icon } from './icons.js';
+import { agentOf } from './agents.js';
+
+export const RECAP = 'Recap this session in a few short bullets: what the goal is, what is done, what is still open, and anything I need to decide.';
 
 export function sideChat({ talk, view, send }) {
   const log = el('div', { className: 'side-log' }), field = el('textarea', { rows: 1, placeholder: 'Ask a side question', ariaLabel: 'Side question' });
   const form = el('form', { className: 'side-form' }, field, el('button', { type: 'submit', title: 'Ask', ariaLabel: 'Ask' }, icon('send')));
   const node = el('div', { className: 'side-chat' }, log, form);
-  const hint = el('p', { className: 'note', textContent: `Devin answers from this conversation without interrupting its work. Nothing here is added to the main chat.` });
-  let current = null;
+  const hint = (s) => el('div', { className: 'note' }, el('p', { textContent: `${agentOf(s).name} answers from this conversation without interrupting its work. Nothing here is added to the main chat.` }), ...(s && !s.empty ? [el('button', { type: 'button', textContent: 'Recap this session', onclick: () => ask(s, RECAP, 'Recap this session') })] : []));
+  let current = null, fresh = null;
 
   const bottom = () => { log.scrollTop = log.scrollHeight; };
   function draw(s) {
-    if (s === current && log.firstChild) return;
+    if (s === current && log.firstChild && s?.empty === fresh) return;
+    fresh = s?.empty;
     current = s;
-    log.replaceChildren(s?.side ? s.side.log : hint);
+    log.replaceChildren(s?.side ? s.side.log : hint(s));
     bottom();
   }
 
-  async function ask(s, text) {
+  /** `shown`: yang tampil sebagai pertanyaan, kalau berbeda dari yang dikirim. */
+  async function ask(s, text, shown = text) {
     s.side ??= view(s.cwd);
     current = null;
     draw(s);
     const side = s.side;
-    talk.user(side, { text });
+    talk.user(side, { text: shown });
     talk.begin(side);
     side.running = (side.running ?? 0) + 1;
     bottom();
