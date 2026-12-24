@@ -6,6 +6,7 @@ import { chat } from './chat.js';
 import { composer } from './composer.js';
 import { mention, isOwnTool } from './match.js';
 import { previews, TOOLS as PREVIEW_TOOLS } from './preview.js';
+import { team, modeFor, TOOLS as TEAM_TOOLS } from './team.js';
 import { changesPanel } from './changes.js';
 import { environment } from './environment.js';
 import { page } from './pages.js';
@@ -65,7 +66,7 @@ function plan(s) {
 function setLimits(s, next) {
   limits = next;
   const tight = limits.find((x) => x.percent >= 90 && x.percent < 100), key = tight && `${tight.name}|${tight.resets}`;
-  if (tight && s && warned !== key) { warned = key; talk.offer(s, `Claude has used ${tight.percent}% of its ${tight.name}. It ${resetText(tight.resets)}.`, 'Switch to Devin', () => switchAgent(s, agents.devin)); }
+  if (tight && s && !s.helperOf && warned !== key) { warned = key; talk.offer(s, `Claude has used ${tight.percent}% of its ${tight.name}. It ${resetText(tight.resets)}.`, 'Switch to Devin', () => switchAgent(s, agents.devin)); }
   refresh();
 }
 let focused = true;
@@ -106,6 +107,45 @@ const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ k
 const sidePage = sideChat({ talk, view: subview, send: (s, text) => invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true }) });
 const changes = changesPanel({ panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
   send: (text) => { const s = current; if (!s) return; guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }); }, found: (git) => { env.setGit(git); env.draw(current); } });
+function teamwork() { return store.get('teamwork', true); }
+/** Sesi yang dilihat pengguna: sesi pembantu diwakili sesi yang memintanya. */
+const front = (s) => s.helperOf ?? s;
+const crew = team({
+  find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
+  async allow(s, other) {
+    if (s.teamAllowed) return true;
+    const me = agentOf(s).name;
+    bell.needsUser(s, `${me} wants help from ${other.name}`, s.title);
+    s.teamAllowed = Boolean(await confirmAction(`Let ${me} work with ${other.name}?`, `${me} can ask ${other.name} questions and give it tasks in this project for the rest of this session. ${other.name} uses its own quota. You still approve commands as usual.`, 'Allow', false).finally(() => bell.answered(s)));
+    return s.teamAllowed;
+  },
+  async create(s, agent) {
+    const made = await invoke('new_session', { cwd: s.cwd, agent: agent.id, helper: true });
+    const x = session(made.sessionId, s.cwd);
+    // Dicatat supaya sesinya dihapus saat aplikasi dibuka lagi, kalau belum sempat dihapus sekarang.
+    store.set('helpers', [...store.get('helpers', []), x.id]);
+    Object.assign(x, { helperOf: s, options: made.configOptions ?? [], ready: true, title: `Helper for ${s.title}` });
+    await applyOptions(x, startOptions(s.home, agent).filter((o) => o.id !== 'mode'));
+    if (agent.extras && s.folders.length) await setFolders(x, s.folders, [], true);
+    return x;
+  },
+  async run(x, kind, text) {
+    await prepare(x);
+    await applyOptions(x, [{ id: 'mode', currentValue: modeFor(agentOf(x), kind) }]);
+    const before = new Set(x.tools.keys());
+    talk.user(x, { text });
+    x.running++;
+    x.lastText = '';
+    talk.begin(x);
+    let reason;
+    try { reason = (await invoke('prompt', { session: x.id, blocks: [{ type: 'text', text }], side: false, link: null })).stopReason; } finally { x.running--; talk.finish(x); if (current === x.helperOf) { changes.soon(); dock.reload(); } }
+    if (STOP[reason]) throw STOP[reason];
+    const files = [...x.tools].filter(([id, t]) => !before.has(id) && t.data.status === 'completed').flatMap(([, t]) => (t.data.content ?? []).filter((c) => c.type === 'diff').map((c) => c.path));
+    return { reply: x.lastText.trim(), files: [...new Set(files)] };
+  },
+  cancel(x) { for (const id of x.asking ?? []) x.helperOf.asks.get(id)?.(null); invoke('cancel', { session: x.id }).catch(() => {}); },
+  changed: refresh, within: store.get('team-within', undefined),
+});
 function agentPreview() { return store.get('agent-preview', true); }
 const browser = previews({
   guard, folder: () => current?.cwd, toChat: (text) => { if (current) box.insert(text); }, addImage: (image) => { if (current) box.addImage(image); }, openUrl: (url) => invoke('open_url', { url }),
@@ -155,6 +195,9 @@ async function loadList() {
     for (const id of Object.values(info.parts)) inside.add(id);
     Object.assign(session(info.parts[info.active], info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.folders ?? [], link: info });
   }
+  // Sesi pembantu dari pemakaian sebelumnya: tidak ditampilkan, dan dihapus. Milik Claude dihapus oleh catatannya sendiri.
+  for (const id of store.get('helpers', [])) { inside.add(id); if (!id.startsWith('claude:')) invoke('delete_session', { session: id }).catch(() => {}); }
+  store.set('helpers', []);
   // Kegagalan satu agent tidak boleh menyembunyikan sesi agent yang lain.
   const claude = invoke('list_claude_sessions').then((list) => {
     for (const info of list) if (!inside.has(info.sessionId)) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
@@ -174,10 +217,12 @@ async function loadList() {
 }
 
 async function remove(s) {
+  if (s.helper) { const x = s.helper; s.helper = null; await remove(x).catch(() => {}); }
   if (s.link) await invoke('delete_link', { link: s.link.id }); else await invoke('delete_session', { session: s.id });
   sessions.delete(s.id);
   commands.delete(s.id);
   unused.remove(s.id);
+  if (s.helperOf) store.set('helpers', store.get('helpers', []).filter((id) => id !== s.id));
 }
 
 /** Pilihan awal sesi baru: yang disimpan untuk folder ini, atau bawaan. */
@@ -267,7 +312,7 @@ async function load(s) {
     talk.mark(s);
     return;
   }
-  const loaded = await invoke('load_session', { session: s.id, cwd: s.cwd, folders: s.folders });
+  const loaded = await invoke('load_session', { session: s.id, cwd: s.cwd, folders: s.folders, helper: Boolean(s.helperOf) });
   Object.assign(s, { ready: true, options: loaded.configOptions ?? s.options });
 }
 
@@ -379,7 +424,7 @@ function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -391,7 +436,7 @@ async function rename(s) {
 
 async function confirmRemove(s) {
   if (s.busy) return guard(() => { throw `Stop ${agentOf(s).name} before deleting this session.`; });
-  const tree = apart(s.cwd), shared = tree && [...sessions.values()].some((x) => x !== s && x.cwd === s.cwd);
+  const tree = apart(s.cwd), shared = tree && [...sessions.values()].some((x) => x !== s && !x.helperOf && x.cwd === s.cwd);
   const work = tree && !shared ? await invoke('worktree_state', { root: tree.root, branch: tree.branch }).catch(() => null) : null, spare = work && !work.dirty && !work.commits;
   const fate = !tree || shared ? [] : [spare ? `Its worktree on ${tree.branch} has no work left in it and is deleted too.` : `Its worktree stays, because it has work that is nowhere else: ${tree.root}`];
   if (!await confirmAction('Delete this session?', [`“${s.title}” will be deleted${s.link ? ' from Devin and Claude' : agentOf(s).extras ? ' from Devin' : ''}. This can't be undone.`, ...fate], 'Delete')) return;
@@ -528,7 +573,7 @@ function draw() {
   $('agent-name').textContent = (s ? agentOf(s) : chosen()).name;
   $('agent').disabled = Boolean(s?.busy || s?.loading);
   $('agent').title = s && !s.empty ? 'Switch agent in this session' : 'Choose the agent for this session';
-  side.draw([...sessions.values()], s);
+  side.draw([...sessions.values()].filter((x) => !x.helperOf), s);
   env.draw(s);
   shells.sync();
   dock.sync();
@@ -747,6 +792,7 @@ async function deliver(s, message) {
 }
 
 function tellUser(s, reason, failed) {
+  if (s.helperOf) return;
   const name = s.title || 'Session';
   if (reason === 'cancelled') return;
   if (failed && outOfQuota(failed)) bell.needsUser(s, `${agentOf(s).name} is out of quota`, `Open to continue with ${otherThan(agentOf(s)).name}`);
@@ -933,7 +979,7 @@ async function handOff(s) {
 async function kill(s, task) {
   task.stopping = true;
   refresh();
-  const stopIt = () => (!agentOf(s).extras ? invoke('claude_control', { session: s.id, request: { subtype: 'stop_task', task_id: task.taskId ?? task.id } }) : task.kind === 'agent' ? extra(s, 'subagent/cancel', { agentId: task.id }) : invoke('kill_task', { session: s.id, task: task.id }));
+  const stopIt = () => (task.helper ? crew.stop(s, task.id) : !agentOf(s).extras ? invoke('claude_control', { session: s.id, request: { subtype: 'stop_task', task_id: task.taskId ?? task.id } }) : task.kind === 'agent' ? extra(s, 'subagent/cancel', { agentId: task.id }) : invoke('kill_task', { session: s.id, task: task.id }));
   // Devin menjawab "ok" bahkan untuk perintah yang tidak dikenalnya, jadi yang dipercaya hanya kabar bahwa prosesnya keluar.
   await guard(async () => {
     try {
@@ -947,6 +993,7 @@ async function kill(s, task) {
 function stop(s) {
   // Sesudah dihentikan pengguna, tugas latar yang selesai tidak boleh menjalankan agent lagi.
   s.auto = false;
+  crew.stop(s);
   for (const answer of [...s.asks.values()]) answer(null);
   invoke('cancel', { session: s.id }).catch((e) => talk.note(s, String(e), 'error'));
 }
@@ -1036,9 +1083,11 @@ await listen('permission', ({ payload: { id, params } }) => {
   }
   // Judulnya biasanya sudah datang bersama langkahnya, bukan bersama permintaan izinnya.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
-  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [] })) return reply(once.optionId);
-  talk.ask(s, id, params, reply, (text) => runEdited(s, text));
-  bell.needsUser(s, `${agentOf(s).name} needs your permission`, command ? `Run: ${command}` : s.title);
+  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
+  const main = front(s);
+  if (s.helperOf) (s.asking ??= new Set()).add(id);
+  talk.ask(main, id, params, (...answer) => { s.asking?.delete(id); return reply(...answer); }, s.helperOf && !agentOf(s).editsCommands ? null : (text) => runEdited(s, text), s);
+  bell.needsUser(main, `${agentOf(s).name} needs your permission`, command ? `Run: ${command}` : s.title);
   refresh();
 });
 
@@ -1047,8 +1096,9 @@ await listen('question', ({ payload: { id, params } }) => {
   const reply = (answer) => invoke('answer_question', { session: params.sessionId, id, answer }).catch((e) => s && talk.note(s, String(e), 'error'));
   // Hanya formulir di dalam sesi yang bisa ditampilkan.
   if (!s || (params.mode ?? 'form') !== 'form') return reply({ action: 'cancel' });
-  talk.question(s, id, params, reply);
-  bell.needsUser(s, `${agentOf(s).name} is asking you`, params.message || s.title);
+  if (s.helperOf) (s.asking ??= new Set()).add(id);
+  talk.question(front(s), id, params, reply);
+  bell.needsUser(front(s), `${agentOf(s).name} is asking you`, params.message || s.title);
   refresh();
 });
 
@@ -1108,7 +1158,7 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { const s = sessions.get(payload); if (s) select(s); });
 
-await listen('preview-call', ({ payload }) => browser.answer(payload));
+await listen('agent-call', async ({ payload }) => { const result = await (async () => (payload.kind === 'preview' ? browser : crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('code-map', ({ payload }) => mapped(payload));
 
 await listen('terminal-exit', ({ payload: [id, code] }) => shells.ended(id, code));
@@ -1140,7 +1190,7 @@ function setZoom(value) {
   window.__TAURI__.webview.getCurrentWebview().setZoom(zoom);
 }
 
-const search = () => searchDialog([...sessions.values()].filter((s) => !s.empty)
+const search = () => searchDialog([...sessions.values()].filter((s) => !s.empty && !s.helperOf)
   .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
   .map((s) => ({ label: s.title || 'New session', hint: folderName(s.home), run: () => select(s) })));
 
@@ -1214,6 +1264,7 @@ focused = await appWindow.isFocused();
 // Sebelum sesi pertama dibuat, supaya sesi itu sudah membawanya.
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 await invoke('preview_for_agents', { on: agentPreview() });
+await invoke('team_for_agents', { on: teamwork() });
 setZoom(zoom);
 toggleSidebar(store.get('no-sidebar', false));
 panel(store.get('panel', 'environment'));

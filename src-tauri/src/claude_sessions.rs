@@ -98,7 +98,7 @@ impl Sessions {
             effort: choice("effort"),
             mode: choice("mode"),
             own_login,
-            extra: crate::servers::for_claude(app, about["cwd"].as_str().unwrap_or_default()).await,
+            extra: crate::servers::for_claude(app, about["cwd"].as_str().unwrap_or_default(), &format!("{PREFIX}{id}"), about["helper"] == true).await,
         };
         let claude = match start(app, &store, id, &options).await {
             // Pesan pertama yang gagal, misalnya karena belum login, bisa membuat Claude tidak menyimpan sesinya.
@@ -122,8 +122,8 @@ impl Sessions {
 
     pub fn list(&self, app: &AppHandle) -> Answer {
         let store = self.store(app)?;
-        let (used, empty): (Vec<_>, Vec<_>) = store.list().into_iter().partition(|about| about["started"] == true);
-        // Sesi yang dibuat tapi tidak pernah dipakai, misalnya karena aplikasi ditutup.
+        let (used, empty): (Vec<_>, Vec<_>) = store.list().into_iter().partition(|about| about["started"] == true && about["helper"] != true);
+        // Sesi yang tidak pernah dipakai, misalnya karena aplikasi ditutup, dan sesi pembantu dari agent lain yang sudah selesai.
         for about in empty {
             let id = about["id"].as_str().unwrap_or_default();
             if self.running.try_lock().is_ok_and(|running| !running.contains_key(id)) {
@@ -139,9 +139,9 @@ impl Sessions {
         Ok(shown.collect())
     }
 
-    pub async fn create(&self, app: &AppHandle, cwd: &str, title: &str, folders: Vec<String>) -> Answer {
+    pub async fn create(&self, app: &AppHandle, cwd: &str, title: &str, folders: Vec<String>, helper: bool) -> Answer {
         let id = uuid::Uuid::new_v4().to_string();
-        let about = json!({ "cwd": cwd, "title": title, "folders": folders, "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false });
+        let about = json!({ "cwd": cwd, "title": title, "folders": folders, "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false, "helper": helper });
         self.store(app)?.describe(&id, about.clone())?;
         match self.ensure(app, &id).await {
             Ok(claude) => Ok(json!({ "sessionId": format!("{PREFIX}{id}"), "configOptions": options(&about, &claude.hello) })),

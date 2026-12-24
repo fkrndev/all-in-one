@@ -1,0 +1,177 @@
+//! Server MCP bawaan: program ini sendiri yang dijalankan agent dengan `--mcp`, lalu meneruskan setiap permintaan alat
+//! ke aplikasi. Tampilanlah yang mengerjakannya, karena sesi, izin, dan browsernya ada di sana.
+
+use crate::{preview, team};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{OnceCell, oneshot};
+
+pub const FLAG: &str = "--mcp";
+/// Pengguna mungkin sedang ditanya soal izin.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+#[derive(Default)]
+pub struct Relay {
+    /// Alamat dan kunci tempat server MCP menghubungi aplikasi ini.
+    door: OnceCell<(String, String)>,
+    next: AtomicU64,
+    waiting: std::sync::Mutex<HashMap<u64, oneshot::Sender<Value>>>,
+    /// Devin memberi ID sesi setelah server MCP-nya disebut, jadi tanda pengenalnya dipasangkan belakangan.
+    callers: std::sync::Mutex<HashMap<String, String>>,
+}
+
+impl Relay {
+    /// Program, argumen, dan lingkungan untuk satu server. `kind` adalah nama servernya.
+    pub async fn entry(&self, app: &AppHandle, kind: &str, folder: &str, caller: &str) -> Option<(PathBuf, Vec<String>, Vec<(&'static str, String)>)> {
+        let (address, key) = self.door.get_or_try_init(|| open_door(app.clone())).await.ok()?;
+        let environment = vec![
+            ("AIO_RELAY", address.clone()),
+            ("AIO_RELAY_KEY", key.clone()),
+            ("AIO_RELAY_KIND", kind.to_owned()),
+            ("AIO_RELAY_FOLDER", folder.to_owned()),
+            ("AIO_RELAY_CALLER", caller.to_owned()),
+        ];
+        Some((std::env::current_exe().ok()?, vec![FLAG.into()], environment))
+    }
+
+    pub fn name(&self, caller: &str, session: &str) {
+        self.callers.lock().unwrap().insert(caller.to_owned(), session.to_owned());
+    }
+}
+
+/// Jawaban tampilan untuk satu permintaan agent.
+#[tauri::command]
+pub fn agent_reply(relay: State<'_, Relay>, id: u64, result: Value) {
+    if let Some(waiting) = relay.waiting.lock().unwrap().remove(&id) {
+        let _ = waiting.send(result);
+    }
+}
+
+async fn open_door(app: AppHandle) -> Result<(String, String), String> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.map_err(|e| e.to_string())?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?.to_string();
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let expected = key.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            tauri::async_runtime::spawn(answer(app.clone(), stream, expected.clone()));
+        }
+    });
+    Ok((address, key))
+}
+
+async fn answer(app: AppHandle, stream: TcpStream, expected: String) {
+    let (read, mut write) = stream.into_split();
+    let mut lines = tokio::io::BufReader::new(read).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Ok(mut call) = serde_json::from_str::<Value>(&line) else { return };
+        if call["key"] != expected.as_str() {
+            return;
+        }
+        let relay = app.state::<Relay>();
+        let id = relay.next.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = oneshot::channel();
+        relay.waiting.lock().unwrap().insert(id, tx);
+        let caller = call["caller"].as_str().unwrap_or_default().to_owned();
+        let caller = relay.callers.lock().unwrap().get(&caller).cloned().unwrap_or(caller);
+        let _ = app.emit("agent-call", json!({ "id": id, "kind": call["kind"].take(), "folder": call["folder"].take(), "caller": caller, "tool": call["tool"].take(), "args": call["args"].take() }));
+        let result = match tokio::time::timeout(PATIENCE, rx).await {
+            Ok(Ok(result)) => result,
+            _ => failure("All in One Code did not answer in time."),
+        };
+        relay.waiting.lock().unwrap().remove(&id);
+        if write.write_all(format!("{result}\n").as_bytes()).await.is_err() {
+            return;
+        }
+    }
+}
+
+fn failure(text: &str) -> Value {
+    json!({ "content": [{ "type": "text", "text": text }], "isError": true })
+}
+
+pub fn tool(name: &str, description: &str, properties: Value, required: &[&str], safe: bool) -> Value {
+    json!({ "name": name, "description": description, "inputSchema": { "type": "object", "properties": properties, "required": required }, "annotations": { "readOnlyHint": safe } })
+}
+
+fn tools(kind: &str) -> Value {
+    if kind == preview::SERVER { preview::tools() } else { team::tools(kind) }
+}
+
+/// Nama semua alat satu server.
+pub fn names(kind: &str) -> Vec<String> {
+    tools(kind).as_array().into_iter().flatten().filter_map(|t| t["name"].as_str()).map(str::to_owned).collect()
+}
+
+/// Server MCP lewat stdin dan stdout, dijalankan oleh agent. Berhenti begitu agent menutup masukannya.
+pub fn serve() {
+    let setting = |name: &str| std::env::var(name).unwrap_or_default();
+    let (address, key, folder, caller, kind) = (setting("AIO_RELAY"), setting("AIO_RELAY_KEY"), setting("AIO_RELAY_FOLDER"), setting("AIO_RELAY_CALLER"), setting("AIO_RELAY_KIND"));
+    let ask = move |tool: &Value, args: &Value| -> Result<Value, String> {
+        let mut stream = std::net::TcpStream::connect(&address).map_err(|_| "All in One Code is not running.".to_owned())?;
+        writeln!(stream, "{}", json!({ "key": key, "kind": kind, "folder": folder, "caller": caller, "tool": tool, "args": args })).map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).map_err(|e| e.to_string())?;
+        serde_json::from_str(&line).map_err(|_| "All in One Code closed.".to_owned())
+    };
+    let kind = setting("AIO_RELAY_KIND");
+    let ask = std::sync::Arc::new(ask);
+    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+        let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+        let (ask, kind) = (ask.clone(), kind.clone());
+        let reply = move || {
+            let Some(reply) = respond(&kind, &message, &*ask) else { return };
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{reply}").and_then(|()| out.flush());
+        };
+        // Alat bisa berjalan lama, dan agent boleh memakai beberapa sekaligus.
+        std::thread::spawn(reply);
+    }
+}
+
+fn respond(kind: &str, message: &Value, ask: &dyn Fn(&Value, &Value) -> Result<Value, String>) -> Option<Value> {
+    // Pemberitahuan tidak dijawab.
+    let id = message.get("id")?.clone();
+    let params = &message["params"];
+    let result = match message["method"].as_str()? {
+        "initialize" => json!({
+            "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"), "capabilities": { "tools": {} },
+            "serverInfo": { "name": kind, "version": env!("CARGO_PKG_VERSION") },
+            "instructions": if kind == preview::SERVER { preview::GUIDE.to_owned() } else { team::guide(kind) },
+        }),
+        "tools/list" => json!({ "tools": tools(kind) }),
+        "tools/call" => ask(&params["name"], &params["arguments"]).unwrap_or_else(|e| failure(&e)),
+        "ping" => json!({}),
+        _ => return Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } })),
+    };
+    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_server_speaks_mcp() {
+        let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("mati".to_owned()) };
+        for (kind, count) in [("preview", 7), ("devin", 3), ("claude", 3)] {
+            let say = |message: Value| respond(kind, &message, &ask);
+            let hello = say(json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
+            assert_eq!((&hello["result"]["protocolVersion"], &hello["result"]["serverInfo"]["name"]), (&json!("2025-03-26"), &json!(kind)));
+            assert!(say(json!({ "method": "notifications/initialized" })).is_none());
+            assert_eq!(say(json!({ "id": 2, "method": "tools/list" })).unwrap()["result"]["tools"].as_array().unwrap().len(), count);
+            assert_eq!(names(kind).len(), count);
+            assert_eq!(say(json!({ "id": "x", "method": "tools/call", "params": { "name": "click", "arguments": { "ref": "e1" } } })).unwrap()["result"]["content"][0]["ref"], "e1");
+            assert_eq!(say(json!({ "id": 3, "method": "tools/call", "params": { "name": "lain" } })).unwrap()["result"]["isError"], true);
+            assert_eq!(say(json!({ "id": 4, "method": "server/discover" })).unwrap()["error"]["code"], -32601);
+        }
+        assert!(team::guide("devin").contains("Devin") && !team::guide("claude").contains("Devin"));
+    }
+}

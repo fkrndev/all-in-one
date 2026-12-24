@@ -9,8 +9,10 @@ mod git;
 mod handoff;
 mod notify;
 mod preview;
+mod relay;
 mod servers;
 mod snapshot;
+mod team;
 mod terminal;
 mod workspace;
 
@@ -88,10 +90,17 @@ impl Devin {
     /// Riwayat satu sesi beserta jawaban `session/load`. Sesinya sekaligus siap dipakai.
     async fn replay(&self, app: &AppHandle, session: &str, cwd: &Value, folders: &Value) -> Result<(Vec<Value>, Value), String> {
         self.1.lock().unwrap().insert(session.to_owned(), Vec::new());
-        let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers::for_devin(app, cwd.as_str().unwrap_or_default()).await, "additionalDirectories": folders });
+        let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers::for_devin(app, cwd.as_str().unwrap_or_default(), session, false).await, "additionalDirectories": folders });
         let answer = self.request(app, "session/load", params).await;
         let history = self.1.lock().unwrap().remove(session).unwrap_or_default();
         Ok((history, answer?))
+    }
+
+    async fn create(&self, app: &AppHandle, cwd: &str, helper: bool) -> Answer {
+        let caller = uuid::Uuid::new_v4().to_string();
+        let made = self.request(app, "session/new", json!({ "cwd": cwd, "mcpServers": servers::for_devin(app, cwd, &caller, helper).await })).await?;
+        app.state::<relay::Relay>().name(&caller, made["sessionId"].as_str().unwrap_or_default());
+        Ok(made)
     }
 
     async fn request(&self, app: &AppHandle, method: &str, params: Value) -> Answer {
@@ -289,19 +298,20 @@ async fn kill_task(app: AppHandle, devin: State<'_, Devin>, session: String, tas
 }
 
 #[tauri::command]
-async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, cwd: String, agent: String) -> Answer {
+async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, cwd: String, agent: String, helper: Option<bool>) -> Answer {
+    let helper = helper == Some(true);
     if agent == "claude" {
-        return claude.create(&app, &cwd, "", Vec::new()).await;
+        return claude.create(&app, &cwd, "", Vec::new(), helper).await;
     }
-    devin.request(&app, "session/new", json!({ "cwd": cwd, "mcpServers": servers::for_devin(&app, &cwd).await })).await
+    devin.create(&app, &cwd, helper).await
 }
 
 #[tauri::command]
-async fn load_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, cwd: String, folders: Vec<String>) -> Answer {
+async fn load_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, cwd: String, folders: Vec<String>, helper: Option<bool>) -> Answer {
     if let Some(id) = own(&session) {
         return claude.load(&app, id).await;
     }
-    let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers::for_devin(&app, &cwd).await, "additionalDirectories": folders });
+    let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers::for_devin(&app, &cwd, &session, helper == Some(true)).await, "additionalDirectories": folders });
     devin.request(&app, "session/load", params).await
 }
 
@@ -402,8 +412,8 @@ async fn answer_question(devin: State<'_, Devin>, claude: State<'_, Sessions>, s
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(preview::FLAG) {
-        return preview::serve();
+    if std::env::args().nth(1).as_deref() == Some(relay::FLAG) {
+        return relay::serve();
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -416,11 +426,13 @@ fn main() {
         .manage(dictation::Dictation::default())
         .manage(code_map::CodeMap::default())
         .manage(preview::Preview::default())
+        .manage(relay::Relay::default())
+        .manage(team::Team::default())
         .invoke_handler(tauri::generate_handler![
             initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            preview::start_preview, preview::preview_for_agents, preview::preview_reply, code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
+            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, code_map::code_map, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_account, sign_in_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::read_image, workspace::read_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, sign_in_connector, kill_task,

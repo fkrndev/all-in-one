@@ -117,6 +117,7 @@ export function previews({ guard, folder, reveal, approve, toChat, addImage, ope
   async function fit(p) {
     const box = p.stage.getBoundingClientRect(), seen = box.width > 50 && box.height > 50;
     p.size = p.phone ? PHONE : seen ? { width: Math.max(480, Math.round(box.width)), height: Math.round(box.height * Math.max(1, 480 / box.width)) } : SCREEN;
+    p.stage.dataset.phone = String(p.phone);
     p.picture.style.aspectRatio = `${p.size.width} / ${p.size.height}`;
     if (!p.session) return;
     await tell(p, 'Emulation.setDeviceMetricsOverride', { ...p.size, deviceScaleFactor: seen ? devicePixelRatio : 1, mobile: p.phone });
@@ -252,9 +253,8 @@ export function previews({ guard, folder, reveal, approve, toChat, addImage, ope
   return {
     /** Tab untuk panel kanan. */
     tab(cwd) { const p = pageOf(cwd); return { node: p.node, refresh: () => { if (p.session) cast(p, true).catch(() => {}); } }; },
-    async answer({ id, folder: cwd, tool, args }) {
-      const result = await use(cwd, tool, args ?? {}).catch((e) => ({ content: [{ type: 'text', text: String(e?.message ?? e) }], isError: true }));
-      invoke('preview_reply', { id, result });
+    answer({ folder: cwd, tool, args }) {
+      return use(cwd, tool, args ?? {}).catch((e) => ({ content: [{ type: 'text', text: String(e?.message ?? e) }], isError: true }));
     },
     open: (url) => guard(async () => { const cwd = folder(); reveal(cwd); await go(pageOf(cwd), url); }),
   };

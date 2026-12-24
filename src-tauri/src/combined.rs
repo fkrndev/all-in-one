@@ -92,9 +92,9 @@ async fn history(app: &AppHandle, devin: &Devin, claude: &Sessions, session: &st
 async fn create(app: &AppHandle, devin: &Devin, claude: &Sessions, agent: &str, about: &Value) -> Result<Opened, String> {
     let cwd = about["cwd"].as_str().unwrap_or_default();
     let mut made = if agent == "claude" {
-        claude.create(app, cwd, about["title"].as_str().unwrap_or_default(), strings(&about["folders"])).await?
+        claude.create(app, cwd, about["title"].as_str().unwrap_or_default(), strings(&about["folders"]), false).await?
     } else {
-        devin.request(app, "session/new", json!({ "cwd": cwd, "mcpServers": crate::servers::for_devin(app, cwd).await })).await?
+        devin.create(app, cwd, false).await?
     };
     let session = made["sessionId"].as_str().ok_or("The agent did not start a session")?.to_owned();
     Ok(Opened { session, history: Vec::new(), options: made["configOptions"].take(), created: true })
