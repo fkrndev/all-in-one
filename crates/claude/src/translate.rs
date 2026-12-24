@@ -79,6 +79,7 @@ impl Translator {
             "user" => self.results(&message, &mut out),
             "system" => self.system(&message, &mut out),
             "result" => self.result(&message, &mut out),
+            "prompt_suggestion" => out.push(self.notice("suggestion", json!({ "text": message["suggestion"] }))),
             "rate_limit_event" => out.push(self.notice("rate_limit", message["rate_limit_info"].clone())),
             "control_request" => self.request(&message, &mut out),
             "control_cancel_request" => {

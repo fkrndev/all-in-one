@@ -33,7 +33,15 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert, resto
       s.log.append(s.marker);
     }
     s.log.append(node);
+    if (!s.loading && isCurrent(s)) node.classList.add('enter');
   });
+  /** Menyisipkan sesuatu yang baru siap setelah hal lain mungkin sudah menyusul di bawahnya. */
+  const after = (s, anchor, ...nodes) => edit(s, () => (anchor?.isConnected || anchor?.parentNode === s.log ? anchor.after(...nodes) : s.log.append(...nodes)));
+  /** Tebakan Claude tentang pesan berikutnya; hilang begitu ada pesan baru. */
+  function suggest(s, text, use) {
+    s.log.querySelector('.suggest')?.remove();
+    add(s, el('button', { type: 'button', className: 'suggest', title: 'Put this in the message box', onclick: () => use(text) }, el('span', { textContent: text }), icon('right')));
+  }
   const note = (s, text, kind = '') => { split(s); add(s, el('div', { className: `note ${kind}`, textContent: text })); };
 
   /** Keterangan dengan satu tombol, misalnya untuk login. */
@@ -73,6 +81,7 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert, resto
     if (!s.status) s.plan = null;
     s.marker?.remove();
     s.marker = null;
+    s.log.querySelector('.suggest')?.remove();
     const body = el('div', { className: 'text' }), bubble = el('div', { className: 'user' }, body);
     const more = el('button', { className: 'link', textContent: 'Show more', hidden: true });
     more.onclick = () => { more.textContent = bubble.classList.toggle('full') ? 'Show less' : 'Show more'; };
@@ -108,6 +117,7 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert, resto
       if (kind === 'agent') { s.group = null; add(s, body); }
       else { const g = group(s); edit(s, () => { g.body.append(body); head(g); }); }
       s.block = { kind, text: '', body, queued: false };
+      if (kind === 'agent') body.raw = s.block;
     }
     const block = s.block;
     block.text += text;
@@ -264,5 +274,5 @@ export function chat({ scroll, isCurrent, watched, answered, fork, revert, resto
     s.block = null;
   }
 
-  return { reset, note, offer, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
+  return { reset, add, after, suggest, note, offer, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
 }

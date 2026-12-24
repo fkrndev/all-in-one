@@ -7,6 +7,7 @@ use claude::{Claude, Options};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
@@ -31,6 +32,8 @@ pub struct Sessions {
     store: OnceLock<Store>,
     /// Sesi yang dibuat sejak aplikasi dibuka. Belum dipakai bukan berarti sisa, jadi tidak ikut dibersihkan.
     made: std::sync::Mutex<HashSet<String>>,
+    /// Minta Claude menebak pesan berikutnya setelah setiap jawaban.
+    pub suggest: AtomicBool,
     /// Apakah pengguna login dengan langganannya. Diingat supaya CLI tidak ditanya setiap kali sesi dibuka.
     own_login: Mutex<Option<bool>>,
 }
@@ -106,6 +109,9 @@ impl Sessions {
             own_login,
             extra: crate::servers::for_claude(app, about["cwd"].as_str().unwrap_or_default(), &format!("{PREFIX}{id}"), about["helper"] == true).await,
         };
+        if self.suggest.load(Ordering::Relaxed) && about["helper"] != true {
+            options.extra.push("--prompt-suggestions=true".into());
+        }
         let claude = match start(app, &store, id, &options).await {
             // Pesan pertama yang gagal, misalnya karena belum login, bisa membuat Claude tidak menyimpan sesinya.
             // Cabangnya ternyata sudah tersimpan oleh percobaan sebelumnya.

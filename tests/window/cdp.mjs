@@ -22,6 +22,10 @@ export async function launch(exe, folder, dir, env = {}) {
   };
   const cdp = (method, params = {}) => new Promise((r) => { const i = ++id; wait.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
   await cdp('Runtime.enable'); await cdp('Log.enable'); await cdp('Page.enable');
+  // Jendelanya tidak pernah mendapat fokus sungguhan, jadi aplikasinya diberi tahu sebaliknya, kecuali tesnya mengatakan lain.
+  await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('readystatechange', () => { const t = window.__TAURI_INTERNALS__; if (document.readyState !== 'interactive' || !t) return; const old = t.invoke; t.invoke = (c, a, o) => (c === 'plugin:window|is_focused' ? Promise.resolve(window.fokusTes ?? true) : old(c, a, o)); });` });
+  await cdp('Runtime.evaluate', { expression: `window.dispatchEvent(new PointerEvent('pointermove', { movementX: 5 }))` });
   const js = async (expression) => {
     const r = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
     if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception.description);

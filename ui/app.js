@@ -2,6 +2,7 @@ import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu, askText, confirmAction, searchDialog } from './ui.js';
 import { sidebar, folderName, markOf } from './sidebar.js';
+import { turnStore, turnView, reader, fromTools } from './turns.js';
 import { schedule, when, TOOLS as SCHEDULE_TOOLS } from './schedule.js';
 import { chat } from './chat.js';
 import { composer } from './composer.js';
@@ -108,6 +109,7 @@ const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ k
 const sidePage = sideChat({ talk, view: subview, send: (s, text) => invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true }) });
 const changes = changesPanel({ panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
   send: (text) => { const s = current; if (!s) return; guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }); }, found: (git) => { env.setGit(git); env.draw(current); } });
+function suggestions() { return store.get('suggestions', true); }
 function teamwork() { return store.get('teamwork', true); }
 /** Sesi yang dilihat pengguna: sesi pembantu diwakili sesi yang memintanya. */
 const front = (s) => s.helperOf ?? s;
@@ -264,6 +266,8 @@ async function remove(s) {
   if (s.helper) { const x = s.helper; s.helper = null; await remove(x).catch(() => {}); }
   if (s.link) await invoke('delete_link', { link: s.link.id }); else await invoke('delete_session', { session: s.id });
   for (const name of ['pinned', 'archived']) if (marked(name, s)) setMark(name, s, false);
+  await s.closing;
+  for (const room of turnsOf.drop(markOf(s))) await invoke('turn_forget', { cwd: s.cwd, session: room }).catch(() => {});
   sessions.delete(s.id);
   commands.delete(s.id);
   unused.remove(s.id);
@@ -321,12 +325,13 @@ async function pickFolder() {
 /** Menyiapkan sesi yang belum tersambung ke Devin; aman dipanggil berkali-kali. */
 function prepare(s) {
   if (s.ready) return;
-  s.loading ??= (s.empty ? renew(s) : load(s)).finally(() => { s.loading = null; });
+  s.loading ??= (s.empty ? renew(s) : load(s).then(() => replayTurns(s))).finally(() => { s.loading = null; });
   return s.loading;
 }
 
 /** Memasang sesi agent yang sekarang aktif di dalam sesi gabungan. */
 function adopt(s, { link, session: id, configOptions }) {
+  turnsOf.move(markOf(s), link.id);
   const marks = ['pinned', 'archived'].filter((name) => link.id !== markOf(s) && marked(name, s));
   for (const name of marks) setMark(name, s, false);
   s.outside = false;
@@ -437,21 +442,32 @@ async function select(s, remember = true) {
   refresh();
 }
 
+/** Layar tunggu; yang berakhir dengan "…" memang sedang mengerjakan sesuatu. */
+const waitScreen = (message) => el('div', { className: 'welcome' }, ...(message.endsWith('…') ? [el('span', { className: 'spark' }, el('i'), el('i'), el('i'))] : []), el('span', { textContent: message }));
+
 function show(s, message = '') {
   if (s !== current) mic.stop();
   current = s;
   banner.hidden = true;
-  scroll.replaceChildren(s ? s.log : el('div', { className: 'welcome', textContent: message }));
+  scroll.replaceChildren(s ? s.log : waitScreen(message));
   scroll.scrollTop = scroll.scrollHeight;
   if (s) { input.focus(); changes.refresh(); }
   refresh();
 }
 
+/** Claude membaca daftar konektornya hanya saat prosesnya mulai, jadi proses yang sedang menganggur diganti. */
+async function reconnected() {
+  const s = current;
+  if (s?.ready && !s.busy && agentOf(s) === agents.claude) await invoke('claude_folders', { session: s.id, folders: s.folders });
+  await env.loadConnectors();
+  env.draw(current);
+}
+
 function openPage(kind) {
   guard(async () => {
-    scroll.replaceChildren(el('div', { className: 'welcome', textContent: 'Loading…' }));
+    scroll.replaceChildren(waitScreen('Loading…'));
     const node = await page(kind, {
-      guard, signIn: env.signIn, signedIn: (name) => env.needsSignIn(name, false), changed: () => env.loadConnectors().then(() => env.draw(current)),
+      guard, removed: reconnected, added: reconnected, signIn: env.signIn, signedIn: (name) => env.needsSignIn(name, false), changed: () => env.loadConnectors().then(() => env.draw(current)),
       connectors: listConnectors, agent: agentOf(current), claude: (request) => invoke('claude_control', { session: current.id, request }), tools: !agentOf(current).extras ? async (c) => c.known : current?.ready ? async (c) => (await extra(current, 'mcp/listTools', { serverId: c.name })).tools : null,
       toggleTool: (c, toolName) => extra(current, 'mcp/toggleTool', { serverId: c.name, toolName, sourcePath: c.source }),
       skills: () => (commands.get(current?.id) ?? []).map((c) => ({ name: c.name, detail: c.description })),
@@ -508,11 +524,18 @@ const planner = schedule({
 const owner = (id) => sessions.get(id) ?? [...sessions.values()].find((s) => Object.values(s.link?.parts ?? {}).includes(id));
 function openScheduled() { scroll.replaceChildren(planner.node); planner.show(); scroll.scrollTop = 0; }
 
+function setTheme(value) {
+  store.set('theme', value);
+  document.documentElement.style.colorScheme = value === 'system' ? '' : value;
+  shells.recolor?.();
+}
+setTheme(store.get('theme', 'system'));
+
 function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
-    continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    theme: () => store.get('theme', 'system'), setTheme, continues, setContinues: (on) => { store.set('auto-continue', on); refresh(); }, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
+    teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); invoke('preview_for_agents', { on }); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -868,6 +891,71 @@ function announce(s, task) {
   }, 1500);
 }
 
+// ---- Penutup giliran ----
+
+const turnsOf = turnStore(store), spoken = reader(language);
+const turnLook = turnView({
+  speak: spoken, fork,
+  openFile: (s, path) => { panel('side'); dock.openFile(/^([a-z]:|[\\/])/i.test(path) ? path : `${s.cwd}\\${path.replaceAll('/', '\\')}`); },
+  openChanges: () => dock.open('changes'),
+  swap: (s, turn, drawn) => guard(async () => {
+    if (s.busy) throw `Stop ${agentOf(s).name} before changing its files.`;
+    const args = { cwd: s.cwd, session: markOf(s), now: turn.undone ? turn.from : turn.to, back: turn.undone ? turn.to : turn.from };
+    const clash = await invoke('turn_swap', { ...args, force: false });
+    if (clash.length) {
+      const yes = await confirmAction(turn.undone ? 'Replace newer changes?' : 'Undo over newer changes?', ['These files changed again since then. Those newer changes will be lost.', el('div', { className: 'plan-list' }, ...clash.map((path) => el('div', {}, el('code', { textContent: path, title: path }))))], turn.undone ? 'Redo anyway' : 'Undo anyway');
+      if (!yes) return;
+      await invoke('turn_swap', { ...args, force: true });
+    }
+    turn.undone = !turn.undone;
+    turnsOf.put(markOf(s), turn);
+    drawn();
+    changes.soon();
+    dock.reload();
+  }),
+});
+/** Bisa datang sesaat sebelum gilirannya dianggap selesai. */
+function showHint(s) {
+  const text = s.hint;
+  s.hint = null;
+  if (text) talk.suggest(s, text, (x) => { box.clear(); box.insert(x); });
+}
+const messagesIn = (s) => s.log.querySelectorAll('.message').length;
+const stepOf = (message) => message?.querySelector('.user')?.dataset.step;
+
+/** Memotret proyek sebelum agent bekerja. Proyek yang lambat dipotret tidak boleh menahan pesannya. */
+async function openTurn(s) {
+  await s.closing;
+  const known = new Set(s.tools.keys()), shot = invoke('turn_start', { cwd: s.cwd, session: markOf(s) }).catch(() => null);
+  const from = await Promise.race([shot, new Promise((r) => setTimeout(() => r(null), 4000))]);
+  s.turn = { from, known, key: markOf(s) };
+  if (from) turnsOf.room(s.turn.key, s.turn.key);
+}
+/** Kartu dan tombolnya disisipkan di tempatnya, walaupun pesan berikutnya sudah dikirim. */
+function closeTurn(s) {
+  const turn = s.turn, message = [...s.log.querySelectorAll('.message')].at(-1), at = Date.now(), n = messagesIn(s);
+  s.turn = null;
+  if (!turn || !message) return;
+  const nodes = [...s.log.children].slice([...s.log.children].indexOf(message) + 1), last = nodes.at(-1) ?? message, answer = nodes.findLast((x) => x.matches('.agent'));
+  const tools = [...s.tools].filter(([id]) => !turn.known.has(id)).map(([, t]) => t.data);
+  s.closing = (async () => {
+    const end = turn.from ? await invoke('turn_end', { cwd: s.cwd, session: turn.key, from: turn.from }).catch(() => null) : null;
+    const record = { n, at, files: end ? end.files : fromTools(tools, s.cwd), ...(end ? { from: turn.from, to: end.to } : {}) };
+    if (!sessions.has(s.id)) return;
+    turnsOf.put(markOf(s), record);
+    talk.after(s, last, ...(record.files.length ? [turnLook.card(s, record)] : []), ...(answer ? [turnLook.foot(s, answer, at, () => stepOf(message))] : []));
+  })().catch(() => {});
+}
+/** Setelah riwayat dimuat ulang: kartu yang tercatat, dan tombol di bawah setiap jawaban. */
+function replayTurns(s) {
+  const records = new Map(turnsOf.of(markOf(s)).map((t) => [t.n, t])), parts = [];
+  for (const node of s.log.children) { if (node.matches('.message')) parts.push([node]); else parts.at(-1)?.push(node); }
+  parts.forEach((nodes, i) => {
+    const record = records.get(i + 1), answer = nodes.findLast((x) => x.matches('.agent')), last = nodes.findLast((x) => !x.matches('.note, .offer, .switched')) ?? nodes[0];
+    last.after(...(record?.files.length ? [turnLook.card(s, record)] : []), ...(answer ? [turnLook.foot(s, answer, record?.at, () => stepOf(nodes[0]))] : []));
+  });
+}
+
 async function deliver(s, message) {
   s.running++;
   if (message.auto) s.autoTurns++;
@@ -882,9 +970,15 @@ async function deliver(s, message) {
   refresh();
   s.lastText = '';
   let reason = null, failed = null;
+  s.halt = false;
+  s.hint = null;
   try {
+    if (s.running === 1) await openTurn(s);
     // Pesan yang dikirim saat Devin bekerja digabungkan Devin ke giliran yang sedang berjalan.
-    reason = (await invoke('prompt', { session: s.id, blocks: message.blocks, side: false, link: s.link?.id ?? null })).stopReason;
+    const answer = invoke('prompt', { session: s.id, blocks: message.blocks, side: false, link: s.link?.id ?? null });
+    // Dihentikan selagi proyeknya dipotret: pesannya tetap tercatat di agent, lalu berhenti.
+    if (s.halt) setTimeout(() => invoke('cancel', { session: s.id }).catch(() => {}), 150);
+    reason = (await answer).stopReason;
     if (s.link) s.link.pending = false;
   } catch (error) {
     failed = String(error);
@@ -901,6 +995,8 @@ async function deliver(s, message) {
   s.approved = null;
   talk.finish(s);
   if (STOP[reason]) talk.note(s, STOP[reason]);
+  closeTurn(s);
+  showHint(s);
   if (s === current) { changes.soon(); dock.reload(); }
   // Antrean ditahan kalau giliran ini dihentikan atau gagal, supaya pengguna yang memutuskan.
   if (s.queue.length && !failed && reason !== 'cancelled') { deliver(s, s.queue.shift()); return { reason, failed }; }
@@ -1110,6 +1206,7 @@ async function kill(s, task) {
 }
 
 function stop(s) {
+  s.halt = true;
   // Sesudah dihentikan pengguna, tugas latar yang selesai tidak boleh menjalankan agent lagi.
   s.auto = false;
   crew.stop(s);
@@ -1229,6 +1326,7 @@ function claudeNotice(s, name, params) {
     if (params.running && !s.running) { s.alone = true; s.running++; s.lastText = ''; talk.begin(s); }
     if (!params.running && s.alone) { s.alone = false; s.running--; if (!s.busy) { talk.finish(s); s.unread = s !== current; if (s === current) { changes.soon(); dock.reload(); } tellUser(s, 'end_turn', null); } }
   }
+  if (name === 'suggestion') { s.hint = params.text ?? null; if (!s.busy) showHint(s); return; }
   if (name === 'context') s.usage = { used: params.used, size: s.window ?? 0 };
   if (name === 'cost') { s.window = params.window ?? s.window; if (s.usage) s.usage.size = s.window ?? 0; }
   if (name === 'mode' && s.options.find((o) => o.id === 'mode')?.currentValue !== params.mode) invoke('claude_mode_changed', { session: s.id, mode: params.mode });
@@ -1385,6 +1483,7 @@ focused = await appWindow.isFocused();
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 await invoke('preview_for_agents', { on: agentPreview() });
 await invoke('team_for_agents', { on: teamwork() });
+await invoke('claude_suggestions', { on: suggestions() });
 setZoom(zoom);
 toggleSidebar(store.get('no-sidebar', false));
 panel(store.get('panel', 'environment'));

@@ -92,20 +92,116 @@ pub async fn preview(cwd: &Path, session: &str, point: &str) -> Result<Value, St
 pub async fn restore(cwd: &Path, session: &str, point: &str) -> Result<String, String> {
     let now = take(cwd, session).await?;
     let files = difference(cwd, point, &now).await?;
+    put_back(cwd, point, files).await?;
+    Ok(now)
+}
+
+fn only_lf(data: &[u8]) -> bool {
+    data.contains(&b'\n') && !data.contains(&0) && !data.windows(2).any(|pair| pair == b"\r\n")
+}
+
+async fn put_back(cwd: &Path, point: &str, files: Vec<(&'static str, String)>) -> Result<(), String> {
     let (extra, missing): (Vec<_>, Vec<_>) = files.into_iter().partition(|(kind, _)| *kind == "delete");
     if !missing.is_empty() {
         let index = Index::new();
         git(cwd, Some(&index), &["read-tree", point], None).await?;
+        // Pengaturan `core.autocrlf` membuat git menulis CRLF, padahal berkasnya mungkin memakai LF.
+        let plain: Vec<_> = missing.iter().map(|(_, path)| cwd.join(path)).filter(|path| std::fs::read(path).is_ok_and(|data| only_lf(&data))).collect();
         let list: Vec<u8> = missing.iter().flat_map(|(_, path)| path.bytes().chain([0])).collect();
         git(cwd, Some(&index), &["checkout-index", "-f", "-z", "--stdin"], Some(list)).await?;
+        for path in plain {
+            if let Ok(text) = std::fs::read(&path).map_err(drop).and_then(|data| String::from_utf8(data).map_err(drop)) {
+                if text.contains("\r\n") {
+                    std::fs::write(&path, text.replace("\r\n", "\n")).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+                }
+            }
+        }
     }
     for (_, path) in extra {
         let path = Path::new(&path);
         if path.components().all(|part| matches!(part, Component::Normal(_))) {
-            std::fs::remove_file(cwd.join(path)).map_err(|e| format!("Could not remove {}: {e}", path.display()))?;
+            match std::fs::remove_file(cwd.join(path)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Could not remove {}: {e}", path.display())),
+                _ => {}
+            }
         }
     }
-    Ok(now)
+    Ok(())
+}
+
+// ---- Perubahan per giliran ----
+
+/// File baru sebesar ini, misalnya video, tidak disalin ke git hanya untuk kartu perubahan.
+const MAX_NEW: u64 = 50_000_000;
+/// Titik yang disimpan per sesi; dua untuk setiap giliran.
+const KEEP: usize = 40;
+
+/// Nama sesi untuk rujukan git, yang tidak boleh memuat titik dua.
+fn room(session: &str) -> String {
+    format!("turn-{}", session.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>())
+}
+
+/// Memotret proyek sebelum agent bekerja. `null` kalau bukan repositori git, atau terlalu berat.
+#[tauri::command]
+pub async fn turn_start(cwd: PathBuf, session: String) -> Option<String> {
+    let new = git(&cwd, None, &["ls-files", "-o", "-z", "--exclude-standard"], None).await.ok()?;
+    let size: u64 = String::from_utf8_lossy(&new).split('\0').filter(|path| !path.is_empty()).filter_map(|path| std::fs::metadata(cwd.join(path)).ok()).map(|m| m.len()).sum();
+    if size > MAX_NEW { None } else { take(&cwd, &room(&session)).await.ok() }
+}
+
+/// Apa yang berubah sejak `from`, termasuk oleh perintah: `{ to, files: [{ path, kind, added, removed }] }`.
+#[tauri::command]
+pub async fn turn_end(cwd: PathBuf, session: String, from: String) -> Result<Value, String> {
+    let room = room(&session);
+    let to = take(&cwd, &room).await?;
+    let kinds = difference(&cwd, &from, &to).await?;
+    let raw = git(&cwd, None, &["diff-tree", "-r", "-z", "--no-renames", "--numstat", "--relative", checked(&from)?, &to], None).await?;
+    let raw = String::from_utf8_lossy(&raw).into_owned();
+    // Berkas biner ditulis git sebagai "-".
+    let counts: std::collections::HashMap<_, _> = raw
+        .split('\0')
+        .filter_map(|row| {
+            let mut parts = row.splitn(3, '\t');
+            let (added, removed) = (parts.next()?.parse::<u64>().ok(), parts.next()?.parse::<u64>().ok());
+            Some((parts.next()?, (added, removed)))
+        })
+        .collect();
+    let files: Vec<_> = kinds
+        .iter()
+        .map(|(kind, path)| {
+            let (added, removed) = counts.get(path.as_str()).copied().unwrap_or_default();
+            json!({ "path": path, "kind": match *kind { "delete" => "new", "recreate" => "deleted", _ => "modified" }, "added": added, "removed": removed })
+        })
+        .collect();
+    prune(&cwd, &room).await;
+    Ok(json!({ "to": to, "files": files }))
+}
+
+async fn prune(cwd: &Path, room: &str) {
+    let Ok(refs) = git(cwd, None, &["for-each-ref", "--sort=-creatordate", "--format=%(refname)", &format!("refs/all-in-one/{room}/")], None).await else { return };
+    for name in line(refs).lines().skip(KEEP) {
+        let _ = git(cwd, None, &["update-ref", "-d", name], None).await;
+    }
+}
+
+/// Mengembalikan file yang berbeda antara `now` dan `back` ke isi `back`; file lain tidak disentuh.
+/// Jawabannya file yang sudah berubah lagi sejak `now`. Selama ada yang begitu, tanpa `force` tidak ada yang ditulis.
+#[tauri::command]
+pub async fn turn_swap(cwd: PathBuf, session: String, now: String, back: String, force: bool) -> Result<Vec<String>, String> {
+    let files = difference(&cwd, &back, &now).await?;
+    let current = take(&cwd, &room(&session)).await?;
+    let touched: std::collections::HashSet<_> = difference(&cwd, &now, &current).await?.into_iter().map(|(_, path)| path).collect();
+    let conflicts: Vec<_> = files.iter().filter(|(_, path)| touched.contains(path)).map(|(_, path)| path.clone()).collect();
+    if conflicts.is_empty() || force {
+        put_back(&cwd, &back, files).await?;
+    }
+    Ok(conflicts)
+}
+
+/// Potret giliran satu sesi dibuang bersama sesinya.
+#[tauri::command]
+pub async fn turn_forget(cwd: PathBuf, session: String) {
+    forget(&cwd, &room(&session)).await;
 }
 
 /// Menghapus semua titik aman satu sesi.
@@ -120,6 +216,65 @@ pub async fn forget(cwd: &Path, session: &str) {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[tokio::test]
+    async fn a_turn_is_counted_undone_and_redone() {
+        let folder = tempfile::tempdir().unwrap();
+        let cwd = folder.path().to_path_buf();
+        let read = |name: &str| fs::read_to_string(cwd.join(name)).ok();
+        assert_eq!(turn_start(cwd.clone(), "claude:x".into()).await, None);
+        for args in [&["init", "-q"][..], &["config", "core.autocrlf", "false"]] {
+            git(&cwd, None, args, None).await.unwrap();
+        }
+        fs::write(cwd.join("a b.txt"), "satu\ndua\n").unwrap();
+        fs::write(cwd.join("hapus.txt"), "x\n").unwrap();
+        fs::write(cwd.join("lain.txt"), "tetap\n").unwrap();
+        let from = turn_start(cwd.clone(), "claude:x".into()).await.unwrap();
+        fs::write(cwd.join("a b.txt"), "satu\nDUA\ntiga\n").unwrap();
+        fs::remove_file(cwd.join("hapus.txt")).unwrap();
+        fs::write(cwd.join("baru.bin"), [0, 1, 2]).unwrap();
+        let end = turn_end(cwd.clone(), "claude:x".into(), from.clone()).await.unwrap();
+        let to = end["to"].as_str().unwrap().to_owned();
+        assert_eq!(end["files"], json!([
+            { "path": "a b.txt", "kind": "modified", "added": 2, "removed": 1 }, { "path": "baru.bin", "kind": "new", "added": null, "removed": null }, { "path": "hapus.txt", "kind": "deleted", "added": 0, "removed": 1 },
+        ]));
+        // Suntingan pengguna di file lain tidak menghalangi dan tidak ikut kembali.
+        fs::write(cwd.join("lain.txt"), "suntinganku\n").unwrap();
+        let swap = |now: &String, back: &String, force| turn_swap(cwd.clone(), "claude:x".into(), now.clone(), back.clone(), force);
+        assert_eq!(swap(&to, &from, false).await, Ok(vec![]));
+        assert_eq!((read("a b.txt"), read("hapus.txt"), read("baru.bin"), read("lain.txt")), (Some("satu\ndua\n".into()), Some("x\n".into()), None, Some("suntinganku\n".into())));
+        assert_eq!(swap(&from, &to, false).await, Ok(vec![]));
+        assert_eq!((read("a b.txt"), read("hapus.txt")), (Some("satu\nDUA\ntiga\n".into()), None));
+        // Di file yang sama: tidak ada yang ditulis sampai pengguna memastikan.
+        fs::write(cwd.join("a b.txt"), "punyaku\n").unwrap();
+        assert_eq!(swap(&to, &from, false).await, Ok(vec!["a b.txt".into()]));
+        assert_eq!((read("a b.txt"), read("hapus.txt")), (Some("punyaku\n".into()), None));
+        assert_eq!(swap(&to, &from, true).await, Ok(vec!["a b.txt".into()]));
+        assert_eq!((read("a b.txt"), read("hapus.txt")), (Some("satu\ndua\n".into()), Some("x\n".into())));
+        assert!(!line(git(&cwd, None, &["for-each-ref", "refs/all-in-one"], None).await.unwrap()).is_empty());
+        turn_forget(cwd.clone(), "claude:x".into()).await;
+        assert!(line(git(&cwd, None, &["for-each-ref", "refs/all-in-one"], None).await.unwrap()).is_empty());
+        assert!(line(git(&cwd, None, &["diff", "--cached", "--name-only"], None).await.unwrap()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn line_endings_survive_autocrlf() {
+        let folder = tempfile::tempdir().unwrap();
+        let cwd = folder.path().to_path_buf();
+        for args in [&["init", "-q"][..], &["config", "core.autocrlf", "true"]] {
+            git(&cwd, None, args, None).await.unwrap();
+        }
+        let (unix, dos) = (cwd.join("unix.txt"), cwd.join("dos.txt"));
+        fs::write(&unix, "a\nb\n").unwrap();
+        fs::write(&dos, "a\r\nb\r\n").unwrap();
+        let from = turn_start(cwd.clone(), "s".into()).await.unwrap();
+        fs::write(&unix, "a\nB\n").unwrap();
+        fs::write(&dos, "a\r\nB\r\n").unwrap();
+        let end = turn_end(cwd.clone(), "s".into(), from.clone()).await.unwrap();
+        assert_eq!((&end["files"][0]["added"], &end["files"][1]["added"]), (&json!(1), &json!(1)));
+        turn_swap(cwd.clone(), "s".into(), end["to"].as_str().unwrap().into(), from, false).await.unwrap();
+        assert_eq!((fs::read_to_string(&unix).unwrap(), fs::read_to_string(&dos).unwrap()), ("a\nb\n".into(), "a\r\nb\r\n".into()));
+    }
 
     #[tokio::test]
     async fn files_go_back_and_forth_without_touching_git() {

@@ -61,7 +61,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     const files = outputs(s), has = instructions.get(notes), changed = git?.files.length, isSaved = saved(s);
     const tasks = [...s.agents.values(), ...s.tasks.values()], running = tasks.filter((t) => t.end === null), done = tasks.filter((t) => t.end !== null).reverse();
     const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
-    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues(), codeMap(), plan(s).limits]);
+    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, git?.added, git?.removed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, continues(), codeMap(), plan(s).limits]);
     if (key === shown) return;
     shown = key;
     const parent = s.cwd.replace(/[\\/][^\\/]*$/, '');
@@ -86,6 +86,10 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
       parts.push(el('hr'), el('h2', { textContent: 'Outputs' }),
         ...(expanded.files ? files : files.slice(0, FEW)).map((path) => row(CODE.test(path) ? 'code' : /\.(md|txt)$/i.test(path) ? 'note' : 'file', folderName(path), { title: path, run: () => openFile(path) })),
         ...(files.length > FEW ? [more('files')] : []));
+    }
+    if (changed) {
+      const r = el('div', { className: 'row' }, icon('diff'), el('button', { className: 'lines', title: 'Open the uncommitted changes', onclick: openChanges }, el('span', { className: 'plus', textContent: `+${git.added}` }), ' ', el('span', { className: 'minus', textContent: `−${git.removed}` })), el('button', { className: 'action', textContent: 'Commit or PR', title: 'Commit, push, and open a pull request in the Changes panel', onclick: openChanges }));
+      parts.push(el('hr'), el('h2', { textContent: 'Changes' }), r);
     }
     if (tasks.length) {
       parts.push(el('hr'), el('h2', { textContent: 'Background tasks' }), ...running.map((t) => {

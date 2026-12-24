@@ -1,10 +1,17 @@
 // Claude Code tiruan untuk mencoba aplikasi tanpa memakai kuota. Bentuk pesannya mengikuti definisi resmi
 // `@anthropic-ai/claude-agent-sdk` 0.3.357. Jalankan lewat `AIO_CLAUDE=...\tests\fake-claude.cmd`.
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 
+// Konektor: yang diminta dicatat ke FAKE_MCP_LOG, bukan dipasang.
+if (process.env.FAKE_MCP_LOG && process.argv[2] === 'mcp' && ['add', 'add-json', 'remove', 'login'].includes(process.argv[3])) {
+  const args = process.argv.slice(2), input = args.includes('-') ? readFileSync(0, 'utf8') : null;
+  appendFileSync(process.env.FAKE_MCP_LOG, `${JSON.stringify({ agent: 'claude', args, input, secret: process.env.MCP_CLIENT_SECRET })}\n`);
+  if ('claude' === 'devin' && args[2] === 'gagal') { console.error('Server gagal already exists'); process.exit(1); }
+  process.exit();
+}
 const args = process.argv.slice(2), option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const file = process.env.FAKE_CLAUDE_STATE ?? `${tmpdir()}/fake-claude.json`, known = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 if (args[0] === 'auth') {
@@ -63,7 +70,7 @@ async function use(name, input, { ask = false, parent = null, done = () => ['ok'
   return input;
 }
 
-const end = (more = {}) => { memory.turns.push({ leaf, text: said }); known[session] = memory; writeFileSync(file, JSON.stringify(known)); state.cost += 0.0123; send({ type: 'result', subtype: 'success', is_error: false, result: '', stop_reason: 'end_turn', total_cost_usd: state.cost, queued_turn_count: 0, modelUsage: { [state.model]: { inputTokens: 3000, outputTokens: 100, cacheReadInputTokens: 20000, cacheCreationInputTokens: 0, contextWindow: 1000000 } }, ...more }); };
+const end = (more = {}) => { memory.turns.push({ leaf, text: said }); known[session] = memory; writeFileSync(file, JSON.stringify(known)); state.cost += 0.0123; send({ type: 'result', subtype: 'success', is_error: false, result: '', stop_reason: 'end_turn', total_cost_usd: state.cost, queued_turn_count: 0, modelUsage: { [state.model]: { inputTokens: 3000, outputTokens: 100, cacheReadInputTokens: 20000, cacheCreationInputTokens: 0, contextWindow: 1000000 } }, ...more }); if (args.includes('--prompt-suggestions=true') && said.includes('SARAN')) send({ type: 'prompt_suggestion', suggestion: 'jalankan tesnya' }); };
 
 async function answer(text) {
   known[session] = memory; writeFileSync(file, JSON.stringify(known));

@@ -7,9 +7,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..'), here = import.meta.dirname;
-const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'worktree', 'signin', 'auto', 'alarm', 'term', 'letters', 'tones', 'dictate', 'map', 'preview', 'team', 'outside', 'schedule', 'propose', 'console'];
+const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'worktree', 'signin', 'auto', 'alarm', 'term', 'letters', 'tones', 'dictate', 'map', 'connect', 'preview', 'team', 'outside', 'schedule', 'propose', 'console'];
+// Di luar layar dan tanpa mengambil fokus, supaya tidak mengganggu orang yang sedang memakai komputernya. LIHAT=1 menampilkannya.
+const away = process.env.LIHAT ? {} : { x: -4000, y: 0, focus: false, skipTaskbar: true };
 // Port debug hanya ada di build tes; aplikasi rilis tidak membukanya.
-const window = { title: 'All in One Code (tes)', width: 1366, height: 729, decorations: false, backgroundColor: '#191919', additionalBrowserArgs: '--remote-debugging-port=9333' };
+const window = { title: 'All in One Code (tes)', width: 1366, height: 729, decorations: false, backgroundColor: '#15171e', additionalBrowserArgs: '--remote-debugging-port=9333 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows --disable-renderer-backgrounding', ...away };
 // Hanya di build tes: tes alarm menyembunyikan jendelanya supaya tidak terpilih lewat Alt+Tab.
 const hiding = { identifier: 'tes', windows: ['main'], permissions: ['core:window:allow-hide'] };
 const now = new Date();
@@ -25,7 +27,7 @@ for (const name of names) {
   console.log(`\n== ${name}`);
   const env = { ...process.env, AIO_DEVIN: join(root, 'tests/fake-devin.cmd'), FAKE_DEVIN_STATE: join(dir, 'fake.json'), AIO_CLAUDE: join(root, 'tests/fake-claude.cmd'), ANTHROPIC_API_KEY: 'kunci-tiruan', AIO_GH: join(root, 'tests/fake-gh.cmd'), FAKE_GH_STATE: join(dir, 'fake-gh.json'),
     // Tidak pernah dijalankan CLI tiruan; cukup berupa berkas yang ada supaya tidak mengunduh yang asli.
-    ...(process.env.REAL_CODE_MAP ? {} : { AIO_CODE_MAP: join(root, 'tests/fake-devin.cmd') }), ...(process.env.REAL_CHROME ? {} : { AIO_CHROME: join(root, 'tests/fake-chrome.cmd') }), FAKE_CLAUDE_STATE: join(dir, 'fake-claude.json'), ...(process.env.REAL_SDK ? {} : { AIO_SDK: join(root, 'tests/fake-sdk.mjs') }), FAKE_SDK_STATE: join(dir, 'fake-sdk.json') };
+    ...(process.env.REAL_CODE_MAP ? {} : { AIO_CODE_MAP: join(root, 'tests/fake-devin.cmd') }), ...(process.env.REAL_CHROME ? {} : { AIO_CHROME: join(root, 'tests/fake-chrome.cmd') }), FAKE_CLAUDE_STATE: join(dir, 'fake-claude.json'), ...(process.env.REAL_SDK ? {} : { AIO_SDK: join(root, 'tests/fake-sdk.mjs') }), FAKE_SDK_STATE: join(dir, 'fake-sdk.json'), ...(name === 'connect' ? { FAKE_MCP_LOG: join(dir, 'fake-mcp.log') } : {}) };
   if (spawnSync(process.execPath, [join(here, `${name}.mjs`), exe, dir], { stdio: 'inherit', env }).status) failed++;
 }
 // Gambar dan datanya hanya berguna untuk mencari penyebab kegagalan. KEEP=1 menyimpannya juga saat lolos.

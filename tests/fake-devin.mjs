@@ -1,11 +1,18 @@
 // Devin tiruan untuk mencoba All in One Code tanpa memakai kuota. Jalankan lewat `AIO_DEVIN=...\tests\fake-devin.cmd`.
 // Sesi disimpan di file FAKE_DEVIN_STATE supaya bertahan saat prosesnya dimatikan.
-import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 
+// Konektor: yang diminta dicatat ke FAKE_MCP_LOG, bukan dipasang.
+if (process.env.FAKE_MCP_LOG && process.argv[2] === 'mcp' && ['add', 'add-json', 'remove', 'login'].includes(process.argv[3])) {
+  const args = process.argv.slice(2), input = args.includes('-') ? readFileSync(0, 'utf8') : null;
+  appendFileSync(process.env.FAKE_MCP_LOG, `${JSON.stringify({ agent: 'devin', args, input, secret: process.env.MCP_CLIENT_SECRET })}\n`);
+  if ('devin' === 'devin' && args[2] === 'gagal') { console.error('Server gagal already exists'); process.exit(1); }
+  process.exit();
+}
 const args = process.argv.slice(2).join(' ');
 if (args === 'auth status') { console.log('User:\n  Name:              Tes Akun\n  Email:             tes@example.com\n\nAccount:\n  Tier:              Devin Pro'); process.exit(); }
 if (args === 'mcp login example_server') { console.log('Logged in.'); process.exit(); }

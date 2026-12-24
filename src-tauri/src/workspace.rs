@@ -47,11 +47,26 @@ pub async fn changes(cwd: PathBuf) -> Result<Value, String> {
     let root = String::from_utf8_lossy(&root).trim().to_owned();
     let branch = git(&cwd, &["branch", "--show-current"]).await.unwrap_or_default();
     let status = git(Path::new(&root), &["status", "--porcelain=v1", "-z", "--untracked-files=all"]).await?;
-    Ok(json!({
-        "root": root,
-        "branch": String::from_utf8_lossy(&branch).trim(),
-        "files": parse_status(&String::from_utf8_lossy(&status)),
-    }))
+    let files = parse_status(&String::from_utf8_lossy(&status));
+    let (added, removed) = count_lines(Path::new(&root), &files).await;
+    Ok(json!({ "root": root, "branch": String::from_utf8_lossy(&branch).trim(), "files": files, "added": added, "removed": removed }))
+}
+
+/// Jumlah baris yang belum di-commit. File baru belum dikenal git, jadi dihitung sendiri; yang terlalu besar dilewati.
+async fn count_lines(root: &Path, files: &[Value]) -> (usize, usize) {
+    let numbers = git(root, &["diff", "HEAD", "--numstat"]).await.unwrap_or_default();
+    let (mut added, mut removed) = (0, 0);
+    for line in String::from_utf8_lossy(&numbers).lines() {
+        let mut parts = line.split('\t').map(|n| n.parse::<usize>().unwrap_or(0));
+        added += parts.next().unwrap_or(0);
+        removed += parts.next().unwrap_or(0);
+    }
+    for path in files.iter().filter(|f| f["kind"] == "new").filter_map(|f| f["path"].as_str()).take(300) {
+        if let Ok(Some(text)) = read_text(root.join(path)) {
+            added += text.lines().count();
+        }
+    }
+    (added, removed)
 }
 
 fn parse_status(status: &str) -> Vec<Value> {

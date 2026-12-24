@@ -6,7 +6,7 @@ import { LANGUAGES } from './dictation.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, teamwork, setTeamwork, outside, setOutside, watchOutside }) {
+export function settings({ get, set, preview, theme, setTheme, continues, setContinues, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -28,6 +28,9 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
     el('button', { textContent: '−', ariaLabel: 'Smaller', onclick: () => { setZoom(zoom() - 0.1); showSize(); } }), `${Math.round(zoom() * 100)}%`,
     el('button', { textContent: '+', ariaLabel: 'Larger', onclick: () => { setZoom(zoom() + 0.1); showSize(); } }));
   showSize();
+
+  const look = el('select', { ariaLabel: 'Theme' }, ...[['system', 'Same as Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([value, textContent]) => el('option', { value, textContent, selected: value === theme() })));
+  look.onchange = () => setTheme(look.value);
 
   const spoken = el('select', { ariaLabel: 'Dictation language' }, ...LANGUAGES.map(([value, name]) => el('option', { value, textContent: name, selected: value === language() })));
   spoken.onchange = () => setLanguage(spoken.value);
@@ -61,9 +64,11 @@ export function settings({ get, set, preview, continues, setContinues, zoom, set
     el('h3', { textContent: 'General' }),
     item('Continue when background commands finish', 'Tells Devin the result so it can continue on its own. Each time uses one turn. Claude always does this.', toggle('Continue when background commands finish', continues, setContinues)),
     outsideItem,
+    item('Suggest the next message', 'Claude guesses what you might ask next and shows it below its answer. Click it to put it in the message box. Applies to sessions you open from now on.', toggle('Suggest the next message', suggestions, setSuggestions)),
     mapItem,
     item('Let Devin and Claude help each other', 'Ask one to question the other or give it a task as a subagent. The helper uses its own quota, and you confirm it once per session. Applies to sessions you open from now on.', toggle('Let Devin and Claude help each other', teamwork, setTeamwork)),
     item('Let agents use the preview', 'Agents can open pages in the Preview panel, see them, click and type. Sites other than localhost ask you first. Applies to sessions you open from now on.', toggle('Let agents use the preview', agentPreview, setAgentPreview)),
     item('Dictation language', 'Speak with the microphone button or Ctrl+M. Google Chrome turns your voice into text online.', spoken),
+    item('Theme', 'Follow Windows, or always light or dark.', look),
     item('Interface size', 'You can also use Ctrl + and Ctrl −.', size));
 }

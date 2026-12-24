@@ -1,0 +1,112 @@
+// Penutup setiap giliran: kartu file yang berubah, tombol di bawah jawaban, dan saran langkah berikutnya.
+import { el } from './render.js';
+import { icon } from './icons.js';
+import { folderName } from './sidebar.js';
+import { counts } from './summary.js';
+
+const FEW = 6, KEEP = 30, CODE = /\.(m?[jt]sx?|rs|py|go|java|kt|cs|cpp|c|h|rb|php|lua|sh|ps1|html|css|scss|json|toml|ya?ml|sql|vue|svelte)$/i;
+
+/** Untuk folder tanpa git: yang diubah lewat alat edit agent saja, menurut langkah-langkahnya. */
+export function fromTools(tools, cwd) {
+  const files = new Map(), root = `${cwd.toLowerCase()}\\`;
+  for (const t of tools) for (const c of t.status === 'completed' ? t.content ?? [] : []) {
+    if (c.type !== 'diff' || !c.path) continue;
+    const full = c.path.replaceAll('/', '\\'), path = full.toLowerCase().startsWith(root) ? full.slice(root.length) : full, n = counts([{ content: [c] }]), old = files.get(path);
+    files.set(path, { path, kind: old?.kind ?? (c.oldText == null ? 'new' : 'modified'), added: (old?.added ?? 0) + n.added, removed: (old?.removed ?? 0) + n.removed });
+  }
+  return [...files.values()];
+}
+
+/** Panjang garis hijau dan merah satu file, dibanding file yang paling banyak berubah. */
+export function bars({ added, removed }, most) {
+  const width = (n) => (n ? Math.max(3, Math.round((n / most) * 28)) : 0);
+  return [width(added), width(removed)];
+}
+
+export function ago(at, now) {
+  const m = Math.floor((now - at) / 60_000), h = Math.floor(m / 60), d = Math.floor(h / 24), text = (n, one) => `${n} ${one}${n === 1 ? '' : 's'} ago`;
+  return m < 1 ? 'just now' : h < 1 ? text(m, 'minute') : d < 1 ? text(h, 'hour') : text(d, 'day');
+}
+
+/** Catatan giliran per percakapan, supaya kartunya ada lagi saat sesinya dibuka ulang. `n` adalah urutan pesan pengguna. */
+export function turnStore(store) {
+  const all = () => store.get('turns', {}), rooms = () => store.get('turn-rooms', {});
+  return {
+    of: (key) => all()[key] ?? [],
+    put(key, turn) { const rest = (all()[key] ?? []).filter((t) => t.n < turn.n); store.set('turns', { ...all(), [key]: [...rest, turn].slice(-KEEP) }); },
+    /** Nama tempat potretnya di git; bisa lebih dari satu kalau percakapannya pernah pindah agent. */
+    room(key, name) { const known = rooms()[key] ?? []; if (!known.includes(name)) store.set('turn-rooms', { ...rooms(), [key]: [...known, name] }); },
+    move(from, to) {
+      if (from === to) return;
+      const { [from]: list, ...rest } = all(), { [from]: names, ...others } = rooms();
+      if (list) store.set('turns', { ...rest, [to]: list });
+      if (names) store.set('turn-rooms', { ...others, [to]: [...new Set([...(others[to] ?? []), ...names])] });
+    },
+    /** Hasilnya tempat-tempat yang harus dibersihkan. */
+    drop(key) {
+      const { [key]: list, ...rest } = all(), { [key]: names = [], ...others } = rooms();
+      if (list) store.set('turns', rest);
+      if (names.length) store.set('turn-rooms', others);
+      return names;
+    },
+  };
+}
+
+export function turnView({ openFile, openChanges, swap, fork, speak }) {
+  const sum = (files, key) => files.reduce((n, f) => n + (f[key] ?? 0), 0);
+
+  function card(s, turn) {
+    const { files } = turn, most = Math.max(1, ...files.map((f) => Math.max(f.added ?? 0, f.removed ?? 0))), rows = el('div', { className: 'turn-rows' });
+    const row = (f) => {
+      const [plus, minus] = bars(f, most), gone = f.kind === 'deleted';
+      return el('button', { type: 'button', className: 'turn-row', title: `${f.path}${f.added === null ? '' : `  +${f.added} −${f.removed}`}`, disabled: gone, onclick: () => openFile(s, f.path) }, icon(CODE.test(f.path) ? 'code' : 'note'), el('span', { className: 'turn-name', textContent: folderName(f.path) }),
+        ...(gone || f.kind === 'new' ? [el('b', { className: gone ? 'minus' : 'plus', textContent: gone ? 'D' : 'A', title: gone ? 'Deleted' : 'New' })] : []), el('span', { className: 'space' }),
+        ...(f.added === null ? [el('small', { textContent: 'binary' })] : [el('span', { className: 'bars' }, el('i', { className: 'plus', style: `width: ${plus}px` }), el('i', { className: 'minus', style: `width: ${minus}px` }))]));
+    };
+    const show = (all) => rows.replaceChildren(...(all ? files : files.slice(0, FEW)).map(row), ...(all || files.length <= FEW ? [] : [el('button', { type: 'button', className: 'turn-row dim', textContent: `Show ${files.length - FEW} more`, onclick: () => show(true) })]));
+    show(false);
+    const node = el('div', { className: 'turn-card' }), added = sum(files, 'added'), removed = sum(files, 'removed');
+    const back = el('button', { type: 'button', textContent: turn.undone ? 'Redo' : 'Undo', title: turn.undone ? 'Bring these file changes back' : 'Put these files back to how they were before this message. The conversation stays', onclick: () => swap(s, turn, () => { node.replaceWith(card(s, turn)); }) });
+    node.append(el('div', { className: 'turn-head' }, el('strong', { textContent: `${turn.undone ? 'Undone: ' : 'Changed '}${files.length === 1 ? '1 file' : `${files.length} files`}` }), ...(added ? [el('span', { className: 'plus', textContent: `+${added}` })] : []), ...(removed ? [el('span', { className: 'minus', textContent: `−${removed}` })] : []),
+      el('button', { type: 'button', textContent: 'View changes', title: 'Open the uncommitted changes', onclick: () => openChanges(s) }), el('span', { className: 'space' }), ...(turn.to ? [back] : [])), rows);
+    node.classList.toggle('undone', Boolean(turn.undone));
+    return node;
+  }
+
+  /** Tombol di bawah jawaban terakhir satu giliran. */
+  function foot(s, answer, at, step) {
+    const act = (name, title, run) => { const b = el('button', { type: 'button', className: 'tool-button', title, ariaLabel: title }, icon(name)); b.onclick = () => run(b); return b; };
+    const time = el('small', at ? { textContent: ago(at, Date.now()), title: new Date(at).toLocaleString() } : {});
+    if (at) time.dataset.at = at;
+    return el('div', { className: 'foot' },
+      act('copy', 'Copy this answer', (b) => navigator.clipboard.writeText(answer.raw?.text ?? answer.innerText).then(() => { b.replaceChildren(icon('check')); setTimeout(() => b.replaceChildren(icon('copy')), 1200); })),
+      ...(speak.able() ? [act('sound', 'Read aloud', (b) => speak.toggle(answer.innerText, (on) => { b.ariaPressed = String(on); }))] : []),
+      ...(s.link ? [] : [act('fork', 'Fork: continue from here in a new session', () => fork(s, step()))]), time);
+  }
+
+  setInterval(() => { for (const x of document.querySelectorAll('.foot [data-at]')) x.textContent = ago(Number(x.dataset.at), Date.now()); }, 30_000);
+  return { card, foot };
+}
+
+/** Suara bawaan Windows. Tombolnya hanya ada kalau bahasanya memang tersedia, supaya tidak dibaca dengan lafal asing. */
+export function reader(language) {
+  let done = null;
+  const voice = () => speechSynthesis.getVoices().find((v) => v.lang.toLowerCase().startsWith(language().slice(0, 2).toLowerCase()));
+  // Daftar suaranya baru terisi setelah diminta pertama kali.
+  speechSynthesis.getVoices();
+  return {
+    able: () => Boolean(voice()),
+    toggle(text, change) {
+      const mine = done;
+      speechSynthesis.cancel();
+      done?.(false);
+      done = null;
+      if (mine === change || mine?.key === text) return;
+      const words = Object.assign(new SpeechSynthesisUtterance(text), { voice: voice(), lang: voice().lang }), end = Object.assign((on) => change(on), { key: text });
+      words.onend = words.onerror = () => { if (done === end) done = null; change(false); };
+      done = end;
+      change(true);
+      speechSynthesis.speak(words);
+    },
+  };
+}
