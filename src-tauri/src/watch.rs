@@ -30,7 +30,7 @@ fn script(about: &Value) -> String {
 
 /// Starts watching. What happens comes as `page-watch` events: `{ id, kind: "started" | "changed" | "failed", text }`.
 #[tauri::command]
-pub async fn watch_page(app: AppHandle, id: String, url: String, selector: Option<String>, every: u64, reload: bool, since: Option<String>) -> Result<(), String> {
+pub async fn watch_page(app: AppHandle, id: String, url: String, selector: Option<String>, every: u64, reload: bool, since: Option<String>, until: Option<String>) -> Result<(), String> {
     let program = program().ok_or("ego lite is not installed on this computer.")?;
     let address = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
     if !matches!(address.scheme(), "http" | "https") {
@@ -39,7 +39,7 @@ pub async fn watch_page(app: AppHandle, id: String, url: String, selector: Optio
     let (log, stop) = (file(&id, "log")?, file(&id, "stop")?);
     std::fs::write(&log, "").map_err(|e| e.to_string())?;
     let about = json!({
-        "url": address.as_str(), "origin": address.origin().ascii_serialization(), "selector": selector, "every": every.clamp(5, 3600), "reload": reload, "since": since, "most": DAY, "app": std::process::id(),
+        "url": address.as_str(), "origin": address.origin().ascii_serialization(), "selector": selector, "every": every.clamp(5, 3600), "reload": reload, "since": since, "until": until, "most": DAY, "app": std::process::id(),
         "log": log, "stop": stop, "name": format!("All in One Code watches {} ({})", address.host_str().unwrap_or("a page"), &id[..4]),
     });
     let mut command = tokio::process::Command::new(program);

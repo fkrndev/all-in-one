@@ -23,6 +23,7 @@ import { searchDialog, turnOf } from './search.js';
 import { waker, TOOLS as WAKE_TOOLS } from './wake.js';
 import { monitors } from './monitor.js';
 import { environment as envCards, TOOLS as ENV_TOOLS } from './env.js';
+import { sharedNotes, TOOLS as NOTE_TOOLS } from './shared.js';
 import { workflows } from './workflow.js';
 import { language as speaker, TOOLS as LANGUAGE_TOOLS } from './language.js';
 import { queueView, showQueue } from './queue.js';
@@ -125,7 +126,7 @@ const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, b
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
   codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
-  saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill, waits: (s) => awake.list(s),
+  saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill, waits: (s) => awake.list(s), shares: (s) => shares() && placeOf(s.cwd)?.kind !== 'ssh',
 });
 const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill, waits: (s) => awake.list(s) }), usagePage = usageView({ ask: report1, plan });
 // Made early, because the title bar already asks it for chapters.
@@ -192,6 +193,7 @@ const crew = team({
   changed: refresh, within: store.get('team-within', undefined),
 });
 function crossed() { return store.get('crossing', true); }
+function shares() { return store.get('shared-notes', true); }
 const unasked = (s) => /^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue);
 const links = crossing({
   limited: (s) => autoLimit(s) !== Infinity,
@@ -869,6 +871,7 @@ function openSettings() {
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), updates,
     theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), backdrop: () => picture.page(), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
+    shares, setShares: (on) => { store.set('shared-notes', on); invoke('notes_for_agents', { on }); refresh(); },
     operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, pause: { on: () => store.get('auto-pause', false), limit: () => store.get('auto-limit', 10), who: () => store.get('auto-pause-for', 'both'), set: (name, value) => store.set({ on: 'auto-pause', limit: 'auto-limit', who: 'auto-pause-for' }[name], value) }, resumes, setResumes: (on) => store.set('resume', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
@@ -1406,6 +1409,9 @@ const awake = {
 const secrets = envCards({
   invoke, guard, nudge, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, nameOf: (s) => agentOf(s).name, card: (s, parts) => talk.secrets(s, parts),
   notify: (s, what) => bell.needsUser(s, `${agentOf(s).name} needs something from you`, what), answered: (s) => bell.answered(s), saved: () => { changes.soon(); dock.reload(); },
+});
+const notebook = sharedNotes({
+  invoke, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, nameOf: (s) => agentOf(s).name, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text), changed: () => { env.recount(); refresh(); },
 });
 const speaks = speaker({
   invoke, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
@@ -2031,7 +2037,7 @@ await listen('permission', ({ payload: { id, params } }) => {
   }
   // The title usually came with the step, not with the request for permission.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
-  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], wake: WAKE_TOOLS, language: LANGUAGE_TOOLS, forms: ENV_TOOLS, claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
+  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], wake: WAKE_TOOLS, language: LANGUAGE_TOOLS, forms: ENV_TOOLS, notes: shares() ? NOTE_TOOLS : [], claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
   const main = front(s);
   if (s.helperOf) (s.asking ??= new Set()).add(id);
   talk.ask(main, id, params, (...answer) => { s.asking?.delete(id); return reply(...answer); }, s.helperOf && !agentOf(s).editsCommands ? null : (text) => runEdited(s, text), s);
@@ -2113,7 +2119,7 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
 
-await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk, wake: awake, language: speaks, forms: secrets }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
+await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk, wake: awake, language: speaks, forms: secrets, notes: notebook }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('dev-server', ({ payload }) => browser.heardServer(payload));
 await listen('code-map', ({ payload }) => mapped(payload));
 
@@ -2328,6 +2334,7 @@ codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 await tellPreview();
 await invoke('team_for_agents', { on: teamwork() });
 await invoke('sessions_for_agents', { on: crossed() });
+await invoke('notes_for_agents', { on: shares() });
 await invoke('computer_for_agents', { on: operates() });
 await invoke('claude_suggestions', { on: suggestions() });
 setZoom(zoom);

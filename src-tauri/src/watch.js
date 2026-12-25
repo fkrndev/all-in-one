@@ -7,6 +7,8 @@ const alive = () => { try { process.kill(about.app, 0); return true; } catch (e)
 const stopped = async () => !alive() || access(about.stop).then(() => true, () => false);
 const second = () => new Promise((done) => setTimeout(done, 1000));
 const started = Date.now();
+/** Without `until`, every change counts. */
+const wanted = about.until ? new RegExp(about.until, 'i') : null;
 
 const task = await createTaskSpace(about.name), page = task.page('p1');
 /** Only the site that was named, so a page that leads somewhere else, such as a sign-in page, is not read. */
@@ -36,8 +38,9 @@ async function watch() {
   const first = await settled(30);
   if (await stopped()) return;
   if (first === null) return say('failed', 'Nothing on the page matches the selector.');
+  if (wanted?.test(first)) return say('changed', first);
   // Something may have happened between the last change and now.
-  if (about.since !== null && first !== about.since) return say('changed', first);
+  if (!wanted && about.since !== null && first !== about.since) return say('changed', first);
   await say('started', first);
   for (let wrong = 0; ;) {
     for (let i = 0; i < about.every; i++) { if (await stopped()) return; await second(); }
@@ -46,9 +49,9 @@ async function watch() {
       if (about.reload) await page.reload();
       const now = await read();
       wrong = 0;
-      if (now === null || now === first) continue;
+      if (now === null || (wanted ? !wanted.test(now) : now === first)) continue;
       const text = await settled(15);
-      if (text !== null && text !== first) return say('changed', text);
+      if (text !== null && (wanted ? wanted.test(text) : text !== first)) return say('changed', text);
     } catch (e) { if (++wrong === 3) throw e; }
   }
 }

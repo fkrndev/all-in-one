@@ -50,7 +50,8 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
   const note = (s, text, kind = '') => { split(s); add(s, el('div', { className: `note ${kind}`, textContent: text })); };
 
   /** A remark with one button, for example to sign in. */
-  const offer = (s, text, label, run) => { split(s); add(s, el('div', { className: 'offer' }, el('span', { textContent: text }), el('button', { type: 'button', textContent: label, onclick: run }))); };
+  /** The button is only bright when it is a way on, not when it takes something back. */
+  const offer = (s, text, label, run) => { split(s); add(s, el('div', { className: 'offer' }, el('span', { textContent: text }), el('button', { type: 'button', className: /^(Undo|Cancel|Stop)$/.test(label) ? 'calm' : '', textContent: label, onclick: run }))); };
 
   /** A task suggested by the agent. Each button: [label, action, primary?]. The card becomes one line once decided. */
   function suggestion(s, { title, why }, buttons) {

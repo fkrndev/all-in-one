@@ -14,9 +14,9 @@ const CODE = /\.(m?[jt]sx?|py|rs|c|h|cc|cpp|hpp|cs|go|java|kt|rb|php|lua|luau|sh
 export const TASK_ICON = { agent: 'agent', command: 'terminal', wait: 'clock' };
 const codeMapLabel = ({ on, status }) => (!on ? 'Off' : { ready: 'On', downloading: 'Downloading…', failed: 'Failed' }[status] ?? 'Off');
 
-export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, codeMap, openSettings, plan, openUsage, waits }) {
+export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, codeMap, openSettings, plan, openUsage, waits, shares }) {
   let shown = '', connectors = null, git = null, last = null;
-  const instructions = new Map(), signIn = new Set(), expanded = { files: false, done: false };
+  const instructions = new Map(), counts = new Map(), signIn = new Set(), expanded = { files: false, done: false };
 
   const row = (name, label, { hint, action, run, title, disabled, file } = {}) => {
     const r = el(run && !action ? 'button' : 'div', { className: 'row', title: title ?? '' }, icon(name), el('span', { className: 'label', textContent: label }));
@@ -58,10 +58,15 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
       instructions.set(notes, false);
       invoke('has_instructions', { cwd: s.cwd, agent: agent.id }).then((yes) => { instructions.set(notes, yes); draw(last); });
     }
-    const files = outputs(s), has = instructions.get(notes), changed = git?.files.length, isSaved = saved(s);
+    const share = shares(s);
+    if (share && !counts.has(s.cwd)) {
+      counts.set(s.cwd, 0);
+      invoke('shared_notes', { cwd: s.cwd }).then((list) => { counts.set(s.cwd, list.length); draw(last); }).catch(() => {});
+    }
+    const files = outputs(s), shared = share ? counts.get(s.cwd) : null, has = instructions.get(notes), changed = git?.files.length, isSaved = saved(s);
     const tasks = [...s.agents.values(), ...s.tasks.values(), ...waits(s)], running = tasks.filter((t) => t.end === null), done = ended(tasks), bad = done.filter(failed);
     const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
-    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, git?.added, git?.removed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, codeMap(), plan(s).limits]);
+    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, shared, connectors, waiting, git?.branch, changed, git?.added, git?.removed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, codeMap(), plan(s).limits]);
     if (key === shown) return;
     shown = key;
     const parent = s.cwd.replace(/[\\/][^\\/]*$/, '');
@@ -76,6 +81,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
       ...(git ? [row('branch', git.branch || 'Detached', { hint: changed ? `${changed} changed` : 'No changes', run: openChanges })] : []),
       row('note', 'Instructions', { action: has ? 'Open' : 'Add', title: `${agent.instructions} in this folder`, run: () => guard(async () => { const own = await invoke('open_instructions', { cwd: s.cwd, agent: agent.id }); if (own) openFile(own); instructions.delete(notes); draw(last); }) }),
       row('memory', 'Memory', { title: `Notes ${agent.name} reads in every project (global ${agent.instructions})`, run: () => guard(() => invoke('open_memory', { agent: agent.id })) }),
+      ...(shared ? [row('pencil', 'Shared notes', { action: String(shared), title: 'What Devin and Claude wrote down about this project for each other. Opens the file', run: () => guard(() => invoke('open_shared_notes', { cwd: s.cwd })) })] : []),
       ...(!agent.extras ? [] : [row('monitor', 'Remote Control', { action: 'Hand off', disabled: s.empty || s.busy, title: 'Move this task to Devin Cloud, where you can follow it from any browser', run: () => handOff(s) })]),
       row('chart', 'Plan usage', { ...(plan(s).limits.length ? { action: `${Math.max(...plan(s).limits.map((x) => x.percent))}%`, title: plan(s).limits.map((x) => `${x.name}: ${x.percent}% used, ${x.reset}`).join('\n') } : { action: 'Open', title: `How much of your ${agent.name} plan is used` }), run: openUsage }),
       row('map', 'Code map', { action: codeMapLabel(codeMap()), title: 'Helps agents find their way in large projects. They use it when it is worth it', run: openSettings }),
@@ -117,7 +123,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
   setInterval(() => { for (const t of node.querySelectorAll('[data-start]')) t.textContent = elapsed(Date.now() - t.dataset.start); }, 1000);
 
   return {
-    draw, loadConnectors, signIn, setGit(found) { git = found; },
+    draw, loadConnectors, signIn, recount() { counts.clear(); }, setGit(found) { git = found; },
     needsSignIn(name, needed) { if (needed) signIn.add(name); else signIn.delete(name); draw(last); },
   };
 }

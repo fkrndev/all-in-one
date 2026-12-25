@@ -1,7 +1,7 @@
 //! Built-in MCP servers: agents run this very program with `--mcp`, and it passes every tool request
 //! on to the app. The interface does the work, because the sessions, the permissions and the browser are there.
 
-use crate::{agenda, computer, crossing, devserver, env_file, lsp, preview, team, wake};
+use crate::{agenda, computer, crossing, devserver, env_file, lsp, notebook, preview, team, wake};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -40,6 +40,9 @@ impl Relay {
         ];
         if kind == preview::SERVER && app.state::<preview::Preview>().verify.load(Ordering::Relaxed) {
             environment.push(("AIO_RELAY_VERIFY", "1".into()));
+        }
+        if kind == notebook::SERVER {
+            environment.push(("AIO_RELAY_NOTES", notebook::path(app, folder)?.to_string_lossy().into_owned()));
         }
         Some((std::env::current_exe().ok()?, vec![FLAG.into()], environment))
     }
@@ -113,6 +116,7 @@ fn tools(kind: &str) -> Value {
         wake::SERVER => wake::tools(),
         lsp::SERVER => lsp::tools(),
         env_file::SERVER => env_file::tools(),
+        notebook::SERVER => notebook::tools(),
         _ => team::tools(kind),
     }
 }
@@ -168,6 +172,8 @@ fn respond(kind: &str, message: &Value, ask: &dyn Fn(&Value, &Value) -> Result<V
                 wake::SERVER => wake::GUIDE.to_owned(),
                 lsp::SERVER => lsp::GUIDE.to_owned(),
                 env_file::SERVER => env_file::GUIDE.to_owned(),
+                // Read again for every session, so that each one begins with what the others found out.
+                notebook::SERVER => notebook::guide(std::path::Path::new(&std::env::var_os("AIO_RELAY_NOTES").unwrap_or_default())),
                 _ => team::guide(kind),
             },
         }),
@@ -186,7 +192,7 @@ mod tests {
     #[test]
     fn every_server_speaks_mcp() {
         let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("dead".to_owned()) };
-        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("wake", 7), ("language", 5), ("forms", 2), ("devin", 3), ("claude", 3)] {
+        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("wake", 7), ("language", 5), ("forms", 2), ("notes", 3), ("devin", 3), ("claude", 3)] {
             let say = |message: Value| respond(kind, &message, &ask);
             let hello = say(json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
             assert_eq!((&hello["result"]["protocolVersion"], &hello["result"]["serverInfo"]["name"]), (&json!("2025-03-26"), &json!(kind)));

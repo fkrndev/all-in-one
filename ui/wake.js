@@ -57,12 +57,13 @@ export function waker({ find, nudge, tell, note, watch, changed = () => {}, now 
     return say(`You will get your note back in this conversation at ${at}. End your turn now.`);
   }
 
-  async function whenPageChanges(s, { url, selector, note: text, every, reload }) {
+  async function whenPageChanges(s, { url, selector, note: text, every, reload, until }) {
     let page = null;
     try { page = new URL(String(url)); } catch { /* said below */ }
-    const what = String(text ?? '').trim().slice(0, 1000), part = String(selector ?? '').trim() || null;
+    const what = String(text ?? '').trim().slice(0, 1000), part = String(selector ?? '').trim() || null, goal = String(until ?? '').trim().slice(0, 500) || null;
     if (!page || !/^https?:$/.test(page.protocol)) return say('Give the full address of a web page, starting with http:// or https://.', true);
     if (!what) return say('Say in note what to do then.', true);
+    try { if (goal) new RegExp(goal, 'i'); } catch (e) { return say(`until is not a valid regular expression: ${e.message}`, true); }
     const list = waits.get(s) ?? new Set(), key = JSON.stringify([page.href, part]), known = seen.get(s) ?? new Map();
     if (list.size >= MOST) return say(`There are already ${MOST} waits in this conversation.`, true);
     seen.set(s, known);
@@ -70,21 +71,21 @@ export function waker({ find, nudge, tell, note, watch, changed = () => {}, now 
     waits.set(s, list.add(one));
     return new Promise((answer) => {
       let first = null;
-      const about = { url: page.href, selector: part, every: Math.max(5, Math.round(Number(every)) || (reload ? 60 : 10)), reload: Boolean(reload), since: known.get(key) ?? null };
+      const about = { url: page.href, selector: part, every: Math.max(5, Math.round(Number(every)) || (reload ? 60 : 10)), reload: Boolean(reload), since: known.get(key) ?? null, until: goal };
       const on = (kind, now) => {
         if (!open()) return answer(say('Watching was canceled.', true));
         if (kind === 'started') {
           first = now;
           known.set(key, now);
-          show(s, one, `Continues by itself when ${page.host} changes`, `${page.href}${part ? `\n${part}` : ''}\n\n${what}`, 'Cancel', `${page.host} is no longer watched.`);
-          return answer(say(`Watching ${page.href}${part ? ` (${part})` : ''}. You will be told in this conversation when it changes, and also when it cannot be watched any longer, so no second check is needed. End your turn now. Do not poll.\n\nIt now ${now ? `ends with this text. ${quoted(now.slice(-1500))}` : 'has no text.'}`));
+          show(s, one, `Continues by itself when ${page.host} ${goal ? `shows ${goal.length > 60 ? `${goal.slice(0, 60)}…` : goal}` : 'changes'}`, `${page.href}${part ? `\n${part}` : ''}\n\n${what}`, 'Cancel', `${page.host} is no longer watched.`);
+          return answer(say(`Watching ${page.href}${part ? ` (${part})` : ''}. You will be told in this conversation when it ${goal ? `matches ${goal}, not at other changes` : 'changes'}, and also when it cannot be watched any longer, so no second check is needed. End your turn now. Do not poll.\n\nIt now ${now ? `ends with this text. ${quoted(now.slice(-1500))}` : 'has no text.'}`));
         }
         one.end = null;
         drop(s, one);
         if (kind === 'changed') {
-          const before = first ?? about.since ?? '', body = `Page: ${page.href}\nYour note: ${what}\n\n${quoted(news(before, now))}\n\nTo go on watching, call when_page_changes again with the same url and selector.`;
+          const before = first ?? about.since ?? '', body = `Page: ${page.href}\nYour note: ${what}\n\n${quoted(goal && first === null ? now.slice(-1500) : news(before, now))}\n\nTo go on watching, call when_page_changes again with the same url and selector.`;
           known.set(key, now);
-          return first === null ? answer(say(`It has already changed since you last looked, so there is nothing to wait for.\n\n${body}`)) : nudge(s, `${AUTO} ${CHANGED}\n\n${body}`);
+          return first === null ? answer(say(`${goal ? 'The page already shows it' : 'It has already changed since you last looked'}, so there is nothing to wait for.\n\n${body}`)) : nudge(s, `${AUTO} ${CHANGED}\n\n${body}`);
         }
         return first === null ? answer(say(`The page cannot be watched: ${now}`, true)) : nudge(s, `${AUTO} ${UNWATCHED}\n\nPage: ${page.href}\nReason: ${now}\nYour note: ${what}`);
       };

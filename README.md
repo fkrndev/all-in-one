@@ -101,8 +101,11 @@ a window, with its own profile. Sites other than `localhost` need your approval,
   on its own. Devin gets tools for it from the app: one to be woken when a command or subagent ends, and one to be woken after some time. Each time
   uses one turn. Agents never stop going on by themselves, unless you press Stop or turn on **Pause after going on by itself** in Settings. It is off at first; you choose the number (10 to begin with) and whether it counts for Devin, Claude or both.
 - Agents can also wait for a web page, such as a new message in a chat. Devin has a tool for it: the app opens the page in [ego lite](https://lite.ego.app)
-  with your sign-ins, only reads its text, and wakes Devin at the first change. It does not ask first: a line in the conversation names the site,
+  with your sign-ins, only reads its text, and wakes Devin at the first change, or only when a certain outcome shows, such as passed or failed. It does not ask first: a line in the conversation names the site,
   with a button to cancel, and the text goes to the model. What an agent waits for is also listed under **Background tasks**. Claude does it with a background command of its own.
+- Devin and Claude share **notes** about a project: what one of them finds out, such as how to run the tests, the other knows at the start of its next session.
+  You see every note and can undo it, and **Shared notes** in the Environment panel opens the list. Notes that look like passwords or keys are refused. The file is in
+  `%LOCALAPPDATA%\local.duet.app\notes`, not in your project, and the switch is in Settings.
 - Devin also gets tools it lacks: **monitor** wakes it at matching lines in a log while the command goes on, **workflow** lets several helpers work on the
   steps of a plan, **notify_user** shows a Windows notification, and **language** answers questions about definitions, uses and errors from the language
   server of the project, if one is installed. That server only runs while it is asked something and stops after five minutes.
