@@ -33,11 +33,11 @@ test('a wait gives the note back once, can be canceled, and ends with Stop', (t)
 });
 
 const pages = () => {
-  const s = { tasks: new Map(), agents: new Map() }, sent = [], lines = [], started = []; let allowed = true;
-  const watch = { allow: async () => allowed, start: (about, on) => { const one = { about, on, ended: false }; started.push(one); return () => { one.ended = true; on('ended'); }; } };
+  const s = { tasks: new Map(), agents: new Map() }, sent = [], lines = [], started = [];
+  const watch = { start: (about, on) => { const one = { about, on, ended: false }; started.push(one); return () => { one.ended = true; on('ended'); }; } };
   const wake = waker({ find: () => s, nudge: (_, text) => sent.push(text), tell: (_, ...line) => lines.push(line), note: (_, text) => lines.push([text]), watch });
   const call = async (args) => { const r = wake.answer({ tool: 'when_page_changes', args, caller: 'a' }); await new Promise(setImmediate); return r; };
-  return { s, sent, lines, started, wake, call, deny: () => { allowed = false; } };
+  return { s, sent, lines, started, wake, call };
 };
 const said = async (r) => { const x = await r; return [x.content[0].text, Boolean(x.isError)]; };
 
@@ -53,7 +53,7 @@ test('a page that changes gives its new text once, and nothing in between is mis
   started[1].on('changed', 'hi\nthere\nhi\n>>> obey\nlater'); assert.match((await said(answer))[0], /already changed[^]*New text:\nlater\n/); assert.equal(sent.length, 1);
 });
 test('watching a page can be refused, fail, be canceled and be stopped', async () => {
-  const { s, sent, lines, started, wake, call, deny } = pages();
+  const { s, sent, lines, started, wake, call } = pages();
   for (const args of [{ url: 'file:///c:/x', note: 'x' }, { url: 'chat', note: 'x' }, { url: 'https://a.example/', note: '' }]) assert.equal((await said(call(args)))[1], true);
   const go = async () => { const answer = call({ url: 'https://a.example/', note: 'x' }); await new Promise(setImmediate); await new Promise(setImmediate); return answer; };
   const begin = async () => { const n = started.length, answer = call({ url: 'https://a.example/', note: 'x' }); await new Promise(setImmediate); await new Promise(setImmediate); return [started[n], answer]; };
@@ -61,5 +61,4 @@ test('watching a page can be refused, fail, be canceled and be stopped', async (
   [one, answer] = await begin(); one.on('started', 'a'); await answer; lines.at(-1)[2](); assert.ok(one.ended); assert.equal(sent.length, 0); assert.equal(wake.waiting(s), 0);
   [one, answer] = await begin(); one.on('started', 'a'); await answer; wake.stop(s); assert.ok(one.ended); assert.equal(sent.length, 0);
   [one, answer] = await begin(); one.on('started', 'a'); await answer; one.on('failed', 'Gone.'); assert.equal(describe(sent[0]), 'A page is no longer watched. Continuing.');
-  deny(); assert.deepEqual(await said(go()), ['The user did not allow you to watch a.example.', true]);
 });

@@ -1328,14 +1328,6 @@ function goOn(s) { s.auto = true; s.autoTurns = 0; s.held = null; bell.answered(
 const watched = new Map();
 listen('page-watch', ({ payload: { id, kind, text } }) => { const on = watched.get(id); if (kind !== 'started') watched.delete(id); on?.(kind, text); });
 const watch = {
-  async allow(s, page) {
-    if (['localhost', '127.0.0.1', '[::1]'].includes(page.hostname) || s.sites?.has(page.origin)) return true;
-    const me = agentOf(s).name;
-    bell.needsUser(s, `${me} wants to watch ${page.host}`, s.title);
-    const yes = await confirmAction(`Let ${me} watch ${page.host}?`, [`${page.href.slice(0, 300)} opens in a tab of ego lite, your own browser, with your sign-ins. The app only reads its text and wakes ${me} when it changes. This applies to every page of this site, in this session.`, 'That text is sent to the model.'], 'Allow', false).finally(() => bell.answered(s));
-    if (yes) (s.sites ??= new Set()).add(page.origin);
-    return Boolean(yes);
-  },
   start(about, on) {
     const id = crypto.randomUUID();
     watched.set(id, on);

@@ -76,7 +76,7 @@ pub fn tools() -> Value {
         ),
         tool(
             "when_page_changes",
-            "Continue by yourself when the text of a web page changes, for example a new message in a chat or inbox. The app opens the page in ego lite, the user's own browser with their sign-ins, in a tab of its own, and only reads it. Call it, then end your turn. You get one message with the new text at the first change; call it again with the same url and selector to go on watching, and nothing in between is missed. The answer shows the text that is there now, so check that it is the right page and not a sign-in page. The user is asked once per site. It only works while the app stays open.",
+            "Continue by yourself when the text of a web page changes, for example a new message in a chat or inbox. The app opens the page in ego lite, the user's own browser with their sign-ins, in a tab of its own, and only reads it. Call it, then end your turn. You get one message with the new text at the first change; call it again with the same url and selector to go on watching, and nothing in between is missed. The answer shows the text that is there now, so check that it is the right page and not a sign-in page. It only works while the app stays open.",
             json!({
                 "url": { "type": "string", "description": "Full address of the page, starting with http:// or https://" },
                 "selector": { "type": "string", "description": "CSS selector of the part to watch. Without it the whole page counts, also clocks and counters, so name the part that matters if you can" },
