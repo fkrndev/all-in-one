@@ -34,6 +34,60 @@ pub async fn list_files(cwd: PathBuf) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(walk).await.map_err(|e| e.to_string())
 }
 
+/// What is directly in one folder, folders first. Only read when the user opens it, so a large project stays light.
+#[tauri::command]
+pub async fn list_folder(path: PathBuf) -> Result<Vec<Value>, String> {
+    let place = Place::of(&path);
+    let mut list: Vec<(bool, String)> = if place.remote() {
+        let output = place.run(&path, &["ls", "-1Ap"], &[], &[], 30).await?;
+        if output.code != 0 {
+            return Err(String::from_utf8_lossy(&output.err).trim().to_owned());
+        }
+        String::from_utf8_lossy(&output.out).lines().map(|name| name.strip_suffix('/').map_or((false, name.to_owned()), |name| (true, name.to_owned()))).collect()
+    } else {
+        let read = move || -> std::io::Result<Vec<_>> { Ok(std::fs::read_dir(path)?.flatten().map(|e| (e.path().is_dir(), e.file_name().to_string_lossy().into_owned())).collect()) };
+        tauri::async_runtime::spawn_blocking(read).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?
+    };
+    list.retain(|(_, name)| name != ".git");
+    list.sort_by_cached_key(|(folder, name)| (!folder, name.to_lowercase()));
+    Ok(list.into_iter().take(MAX_FILES).map(|(folder, name)| json!({ "name": name, "folder": folder })).collect())
+}
+
+/// One plain name inside a folder of the project.
+fn child(folder: &Path, name: &str) -> Result<PathBuf, String> {
+    let name = name.trim();
+    let bad = name.is_empty() || name == "." || name == ".." || name.ends_with('.') || name.chars().any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c));
+    if bad { Err(format!("“{name}” cannot be used as a name.")) } else { Ok(folder.join(name)) }
+}
+
+/// A new, empty file or folder. Nothing that exists is touched.
+#[tauri::command]
+pub async fn make_entry(folder: PathBuf, name: String, directory: bool) -> Result<PathBuf, String> {
+    let path = child(&folder, &name)?;
+    if Place::of(&folder).remote() {
+        if directory {
+            return Err("Make folders on another computer with the terminal.".into());
+        }
+        place::write(&path, b"", true).await.map_err(|e| e.to_string())?;
+        return Ok(path);
+    }
+    let made = if directory { std::fs::create_dir(&path) } else { std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map(drop) };
+    made.map(|()| path).map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { "That name is already in use.".into() } else { e.to_string() })
+}
+
+#[tauri::command]
+pub async fn rename_entry(path: PathBuf, name: String) -> Result<PathBuf, String> {
+    let next = child(path.parent().ok_or("This cannot be renamed.")?, &name)?;
+    if Place::of(&path).remote() {
+        return Err("Rename files on another computer with the terminal.".into());
+    }
+    // Only upper and lower case may differ from something that exists, because that is the file itself.
+    if next.exists() && next.to_string_lossy().to_lowercase() != path.to_string_lossy().to_lowercase() {
+        return Err("That name is already in use.".into());
+    }
+    std::fs::rename(&path, &next).map(|()| next).map_err(|e| e.to_string())
+}
+
 async fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let place = Place::of(dir);
     if place.remote() {

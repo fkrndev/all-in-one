@@ -8,6 +8,7 @@ import { folderName } from './sidebar.js';
 import { floating } from './windows.js';
 import { outward } from './place.js';
 import { docking } from './docking.js';
+import { tree } from './tree.js';
 
 const { invoke } = window.__TAURI__.core;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i, MARKDOWN = /\.(md|mdx|markdown)$/i;
@@ -18,7 +19,14 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
   const plus = el('button', { className: 'tool-button', title: 'Open…', ariaLabel: 'Open' }, icon('plus'));
   const wide = el('button', { className: 'tool-button', title: 'Expand', ariaLabel: 'Expand' }, icon('expand'));
   const away = el('button', { className: 'tool-button', title: 'Move', ariaLabel: 'Move' }, icon('outward')), bar = el('div', { className: 'side-bar' }, tabs, plus, el('span', { className: 'space' }), away, wide, el('button', { className: 'tool-button', title: 'Close panel (Ctrl+D)', ariaLabel: 'Close panel', onclick: hide }, icon('close')));
-  node.append(bar, body);
+  const files = tree({ folder, guard, current: () => now()?.path, open: (path, stay) => fromTree(path, stay), busy: (path) => here().some((t) => t.path?.toLowerCase() === path.toLowerCase() && t.dirty?.()),
+    renamed(from, to) { const under = `${from.toLowerCase()}\\`; for (const t of here()) if (t.path && (t.path.toLowerCase() === from.toLowerCase() || t.path.toLowerCase().startsWith(under)) && !t.dirty?.()) { const next = to + t.path.slice(from.length), was = now() === t; all = all.filter((x) => x !== t); if (was) { active.delete(t.key); openFile(next); } } draw(); } });
+  const sideMain = el('div', { className: 'side-main' }, files.node, body);
+  const branch = el('button', { className: 'tool-button', title: 'Files', ariaLabel: 'Files', onclick: () => showTree(!treeOn) }, icon('tree'));
+  bar.prepend(branch);
+  let treeOn = false;
+  function showTree(on) { treeOn = on; node.classList.toggle('with-tree', on); branch.ariaPressed = String(on); if (on) { files.refresh().then(() => files.reveal(now()?.path)); } draw(); }
+  node.append(bar, sideMain);
 
   let all = [];
   const active = new Map(), key = () => folder()?.toLowerCase();
@@ -55,7 +63,8 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
     if (gone) { gone.win.focus(); return gone.tab.refresh?.(); }
     let t = here().find((x) => x.id === id);
     if (id === 'preview') make = () => preview(folder());
-    if (!t) { t = { id, key: key(), ...FIXED[id], ...views[id], ...make?.() }; all.push(t); }
+    // The page itself stays the same object, because it marks its own tab.
+    if (!t) { t = Object.assign(make?.() ?? {}, { id, key: key() }); t = Object.assign(t, { ...FIXED[id], ...views[id], ...t }); all.push(t); }
     active.set(t.key, t);
     shown();
     draw();
@@ -70,7 +79,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
     all = all.filter((x) => x !== t);
     if (now() === t) active.set(t.key, mine[at + 1] ?? mine[at - 1]);
     unsaved(pending());
-    if (!here().length) hide(); else draw();
+    if (!here().length && !treeOn) hide(); else draw();
   }
   /** Names of files with unsaved edits, in all folders. */
   const pending = () => [...all, ...out.map((x) => x.tab)].filter((t) => t.dirty?.()).map((t) => t.title);
@@ -78,11 +87,23 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
   function draw() {
     const mine = here(), current = now();
     for (const { tab, win } of out) win.rename(`${tab.dirty?.() ? '● ' : ''}${tab.title}`);
-    tabs.replaceChildren(...mine.map((t) => { const tab = el('div', { className: `tab ${t === current ? 'on' : ''}` },
+    tabs.replaceChildren(...mine.map((t) => { const tab = el('div', { className: `tab ${t === current ? 'on' : ''} ${t.passing ? 'passing' : ''}` },
       el('button', { role: 'tab', ariaSelected: String(t === current), title: t.path ?? t.title, onclick: () => { active.set(t.key, t); draw(); t.refresh?.(); } }, icon(t.icon), t.title, ...(t.dirty?.() ? [el('span', { className: 'unsaved', title: 'Not saved', ariaLabel: 'Not saved' })] : [])),
       el('button', { className: 'x', title: 'Close tab', ariaLabel: `Close ${t.title}`, onclick: () => close(t) }, icon('close'))); if (t.path) tab.dataset.file = t.path; tab.tab = t; return tab; }));
     if (current && body.firstChild !== current.node) body.replaceChildren(current.node);
-    if (!current) body.replaceChildren();
+    if (!current) body.replaceChildren(...(treeOn ? [el('p', { className: 'choose', textContent: 'Choose a file on the left to see or change it.' })] : []));
+    if (treeOn) files.draw();
+  }
+
+  /** A click in the tree shows a file in a tab that the next click uses again, unless it was changed or opened with a double click. */
+  function fromTree(path, stay) {
+    const known = here().find((t) => t.path?.toLowerCase() === path.toLowerCase());
+    if (!known) { const old = here().find((t) => t.passing && !t.dirty?.()); if (old) { all = all.filter((x) => x !== old); if (now() === old) active.delete(old.key); } }
+    openFile(path);
+    const t = now();
+    if (t?.path?.toLowerCase() !== path.toLowerCase()) return;
+    if (!known) { t.passing = !stay; t.write?.(); } else if (stay) t.passing = false;
+    draw();
   }
 
   // ---- Files ----
@@ -109,7 +130,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
         if (why) throw why;
         const top = content.getBoundingClientRect().top, line = source ? [...content.querySelectorAll('.source > div')].findIndex((d) => d.getBoundingClientRect().bottom > top + 8) : 0;
         edit = editor({ text, line: Math.max(line, 0), name: short, lang, guard, save: (next, before) => invoke('save_text', { path, text: next, before }), read: () => invoke('read_text', { path }).catch(() => null),
-          changed(done) { if (done) { text = edit.value(); saved(); } if (done || edit.dirty() !== wasDirty || edit.blocked()) { wasDirty = edit.dirty(); draw(); unsaved(pending()); } drawBar(); } });
+          changed(done) { if (done) { text = edit.value(); saved(); } if (done || edit.dirty() !== wasDirty || edit.blocked()) { wasDirty = edit.dirty(); if (wasDirty) tab.passing = false; draw(); unsaved(pending()); } drawBar(); } });
         content.replaceChildren(edit.node);
         content.classList.add('editing');
         edit.focus();
@@ -172,6 +193,11 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
       reach();
     }
 
+    /** Opened to be changed: as soon as the text is there, unless editing could damage the file. */
+    let wants = false;
+    function write() { wants = true; if (text !== null && !edit) begin(); }
+    function begin() { wants = false; if (text.length < 1_000_000 && !unsafe(text)) start(); }
+
     async function refresh() {
       if (edit) return edit.refresh();
       if (IMAGE.test(path)) {
@@ -184,13 +210,14 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
         // Editing may have started while the file was being read.
         if (edit) return;
         text = next;
-        if (text !== null) return paint();
+        if (text !== null) { paint(); if (wants) begin(); return; }
         content.replaceChildren(el('p', { className: 'note', textContent: 'Binary file, or too large to show.' }));
       } catch (error) { text = null; content.replaceChildren(el('p', { className: 'note error', textContent: String(error) })); }
       last = null;
       drawBar();
     }
-    return { title: parts.at(-1), icon: IMAGE.test(path) ? 'file' : rich ? 'file' : 'code', path, node: el('div', { className: 'file' }, bar, content), refresh, go, dirty: () => Boolean(edit?.dirty()) };
+    const tab = { title: parts.at(-1), icon: IMAGE.test(path) ? 'file' : rich ? 'file' : 'code', path, node: el('div', { className: 'file' }, bar, content), refresh, go, write, dirty: () => Boolean(edit?.dirty()) };
+    return tab;
   }
   const store = { get source() { return localStorage.getItem('markdown-source') === 'true'; }, set source(v) { localStorage.setItem('markdown-source', v); } };
 
@@ -205,27 +232,31 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
   away.onclick = () => menu(away, [
     { label: 'Open this tab in its own window', icon: 'external', hint: 'You can also drag the tab out of the window', run: () => detach(now()) }, '-',
     ...dock.spots.map(([id, name]) => ({ label: `Panel ${id === 'bottom' ? 'at the bottom' : `on the ${id}`}`, checked: dock.spot === id, run: () => dock.place(id) }))]);
-  wide.onclick = () => {
-    const on = document.body.classList.toggle('side-full');
+  function widen(on) {
+    document.body.classList.toggle('side-full', on);
     wide.replaceChildren(icon(on ? 'shrink' : 'expand'));
     wide.title = wide.ariaLabel = on ? 'Shrink' : 'Expand';
-  };
+  }
+  wide.onclick = () => widen(!document.body.classList.contains('side-full'));
 
   let last = null, followed = null;
   return {
     open, openFile,
+    /** The code view: the tree and one file fill the window, for changes made by hand. */
+    code(on) { widen(on); showTree(on); },
+    coding: () => treeOn && document.body.classList.contains('side-full'), treeItems: files.items,
     /** Closes the tab in view. */
     closeTab() { if (now()) close(now()); },
     /** The panel was opened with its button: use the last tab, or the git changes. */
-    start: () => (now() ? draw() : open('changes')),
+    start: () => (now() || treeOn ? draw() : open('changes')),
     /** The folder may have changed. */
-    sync() { if (key() && key() !== followed) { followed = key(); for (const { tab } of out) if (FIXED[tab.id] && tab.id !== 'preview') tab.refresh?.(); } if (node.hidden || !key() || key() === last) return; last = key(); if (now()) { draw(); now().refresh?.(); } else open('changes'); },
+    sync() { if (key() && key() !== followed) { followed = key(); for (const { tab } of out) if (FIXED[tab.id] && tab.id !== 'preview') tab.refresh?.(); } if (node.hidden || !key() || key() === last) return; last = key(); if (treeOn) files.refresh(); if (now()) { draw(); now().refresh?.(); } else if (treeOn) draw(); else open('changes'); },
     /** The agent may just have changed the file. */
-    reload() { for (const { tab } of out) tab.refresh?.(); if (!node.hidden) now()?.refresh?.(); },
+    reload() { for (const { tab } of out) tab.refresh?.(); if (!node.hidden) { now()?.refresh?.(); if (treeOn) files.refresh(); } },
     /** `floating: false` only asks about the panel itself. */
     showing: (id, floating = true) => (!node.hidden && now()?.id === id) || (floating && out.some((x) => x.tab.id === id)),
     /** Theme, size and view of the detached windows follow. */
     follow() { for (const { win } of out) win.follow(); },
-    collapse() { document.body.classList.remove('side-full'); wide.replaceChildren(icon('expand')); },
+    collapse() { widen(false); },
   };
 }

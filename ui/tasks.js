@@ -56,6 +56,8 @@ export const resume = (times, why = 'max_tokens') => `${AUTO} ${why === 'max_tok
 /** A short line for the conversation, from the same message. */
 export function describe(text) {
   if (text.startsWith(`${AUTO} ${CHANGED}`)) return `${text.match(/^Page: https?:\/\/([^/\s]+)/m)?.[1] ?? 'The page'} changed. Continuing.`;
+  if (text.startsWith(`${AUTO} New lines in a file you monitor.`)) return `New lines in ${text.match(/^File: (.*)$/m)?.[1] ?? 'a file'}. Continuing.`;
+  if (text.startsWith(`${AUTO} The workflow you started has ended.`)) return `${text.match(/^Workflow: (.*)$/m)?.[1] ?? 'The workflow'} has ended. Continuing.`;
   if (text.startsWith(`${AUTO} ${UNWATCHED}`)) return 'A page is no longer watched. Continuing.';
   if (text.includes(CUT)) return 'The answer was cut off at the output limit. Continuing.';
   if (text.startsWith(`${AUTO} The time you set has passed.`)) return 'The wait is over. Continuing.';

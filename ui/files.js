@@ -26,8 +26,8 @@ export function fileAt(node) {
 /** Programs and archives cannot be read in the panel, so Explorer shows where they are. */
 const PACKED = /\.(exe|msi|msix|zip|7z|rar|gz|tar|dll|iso|apk|dmg)$/i;
 
-/** `others(target)`: the menu for what is not a file, or nothing. */
-export function fileMenu({ folder, open, mention, guard, others }) {
+/** `others(target)`: the menu for what is not a file, or nothing. `more(target)`: extra items for a file. */
+export function fileMenu({ folder, open, mention, guard, others, more = () => [] }) {
   let editors = null;
   const find = (cwd, text) => invoke('find_file', { cwd, text });
   const show = ({ path, line }) => (PACKED.test(path) ? guard(() => invoke('reveal', { path })) : open(path, line));
@@ -41,7 +41,7 @@ export function fileMenu({ folder, open, mention, guard, others }) {
 
   function attach(doc) {
     doc.addEventListener('contextmenu', (e) => {
-      const text = fileAt(e.target), cwd = folder(), rest = others(e.target);
+      const text = fileAt(e.target), cwd = folder(), rest = others(e.target), extra = more(e.target);
       if (!(text && cwd) && !rest) return;
       if (String(doc.getSelection())) return;
       e.preventDefault();
@@ -54,7 +54,7 @@ export function fileMenu({ folder, open, mention, guard, others }) {
         menuAt(doc, x, y, [
           { label: 'Open', icon: 'file', run: () => show(found) },
           ...list.map((x) => ({ label: `Open in ${x.name}`, icon: 'external', note: line ? `line ${line}` : '', run: () => guard(() => invoke('open_in_editor', { editor: x.id, path, line })) })),
-          { label: 'Attach as context', icon: 'plus', run: () => mention(short.replaceAll('\\', '/')) }, '-',
+          { label: 'Attach as context', icon: 'plus', run: () => mention(short.replaceAll('\\', '/')) }, ...extra, '-',
           { label: 'Show in Explorer', icon: 'folder', run: () => guard(() => invoke('reveal', { path })) },
           { label: 'Copy', icon: 'copy', sub: () => [{ label: 'Absolute path', run: copy(path) }, { label: 'Relative path', run: copy(short) }, { label: 'File name', run: copy(path.split('\\').pop()) }] }]);
       });

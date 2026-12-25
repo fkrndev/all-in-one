@@ -4,7 +4,7 @@
 use crate::relay::{self, Relay};
 use crate::place::Place;
 use crate::team::Team;
-use crate::{agenda, code_map, computer, crossing, preview, wake};
+use crate::{agenda, code_map, computer, crossing, lsp, preview, wake};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -29,7 +29,9 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     let computer = team.filter(|_| app.state::<computer::Computer>().on()).map(|_| computer::SERVER);
     // Whoever may ask Claude for help is Devin.
     let wake = team.filter(|other| *other == "claude").map(|_| wake::SERVER);
-    for kind in page.into_iter().chain(agenda).chain(crossing).chain(computer).chain(wake).chain(team.filter(|_| app.state::<Team>().on())) {
+    // Claude Code has its own tools for language servers. They run next to the project, so not for one on another computer.
+    let language = wake.filter(|_| !place.remote()).map(|_| lsp::SERVER);
+    for kind in page.into_iter().chain(agenda).chain(crossing).chain(computer).chain(wake).chain(language).chain(team.filter(|_| app.state::<Team>().on())) {
         if let Some((program, args, environment)) = app.state::<Relay>().entry(app, kind, cwd, caller).await {
             out.push((kind, program, args, environment));
         }

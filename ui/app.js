@@ -21,6 +21,9 @@ import { fileMenu, linkedFile } from './files.js';
 import { messages, quoted } from './messages.js';
 import { searchDialog, turnOf } from './search.js';
 import { waker, TOOLS as WAKE_TOOLS } from './wake.js';
+import { monitors } from './monitor.js';
+import { workflows } from './workflow.js';
+import { language as speaker, TOOLS as LANGUAGE_TOOLS } from './language.js';
 import { queueView, showQueue } from './queue.js';
 import { updater } from './updates.js';
 import { shortcuts } from './shortcuts.js';
@@ -383,6 +386,7 @@ function setOutside(on) {
 async function remove(s) {
   if (s === second) closeBeside();
   if (s.helper) { const x = s.helper; s.helper = null; await remove(x).catch(() => {}); }
+  awake.stop(s);
   const gone = s.link ? await invoke('delete_link', { link: s.link.id }) : await invoke('delete_session', { session: s.id });
   for (const name of ['pinned', 'archived']) if (marked(name, s)) setMark(name, s, false);
   await s.closing;
@@ -1299,10 +1303,74 @@ const watch = {
     return () => { watched.delete(id); invoke('unwatch_page', { id }).catch(() => {}); on('ended'); };
   },
 };
+/** Sends an automatic message, unless the agent may not go on by itself anymore. */
+function nudge(s, text) { if (!mayNudge(s)) return false; deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); return true; }
 const wake = waker({
   watch,
   find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text),
-  nudge: (s, text) => { if (mayNudge(s)) deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); },
+  nudge,
+});
+/** Files that agents monitor, by ID: what to do with new lines. */
+const followed = new Map();
+listen('file-lines', ({ payload: { id, lines } }) => followed.get(id)?.(lines));
+const monitor = monitors({
+  nudge, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text), busy: (s) => s.busy,
+  async open(s, file, on) {
+    const { path, exists, outside: far } = await invoke('follow_target', { folders: [s.cwd, ...s.folders], file }), shown = path.replace(/^\\\\\?\\/, '');
+    if (far && !s.files?.has(path)) {
+      const me = agentOf(s).name;
+      bell.needsUser(s, `${me} wants to monitor a file`, s.title);
+      const yes = await confirmAction(`Let ${me} monitor this file?`, [el('pre', { textContent: shown }), 'It is outside this project. The app reads what is added to it, and sends matching lines to the model.'], 'Allow', false).finally(() => bell.answered(s));
+      if (!yes) throw 'The user did not allow you to monitor that file.';
+      (s.files ??= new Set()).add(path);
+    }
+    const id = crypto.randomUUID();
+    followed.set(id, on);
+    await invoke('follow_file', { id, path });
+    return { path: shown, exists, stop() { followed.delete(id); invoke('unfollow_file', { id }).catch(() => {}); } };
+  },
+});
+const workflow = workflows({
+  nudge, changed: refresh, create: (s) => helpers.create(s, agentOf(s)), run: helpers.run, cancel: helpers.cancel, remove: (x) => remove(x).catch(() => {}),
+  async allow(s, title, steps) {
+    const me = agentOf(s).name;
+    bell.needsUser(s, `${me} wants to run a workflow`, title);
+    return confirmAction(`Let ${me} run “${title}”?`, [`${steps.length} helpers of ${me} work on it, up to 3 at the same time. Each one uses your ${me} quota like a session of its own. You still approve commands as usual.`,
+      el('div', { className: 'plan-steps' }, ...steps.map((x) => el('div', {}, el('span', { textContent: x.title, title: x.task }), el('small', { textContent: [x.changes ? 'may change files' : 'only reads', ...(x.after.length ? [`after ${x.after.map((id) => `“${steps.find((y) => y.id === id).title}”`).join(' and ')}`] : [])].join(' · ') }))))], 'Allow', false).finally(() => bell.answered(s));
+  },
+});
+/** At most a few a minute, so that an agent in a loop does not keep ringing. */
+function announceTo(s, { title, text }) {
+  const say = (words, isError = false) => ({ content: [{ type: 'text', text: words }], ...(isError ? { isError } : {}) }), what = String(title ?? '').replace(/\s+/g, ' ').trim().slice(0, 100), more = String(text ?? '').trim().slice(0, 300);
+  if (!what) return say('Give a title.', true);
+  s.told = (s.told ?? []).filter((at) => Date.now() - at < 60_000);
+  if (s.told.length >= 3) return say('You already sent three notifications in the last minute. Put the rest in your answer.', true);
+  s.told.push(Date.now());
+  bell.finished(s, `${agentOf(s).name}: ${what}`, more || s.title);
+  talk.note(s, `Notification: ${what}${more ? `. ${more}` : ''}`);
+  return say('The user was notified.');
+}
+/** Everything the server `wake` offers. */
+const awake = {
+  answer(payload) {
+    const s = sessions.get(payload.caller), args = payload.args ?? {};
+    if (s && !s.helperOf) {
+      if (payload.tool === 'monitor') return monitor.start(s, args);
+      if (payload.tool === 'stop_monitor') return monitor.drop(s, args);
+      if (payload.tool === 'notify_user') return announceTo(s, args);
+      if (payload.tool === 'workflow') return workflow.start(s, args);
+    }
+    return wake.answer(payload);
+  },
+  stop(s) { wake.stop(s); monitor.stop(s); workflow.stop(s); },
+};
+const speaks = speaker({
+  invoke, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
+  async allow(s, { server, language: name, path }) {
+    const me = agentOf(s).name;
+    bell.needsUser(s, `${me} wants to start ${server}`, s.title);
+    return confirmAction(`Let ${me} use ${server}?`, [`It is the language server for ${name}, installed on this computer. It reads this project so that ${me} can find definitions, uses and errors precisely.`, el('pre', { textContent: path }), 'It can use several hundred MB of memory. It stops by itself after 5 minutes without a question.'], 'Allow', false).finally(() => bell.answered(s));
+  },
 });
 /** A background command ended by itself: tell the agent, together with others that ended at about the same time. */
 function announce(s, task) {
@@ -1816,7 +1884,7 @@ function stop(s) {
   s.halt = true;
   // After the user stopped it, a finished background task must not set the agent going again.
   s.auto = false;
-  wake.stop(s);
+  awake.stop(s);
   crew.stop(s);
   for (const answer of [...s.asks.values()]) answer(null);
   if (s.alone && agentOf(s) === agents.devin) { s.exited = 0; aloneEnd(s, true); }
@@ -1917,7 +1985,7 @@ await listen('permission', ({ payload: { id, params } }) => {
   }
   // The title usually came with the step, not with the request for permission.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
-  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], wake: WAKE_TOOLS, claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
+  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], wake: WAKE_TOOLS, language: LANGUAGE_TOOLS, claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
   const main = front(s);
   if (s.helperOf) (s.asking ??= new Set()).add(id);
   talk.ask(main, id, params, (...answer) => { s.asking?.delete(id); return reply(...answer); }, s.helperOf && !agentOf(s).editsCommands ? null : (text) => runEdited(s, text), s);
@@ -1995,7 +2063,7 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
 
-await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk, wake }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
+await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk, wake: awake, language: speaks }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('dev-server', ({ payload }) => browser.heardServer(payload));
 await listen('code-map', ({ payload }) => mapped(payload));
 
@@ -2011,7 +2079,7 @@ function panel(name) {
     $(`toggle-${id}`).ariaPressed = String(id === name);
   }
   store.set('panel', name);
-  if (name !== 'side') dock.collapse();
+  if (name !== 'side') { dock.collapse(); $('toggle-code').ariaPressed = 'false'; }
   refresh();
 }
 const togglePanel = (name) => { panel($(name).hidden ? name : null); if (name === 'side' && !$('side').hidden) dock.start(); };
@@ -2081,6 +2149,18 @@ $('toggle-sidebar').onclick = $('show-sidebar').onclick = () => toggleSidebar();
 $('toggle-environment').onclick = () => togglePanel('environment');
 $('toggle-terminal').onclick = () => shells.toggle();
 $('toggle-side').onclick = () => togglePanel('side');
+/** The code view and back to the conversation, with the panel as it was before. */
+let beforeCode = null;
+function codeView() {
+  const on = $('side').hidden || !dock.coding();
+  if (on && !folder()) return;
+  if (on) { beforeCode = $('side').hidden ? store.get('panel', null) : 'side'; panel('side'); }
+  dock.code(on);
+  if (!on && beforeCode !== 'side') panel(beforeCode);
+  $('toggle-code').ariaPressed = String(on);
+  if (!on) input.focus();
+}
+$('toggle-code').onclick = codeView;
 $('chapters').onclick = () => { const s = current; menu($('chapters'), notes.list(s)); };
 $('title-menu').onclick = () => { const s = current; menu($('title-menu'), actions(s)); };
 $('share').onclick = () => {
@@ -2133,6 +2213,7 @@ const keysOf = shortcuts([
   { group: 'Messages', keys: ['Ctrl+Shift+I'], label: 'Model', run: () => $('options').querySelector('.model')?.click() },
   { group: 'Messages', keys: ['Ctrl+Shift+E'], label: 'Effort', run: effortMenu },
   { group: 'Panels', keys: ['Ctrl+D'], label: 'Side panel', run: () => togglePanel('side') },
+  { group: 'Panels', keys: ['Ctrl+E'], label: 'Code view: the project’s files, to change something by hand', run: codeView },
   { group: 'Panels', keys: ['Ctrl+Shift+D'], label: 'Changes', run: () => showTab('changes') },
   { group: 'Panels', keys: ['Ctrl+Shift+B'], label: 'Preview', run: () => showTab('preview') },
   { group: 'Panels', keys: ['Ctrl+Shift+S'], label: 'Point at an element in the preview', run: () => { if (current) { dock.open('preview'); browser.pick(current.cwd); } } },
@@ -2143,7 +2224,7 @@ const keysOf = shortcuts([
   { group: 'View', keys: ['Ctrl+,'], label: 'Settings', run: openSettings }, { group: 'View', keys: ['Ctrl+/'], label: 'This list', run: () => openShortcuts() },
 ]);
 function openShortcuts() { scroll.replaceChildren(keysOf.page()); scroll.scrollTop = 0; }
-const fileMenus = fileMenu({ folder: () => current?.cwd, guard, mention: (path) => { if (current) box.insert(`${mention(path)} `); }, open: (path, line) => { panel('side'); dock.openFile(path, line); }, others: (target) => notes.items(target) });
+const fileMenus = fileMenu({ folder: () => current?.cwd, guard, mention: (path) => { if (current) box.insert(`${mention(path)} `); }, open: (path, line) => { panel('side'); dock.openFile(path, line); }, others: (target) => notes.items(target), more: (target) => dock.treeItems(target) });
 /** What applies in every window: shortcuts, the file menu, links, and signs that the user is there. */
 function equip(doc) {
   keysOf.attach(doc);

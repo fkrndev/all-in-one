@@ -1,7 +1,7 @@
 // Devin's tools for continuing later by itself. The app keeps the time and sends the message; see `announce` for background work.
 import { AUTO, CHANGED, UNWATCHED } from './tasks.js';
 
-export const TOOLS = ['when_done', 'after', 'when_page_changes'];
+export const TOOLS = ['when_done', 'after', 'when_page_changes', 'monitor', 'stop_monitor', 'notify_user', 'workflow'];
 const MOST = 5, LONGEST = 4000;
 export const PASSED = 'The time you set has passed.';
 
