@@ -100,6 +100,8 @@ a window, with its own profile. Sites other than `localhost` need your approval,
 - Agents continue by themselves when something they started in the background ends, so you can tell one to wait and then go on. Claude does this
   on its own. Devin gets tools for it from the app: one to be woken when a command or subagent ends, and one to be woken after some time. Each time
   uses one turn. After 10 such turns without a message from you, or after Stop, Devin waits for you.
+- Agents can also wait for a web page, such as a new message in a chat. Devin has a tool for it: the app opens the page in [ego lite](https://lite.ego.app)
+  with your sign-ins, only reads its text, asks you once per site, and wakes Devin at the first change. Claude does it with a background command of its own.
 - You can type and press Enter while an agent is still starting. The message is sent as soon as the agent is ready.
 - **Active** at the top of the sidebar collects the sessions that work, need you, or were used in the last 24 hours, from every folder and both agents.
   "⋯" → **Remove from Active** takes one out until you use it again; the button next to the agent filter turns the section off.

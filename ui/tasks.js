@@ -28,6 +28,7 @@ export const AUTO = '[Automatic message from All in One Code]';
 /** Including messages from before this app changed its name. */
 export const isAuto = (text) => text.startsWith(AUTO) || text.startsWith('[Automatic message from Duet]');
 const TAIL = 2000;
+export const CHANGED = 'The page you are watching has changed.', UNWATCHED = 'The page you asked for is no longer watched.';
 
 /** From this version on, Devin wakes up by itself when its background command ends. */
 export function wakesItself(version, since = [3000, 18, 2]) {
@@ -54,6 +55,8 @@ export const resume = (times, why = 'max_tokens') => `${AUTO} ${why === 'max_tok
 
 /** A short line for the conversation, from the same message. */
 export function describe(text) {
+  if (text.startsWith(`${AUTO} ${CHANGED}`)) return `${text.match(/^Page: https?:\/\/([^/\s]+)/m)?.[1] ?? 'The page'} changed. Continuing.`;
+  if (text.startsWith(`${AUTO} ${UNWATCHED}`)) return 'A page is no longer watched. Continuing.';
   if (text.includes(CUT)) return 'The answer was cut off at the output limit. Continuing.';
   if (text.startsWith(`${AUTO} The time you set has passed.`)) return 'The wait is over. Continuing.';
   if (text.includes(STEPS)) return 'The step limit of one turn was reached. Continuing.';
