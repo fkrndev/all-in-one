@@ -8,6 +8,14 @@ export const stage = { doc: globalThis.document };
 /** The clipboard only accepts the window that is active. */
 export const clipboard = () => stage.doc.defaultView.navigator.clipboard;
 
+/** Holds the place of `anchor`: a menu disappears together with what it is attached to, and a button may hide or be drawn anew while its menu is open. */
+function standIn(anchor) {
+  const r = anchor.getBoundingClientRect(), point = el('span', { className: 'point' });
+  Object.assign(point.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  anchor.ownerDocument.body.append(point);
+  return point;
+}
+
 /**
  * items: { label, detail?, hint?, badges?, note?, icon?, checked?, danger?, key?, run }, or { label, note?, sub } for a submenu,
  * or '-' for a line. `key` is a digit that works while the menu is open.
@@ -47,10 +55,12 @@ export function menu(anchor, items, parent = null) {
     if (e.key === 'ArrowLeft' && parent && e.target.tagName !== 'INPUT') { e.preventDefault(); box.hidePopover(); anchor.focus(); }
     if (/^[1-9]$/.test(e.key) && e.target.tagName !== 'INPUT') list.querySelector(`[data-key="${e.key}"]`)?.click();
   };
-  box.ontoggle = (e) => { if (e.newState === 'closed') box.remove(); };
+  // A submenu needs its own button, or its parent would close.
+  const point = parent ? null : standIn(anchor);
+  box.ontoggle = (e) => { if (e.newState === 'closed') { box.remove(); point?.remove(); } };
   draw(items);
   anchor.ownerDocument.body.append(box);
-  box.showPopover({ source: anchor });
+  box.showPopover({ source: point ?? anchor });
   (box.querySelector('input') ?? list.querySelector('.icon-check')?.parentNode ?? list.querySelector('button'))?.focus();
   list.querySelector('.icon-check')?.scrollIntoView({ block: 'nearest' });
   return box;
