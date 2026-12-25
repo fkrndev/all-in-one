@@ -58,6 +58,8 @@ export function describe(text) {
   if (text.startsWith(`${AUTO} ${CHANGED}`)) return `${text.match(/^Page: https?:\/\/([^/\s]+)/m)?.[1] ?? 'The page'} changed. Continuing.`;
   if (text.startsWith(`${AUTO} New lines in a file you monitor.`)) return `New lines in ${text.match(/^File: (.*)$/m)?.[1] ?? 'a file'}. Continuing.`;
   if (text.startsWith(`${AUTO} The workflow you started has ended.`)) return `${text.match(/^Workflow: (.*)$/m)?.[1] ?? 'The workflow'} has ended. Continuing.`;
+  if (text.startsWith(`${AUTO} The user answered your form.`)) return /^Sent: yes$/m.test(text) ? `${text.match(/^Form: (.*)$/m)?.[1] ?? 'Form'} filled in. Continuing.` : 'The form was not filled in. Continuing.';
+  if (text.startsWith(`${AUTO} The user answered your card for environment variables.`)) { const names = text.match(/^Saved: (.*)$/m)?.[1]; return names ? `${names} saved. Continuing.` : 'The environment variables were not filled in. Continuing.'; }
   if (text.startsWith(`${AUTO} ${UNWATCHED}`)) return 'A page is no longer watched. Continuing.';
   if (text.includes(CUT)) return 'The answer was cut off at the output limit. Continuing.';
   if (text.startsWith(`${AUTO} The time you set has passed.`)) return 'The wait is over. Continuing.';

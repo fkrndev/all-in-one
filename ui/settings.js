@@ -8,7 +8,7 @@ import { LOOKS } from './themes.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, verifies, setVerifies, resumes, setResumes, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
+export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, verifies, setVerifies, resumes, setResumes, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -105,5 +105,6 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
     item('Dictation language', 'Speak with the microphone button or Ctrl+M. Google Chrome turns your voice into text online.', spoken),
     item('Theme', 'Follow Windows, or always light or dark.', look),
     looksItem,
+    backdrop(),
     item('Interface size', 'You can also use Ctrl + and Ctrl −.', size));
 }

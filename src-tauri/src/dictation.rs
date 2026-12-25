@@ -251,6 +251,32 @@ async fn read(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     }
 }
 
+/// Whether Windows keeps the microphone from desktop programs. It only looks: that choice stays with the user.
+#[tauri::command]
+pub fn microphone_blocked() -> bool {
+    if let Some(file) = std::env::var_os("AIO_MICROPHONE") {
+        return std::fs::read_to_string(file).is_ok_and(|text| text.starts_with("Deny"));
+    }
+    #[cfg(windows)]
+    {
+        const STORE: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+        let denied = |root: &windows_registry::Key, path: &str| root.open(path).and_then(|key| key.get_string("Value")).is_ok_and(|value| value == "Deny");
+        denied(windows_registry::LOCAL_MACHINE, STORE) || denied(windows_registry::CURRENT_USER, STORE) || denied(windows_registry::CURRENT_USER, &format!(r"{STORE}\NonPackaged"))
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// The page in Windows Settings with the switch.
+#[tauri::command]
+pub fn open_microphone_settings(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    if let Some(file) = std::env::var_os("AIO_MICROPHONE") {
+        return std::fs::write(file, "Deny, opened").map_err(|e| e.to_string());
+    }
+    app.opener().open_url("ms-settings:privacy-microphone", None::<&str>).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

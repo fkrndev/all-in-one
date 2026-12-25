@@ -22,3 +22,16 @@ test('every color theme is complete and readable, light and dark', () => {
     for (const stop of body.match(/--accent: [^;]*/)[0].match(/#\w{6}/g)) assert.ok(contrast(stop, '#ffffff') >= 4.5, `${id}: white on ${stop}`);
   }
 });
+
+test('text stays readable on any background picture', async () => {
+  globalThis.window ??= {};
+  const { veil, COVER } = await import('../ui/backdrop.js');
+  const base = readFileSync(new URL('../ui/style.css', import.meta.url), 'utf8').match(/:root, \[data-look\] \{([^}]*)\}/)[1], all = [['blue', base], ...[...css.matchAll(/\[data-look="(\w+)"\] \{([^}]*)\}/g)].map((m) => [m[1], m[2]])];
+  const over = (top, share, below) => `#${[1, 3, 5].map((i) => Math.round(parseInt(top.slice(i, i + 2), 16) * share + parseInt(below.slice(i, i + 2), 16) * (1 - share)).toString(16).padStart(2, '0')).join('')}`;
+  for (let strength = 10; strength <= 50; strength += 10) { const dim = 1 - strength / 100, share = 1 - (1 - dim) * (1 - veil(dim)); assert.ok(share >= COVER - 1e-9, `${strength}: ${share}`); }
+  // Without the glow around letters, which only makes it better.
+  for (const [id, body] of all) for (const mode of [0, 1]) for (const picture of ['#000000', '#ffffff', '#ff0000', '#00ff00', '#0000ff']) {
+    const color = (name) => body.match(new RegExp(`--${name}: light-dark\\((#\\w{6}), (#\\w{6})\\)`))[mode + 1];
+    for (const back of ['bg', 'side']) { const seen = over(color(back), COVER, picture); for (const [front, least] of [['text', 7], ['dim', 3.4]]) assert.ok(contrast(color(front), seen) >= least, `${id} ${mode ? 'dark' : 'light'} ${front} on ${back} over ${picture}: ${contrast(color(front), seen).toFixed(2)}`); }
+  }
+});

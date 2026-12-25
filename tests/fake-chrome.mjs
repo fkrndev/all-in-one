@@ -1,5 +1,5 @@
 // A stand-in for Chrome during dictation: opens no microphone and does not contact Google. Used through `AIO_CHROME`.
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 
 const url = process.argv.at(-1), log = process.env.FAKE_CHROME_LOG, note = (x) => log && appendFileSync(log, `${x}\n`);
 const say = (message) => fetch(`${url}say`, { method: 'POST', body: JSON.stringify(message) }), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -13,6 +13,8 @@ try {
     for (;;) if (await (await fetch(`${url}stop`)).text() === 'stop') break;
     await say({ who: 'others', line: 'Thank you.' }); await say({ ended: true }); note('finished'); process.exit();
   }
+  // What Chrome says while Windows keeps the microphone to itself.
+  if (process.env.AIO_MICROPHONE && readFileSync(process.env.AIO_MICROPHONE, 'utf8').startsWith('Deny')) { await say({ error: 'not-allowed' }); await say({ ended: true }); note('left'); process.exit(); }
   await say({ listening: true });
   await say({ text: '', interim: 'please per' });
   await say({ text: 'please fix', interim: 'the log' });

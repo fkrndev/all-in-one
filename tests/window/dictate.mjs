@@ -1,10 +1,12 @@
 // The dictation button. Uses a stand-in for Chrome by default. For the real Chrome and Google without a microphone:
 //   REAL_CHROME=1 AIO_CHROME_ARGS="--use-fake-device-for-media-stream|--use-file-for-fake-audio-capture=suara.wav" node tests/window/run.mjs dictate
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { start } from './lib.mjs';
 
 const real = Boolean(process.env.REAL_CHROME), notes = `${process.argv[3]}\\chrome.log`;
 process.env.FAKE_CHROME_LOG = notes;
+const allowed = `${process.argv[3]}\\microphone.txt`;
+if (!real) { process.env.AIO_MICROPHONE = allowed; writeFileSync(allowed, 'Allow'); }
 rmSync(notes, { force: true });
 const h = await start('test u'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ok = (name, yes) => { if (!yes) throw new Error(`FAILED: ${name}`); console.log('OK  ', name); };
@@ -27,5 +29,7 @@ await h.run(async () => {
   await js(`(()=>{const i=${id('input')};i.value='';i.dispatchEvent(new Event('input'))})()`); await click('#dictate'); await until('on again', `${state} === 'on' && ${value} !== ''`); await js(`${id('send')}.click()`); await until('the send button ends dictation first', `${state} === 'off' && ${users} === 0`); await key('Enter'); await until('and then it is sent', `${idle} && ${users} === 1 && ${h.text}.includes('please fix the login')`);
   await click('#more'); await h.item('Settings'); await js(`(()=>{const s=document.querySelector('.settings select');s.value='en-US';s.onchange()})()`); await click('#new'); await until('new session', `!document.querySelector('.settings') && ${id('title')}.textContent === 'New session' && ${id('scroll')}.contains(document.querySelector('.log')) && ${users} === 0 && !${id('dictate')}.disabled && !!document.querySelector('#options .model')`);
   await click('#dictate'); await until('is on', `${state} === 'on'`); ok('the language follows Settings', /start id-ID true/.test(readFileSync(notes, 'utf8')) && /start en-US true/.test(readFileSync(notes, 'utf8')));
+  const banner = `document.getElementById('banner')`; await click('#dictate'); await until('off again', `${state} === 'off'`); writeFileSync(allowed, 'Deny'); await click('#dictate'); await until('Windows blocks it, with a way out', `${state} === 'off' && !${banner}.hidden && /Windows does not let desktop apps[^]*Open microphone settings/.test(${banner}.innerText)`); await h.shot('microphone');
+  await js(`[...${banner}.querySelectorAll('button')].find((b) => /Open/.test(b.textContent)).click()`); await until('says which switch', `/Let desktop apps access your microphone/.test(${banner}.innerText)`); ok('the page was opened', readFileSync(allowed, 'utf8') === 'Deny, opened'); await sleep(1500); ok('waits for the user', await js(`${state} === 'off'`)); writeFileSync(allowed, 'Allow'); await until('starts by itself once it is allowed', `${state} === 'on' && ${banner}.hidden`);
   await js(`(${h.mine}).querySelector('.open').click()`); await until('switching sessions turns the microphone off', `${state} === 'off'`); ok('Chrome is closed every time', readFileSync(notes, 'utf8').match(/start/g).length === readFileSync(notes, 'utf8').match(/finished|left/g).length);
 });

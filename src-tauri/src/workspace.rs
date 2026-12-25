@@ -88,7 +88,7 @@ pub async fn rename_entry(path: PathBuf, name: String) -> Result<PathBuf, String
     std::fs::rename(&path, &next).map(|()| next).map_err(|e| e.to_string())
 }
 
-async fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub async fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let place = Place::of(dir);
     if place.remote() {
         let output = place.run(dir, &[&["git"][..], args].concat(), &[("GIT_OPTIONAL_LOCKS", "0")], &[], 60).await?;

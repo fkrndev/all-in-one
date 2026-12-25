@@ -22,6 +22,7 @@ import { messages, quoted } from './messages.js';
 import { searchDialog, turnOf } from './search.js';
 import { waker, TOOLS as WAKE_TOOLS } from './wake.js';
 import { monitors } from './monitor.js';
+import { environment as envCards, TOOLS as ENV_TOOLS } from './env.js';
 import { workflows } from './workflow.js';
 import { language as speaker, TOOLS as LANGUAGE_TOOLS } from './language.js';
 import { queueView, showQueue } from './queue.js';
@@ -31,7 +32,7 @@ import { page } from './pages.js';
 import { rulesPage } from './rules.js';
 import { terminals } from './terminal.js';
 import { sidePanel } from './side.js';
-import { mapped as withLocalPaths, pickPlace, placeKey, placeOf, remedy } from './place.js';
+import { mapped as withLocalPaths, outward, pickPlace, placeKey, placeOf, remedy } from './place.js';
 import { taskView } from './taskview.js';
 import { track, end, report, describe, resume, wakesItself } from './tasks.js';
 import { category } from './summary.js';
@@ -42,6 +43,7 @@ import { agents, agentOf, agentsOf, otherThan, outOfQuota } from './agents.js';
 import { contextOf, sessionOf, limitsOf, freshen, resetText, limitText, connectorsOf, accountOf } from './claude.js';
 import { alarm, asksUser } from './alarm.js';
 import { dictation, LANGUAGES } from './dictation.js';
+import { backdrop } from './backdrop.js';
 import { callView } from './call.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
@@ -92,7 +94,7 @@ function setLimits(s, next) {
   refresh();
 }
 let focused = true;
-const talk = chat({ openSession: (mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark || x.id === mark); if (s) select(s); else guard(() => { throw 'That session is no longer here.'; }); }, scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
+const talk = chat({ readImage(path) { const home = current?.cwd ?? folder(), full = outward(home, path); return invoke('read_image', { path: /^([a-z]:|[\\/])/i.test(full) ? full : `${home}\\${full.replaceAll('/', '\\')}` }); }, openSession: (mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark || x.id === mark); if (s) select(s); else guard(() => { throw 'That session is no longer here.'; }); }, scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
 // When All in One Code is open but untouched for this long, the user counts as away.
 const AWAY = 60_000;
@@ -111,7 +113,7 @@ const box = composer({
   changed: refreshSend, failed: (message) => guard(() => { throw message; }),
 });
 const mic = dictation({
-  button: $('dictate'), input, updated: () => box.update(), language, failed: (message) => guard(() => { throw message; }),
+  button: $('dictate'), input, updated: () => box.update(), language, failed: (message) => guard(() => { throw message; }, () => mic.toggle()), blocked: openMicrophone,
   async agreed() {
     if (store.get('dictation-agreed', false)) return true;
     const yes = await confirmAction('Turn on dictation?', 'Google Chrome listens in the background and sends your voice to Google, which returns the text. The microphone is only on while the button is red, and it turns off after 30 seconds of silence.', 'Turn on', false);
@@ -852,12 +854,13 @@ function setTheme(value, look = store.get('look', 'blue')) {
   shells.recolor();
 }
 setTheme(store.get('theme', 'system'));
+const picture = backdrop({ store, guard });
 
 function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), updates,
-    theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
+    theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), backdrop: () => picture.page(), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
     operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, resumes, setResumes: (on) => store.set('resume', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
@@ -933,6 +936,26 @@ async function confirmRemove(s) {
 }
 
 /** Runs an action; a failure appears above the conversation. */
+/** Windows does not allow the microphone. Only the user can change that, so this opens the right page and goes on by itself afterwards. */
+async function openMicrophone() {
+  if (!await invoke('microphone_blocked')) return false;
+  let looking = null;
+  const stop = () => { clearInterval(looking); banner.hidden = true; }, note = el('span', { textContent: 'Windows does not let desktop apps use the microphone.' });
+  banner.replaceChildren(note, el('span', { className: 'space' }), el('button', { textContent: 'Open microphone settings', onclick: () => {
+    invoke('open_microphone_settings').catch((e) => { note.textContent = String(e); });
+    note.textContent = 'Turn on “Microphone access” and “Let desktop apps access your microphone”. Dictation then starts by itself.';
+    clearInterval(looking);
+    const since = Date.now();
+    looking = setInterval(async () => {
+      if (banner.firstChild !== note || Date.now() - since > 300_000) return clearInterval(looking);
+      if (await invoke('microphone_blocked')) return;
+      stop();
+      if (!mic.active()) mic.toggle();
+    }, 1000);
+  } }), el('button', { textContent: 'Dismiss', onclick: stop }));
+  banner.hidden = false;
+  return true;
+}
 async function guard(action, retry) {
   try {
     await action();
@@ -1364,6 +1387,10 @@ const awake = {
   },
   stop(s) { wake.stop(s); monitor.stop(s); workflow.stop(s); },
 };
+const secrets = envCards({
+  invoke, guard, nudge, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, nameOf: (s) => agentOf(s).name, card: (s, parts) => talk.secrets(s, parts),
+  notify: (s, what) => bell.needsUser(s, `${agentOf(s).name} needs something from you`, what), answered: (s) => bell.answered(s), saved: () => { changes.soon(); dock.reload(); },
+});
 const speaks = speaker({
   invoke, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
   async allow(s, { server, language: name, path }) {
@@ -1985,7 +2012,7 @@ await listen('permission', ({ payload: { id, params } }) => {
   }
   // The title usually came with the step, not with the request for permission.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
-  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], wake: WAKE_TOOLS, language: LANGUAGE_TOOLS, claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
+  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], wake: WAKE_TOOLS, language: LANGUAGE_TOOLS, forms: ENV_TOOLS, claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
   const main = front(s);
   if (s.helperOf) (s.asking ??= new Set()).add(id);
   talk.ask(main, id, params, (...answer) => { s.asking?.delete(id); return reply(...answer); }, s.helperOf && !agentOf(s).editsCommands ? null : (text) => runEdited(s, text), s);
@@ -2063,7 +2090,7 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
 
-await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk, wake: awake, language: speaks }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
+await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk, wake: awake, language: speaks, forms: secrets }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('dev-server', ({ payload }) => browser.heardServer(payload));
 await listen('code-map', ({ payload }) => mapped(payload));
 
@@ -2088,6 +2115,31 @@ function toggleSidebar(hidden = !document.body.classList.contains('no-sidebar'))
   document.body.classList.toggle('no-sidebar', hidden);
   store.set('no-sidebar', hidden);
 }
+
+/** The sidebar's edge can be dragged, moved with the arrow keys, and put back with a double click. */
+const edge = el('div', { id: 'sidebar-grip', role: 'separator', ariaOrientation: 'vertical', ariaLabel: 'Width of the sidebar', title: 'Drag to change the width. Double-click for the usual width', tabIndex: 0 });
+function sidebarWidth(wide) {
+  const next = Math.round(Math.max(190, Math.min(wide, 640, innerWidth * 0.5)));
+  document.body.style.setProperty('--sidebar', `${next}px`);
+  edge.ariaValueNow = String(next);
+  return next;
+}
+const usualWidth = 248;
+let sidebarWide = store.get('sidebar', usualWidth);
+sidebarWidth(sidebarWide);
+document.querySelector('aside').append(edge);
+edge.onpointerdown = (e) => {
+  if (e.button) return;
+  e.preventDefault();
+  edge.setPointerCapture(e.pointerId);
+  const from = e.clientX - edge.parentNode.offsetWidth;
+  edge.classList.add('on'); document.body.classList.add('widening');
+  edge.onpointermove = (m) => { sidebarWide = sidebarWidth(m.clientX - from); };
+  edge.onlostpointercapture = () => { edge.onpointermove = null; edge.classList.remove('on'); document.body.classList.remove('widening'); store.set('sidebar', sidebarWide); };
+};
+edge.ondblclick = () => { sidebarWide = sidebarWidth(usualWidth); store.set('sidebar', sidebarWide); };
+edge.onkeydown = (e) => { const by = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (!by) return; e.preventDefault(); sidebarWide = sidebarWidth(sidebarWide + by); store.set('sidebar', sidebarWide); };
+addEventListener('resize', () => sidebarWidth(sidebarWide));
 
 let zoom = store.get('zoom', 0.8);
 function setZoom(value) {
@@ -2177,6 +2229,7 @@ $('attach').onclick = () => menu($('attach'), [
   { label: 'Add files or photos', icon: 'plus', run: async () => box.addPaths(await invoke('pick_files')) },
   { label: 'Mention a file', icon: 'note', run: () => box.start('@') },
   { label: 'Commands and skills', icon: 'skill', run: () => box.start('/') },
+  { label: 'Add to .env', icon: 'lock', detail: 'Keys and passwords, saved in this project without going through the chat', run: () => secrets.add(folder()) },
   { label: 'Write down a call', icon: 'mic', detail: 'Google Meet, Zoom, or anything this computer plays', run: () => { dock.open('call'); if (!callPage.on()) callPage.start(); } }]);
 $('calling').onclick = () => dock.open('call');
 $('composer').onsubmit = (e) => { e.preventDefault(); if (stops()) stop(current); else submit(); };

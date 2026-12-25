@@ -1,5 +1,6 @@
 // Draws the conversation of one session. All functions take the session `s`, with `s.log` as its container.
 import { el, markdown, markdownInto, diffView } from './render.js';
+import { addressOf, picturesOf, thumbnails, view } from './viewer.js';
 import { icon } from './icons.js';
 import { langOf, tokens, paint, MAX } from './highlight.js';
 import { menu, clipboard } from './ui.js';
@@ -14,7 +15,8 @@ const DONE = new Set(['completed', 'failed', 'stopped']);
 const plain = (text) => text.replace(/\s+/g, ' ').trim();
 
 /** `scroller(s)`: the scrolling element where this session is visible, or `null`. `expanded()`: steps start unfolded. */
-export function chat({ openSession = () => {}, scroller, expanded = () => false, watched, answered, fork, revert, restore }) {
+export function chat({ openSession = () => {}, scroller, expanded = () => false, watched, answered, fork, revert, restore, readImage = async () => { throw 'none'; } }) {
+  const thumbs = thumbnails(readImage);
   function reset(s) {
     s.log ??= el('div', { className: 'log' });
     Object.assign(s, { block: null, group: null, plan: null, status: null, tools: new Map(), asks: new Map(), marker: null, said: new WeakMap() });
@@ -59,6 +61,16 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     add(s, card);
   }
 
+  /** Asks for environment variables. The button opens the form; afterwards the card says what became of it. */
+  function secrets(s, { title, detail, file, sign: kind, add: fill, skip }) {
+    split(s);
+    const sign = el('span', { className: 'env-sign' }, icon(kind)), what = el('small', { textContent: detail }), buttons = el('div', { className: 'buttons' }, el('button', { type: 'button', textContent: 'Not now', onclick: skip }), el('button', { type: 'button', className: 'primary', textContent: kind === 'lock' ? 'Add' : 'Fill in', title: kind === 'lock' ? `Fill in and save in ${file}` : 'Open the form', onclick: fill }));
+    const card = el('div', { className: 'ask idea env-card', role: 'group', ariaLabel: title }, sign, el('div', {}, el('strong', { textContent: title }), what), buttons);
+    const over = (text, good) => edit(s, () => { card.classList.add(good ? 'saved' : 'skipped'); sign.replaceChildren(icon(good ? 'check' : kind)); what.textContent = text; buttons.remove(); });
+    add(s, card);
+    return { done: (text) => over(text, true), gone: (text) => over(text, false) };
+  }
+
   /** A message from another session: the title it came from on top, and the content without the sentence meant for the agent. */
   function relayed(body, text) {
     const from = unrelay(text), bubble = body.parentNode;
@@ -76,7 +88,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
 
   // ---- Messages ----
 
-  const picture = (image) => el('img', { src: `data:${image.mimeType};base64,${image.data}`, alt: 'Attached image' });
+  const picture = (image) => el('img', { src: addressOf(image), alt: 'Attached image', className: 'enlarge', title: 'Show larger', onclick: () => view([{ address: () => addressOf(image), name: '' }]) });
 
   /** Puts the fork and revert buttons on messages the agent knows as steps. */
   function mark(s) {
@@ -159,9 +171,9 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
 
   function group(s) {
     if (s.group) return s.group;
-    const g = { tools: [], label: el('span'), numbers: el('span', { className: 'numbers' }), body: el('div', { className: 'steps' }) };
+    const g = { tools: [], label: el('span'), numbers: el('span', { className: 'numbers' }), pictures: el('span', { className: 'thumbs' }), body: el('div', { className: 'steps' }) };
     s.group = g;
-    add(s, el('details', { className: 'group', open: expanded() }, el('summary', {}, g.label, g.numbers, icon('right')), g.body));
+    add(s, el('details', { className: 'group', open: expanded() }, el('summary', {}, g.label, g.numbers, icon('right'), g.pictures), g.body));
     return g;
   }
 
@@ -175,11 +187,17 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
       ...(failed ? [el('span', { className: 'minus', textContent: failed === data.length ? 'Failed' : `${failed} failed` })] : []));
   }
 
+  /** The first pictures of all steps, on the row that stands for them. */
+  function collect(g) {
+    const all = g.tools.flatMap((t) => [...t.pictures.querySelectorAll('.thumb')]).filter((b) => !b.hidden), most = 3;
+    g.pictures.replaceChildren(...all.slice(0, most).map((b, i) => { const small = b.cloneNode(true); small.onclick = (e) => { e.preventDefault(); e.stopPropagation(); view(all.map((x) => x.picture), i); }; return small; }), ...(all.length > most ? [el('small', { textContent: `+${all.length - most}` })] : []));
+  }
+
   function tool(s, update) {
     let t = s.tools.get(update.toolCallId);
     if (!t) {
       const g = group(s);
-      t = { data: {}, group: g, node: el('details'), summary: el('summary'), body: el('div', { className: 'body' }) };
+      t = { data: {}, group: g, node: el('details'), summary: el('summary'), pictures: el('span', { className: 'thumbs' }), body: el('div', { className: 'body' }) };
       t.node.append(t.summary, t.body);
       g.tools.push(t);
       s.tools.set(update.toolCallId, t);
@@ -194,7 +212,8 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
       const n = counts([t.data]), command = category(t.data) === 'ran';
       t.summary.replaceChildren(el('span', { className: 'what' }, text, ...(detail ? [' ', el(command ? 'code' : 'b', { textContent: detail })] : [])),
         ...(n.added ? [el('span', { className: 'plus', textContent: `+${n.added}` })] : []), ...(n.removed ? [el('span', { className: 'minus', textContent: `-${n.removed}` })] : []),
-        ...(t.data.status === 'failed' ? [el('span', { className: 'minus', textContent: 'Failed' })] : []), icon('right'));
+        ...(t.data.status === 'failed' ? [el('span', { className: 'minus', textContent: 'Failed' })] : []), icon('right'), t.pictures);
+      thumbs(t.pictures, picturesOf(t.data), () => collect(t.group));
       if (update.content) t.output = update.content.flatMap(content);
       const line = command && t.data.rawInput?.command;
       if (update.content || line !== t.line) { t.line = line; t.body.replaceChildren(...(line ? [shell(line)] : []), ...(t.output ?? [])); }
@@ -302,5 +321,5 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     s.block = null;
   }
 
-  return { reset, add, after, suggest, suggestion, note, offer, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
+  return { reset, add, after, suggest, suggestion, secrets, note, offer, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
 }

@@ -124,6 +124,12 @@ async function turn(id, whole) {
     update(id, { sessionUpdate: 'tool_call_update', toolCallId, title: `Called ${name} from code-map`, status: outcome.optionId === 'allow_once' ? 'completed' : 'failed' });
   }
   if (text.includes('AUTH')) send({ method: '_cognition.ai/mcp/authorizationRequired', params: { serverName: 'example_server', authorizationUrl: 'https://example.com' } });
+  // Reads a picture file, and looks at one that comes with the result.
+  if (text.includes('PICTURE')) {
+    await tool(randomUUID(), { title: 'Read shot.png', kind: 'read', locations: [{ path: `${s.cwd}\\shot.png` }] });
+    await tool(randomUUID(), { title: 'Calling screenshot from preview', kind: 'other', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: readFileSync(`${s.cwd}\\shot.png`).toString('base64') } }] });
+    await tool(randomUUID(), { title: 'Read gone.png', kind: 'read', locations: [{ path: `${s.cwd}\\gone.png` }] });
+  }
   if (text.includes('MANY')) for (let i = 1; i <= 7; i++) await tool(randomUUID(), { title: 'Write file', kind: 'edit', content: diff(at(`file${i}.${i % 2 ? 'py' : 'md'}`), undefined, 'x\n') });
   // The messages follow recordings of Devin 3000.17.16. sh1 ends by itself, sh2 runs until it is stopped, sh3 cannot be stopped.
   const again = text.includes('LOOP') || text.includes('Command: loop');

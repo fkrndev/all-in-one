@@ -6,7 +6,7 @@ export const LANGUAGES = [['id-ID', 'Bahasa Indonesia'], ['en-US', 'English (US)
 const PROBLEMS = {
   start: 'Dictation could not start. Check that Google Chrome opens normally, then try again.',
   'audio-capture': 'No microphone was found. Connect one, then try again.',
-  'not-allowed': 'Windows is blocking the microphone. Allow it for desktop apps in Settings > Privacy & security > Microphone.',
+  'not-allowed': 'Google Chrome could not use the microphone, although Windows allows it. Close other programs that use it, then try again.',
   'service-not-allowed': 'Chrome does not allow speech recognition on this computer.',
   network: 'Speech recognition needs the internet, and Google could not be reached.',
   'language-not-supported': 'Google does not support this language. Choose another one in Settings.',
@@ -19,7 +19,8 @@ export function place(before, spoken, after) {
   return { value: start + (after && !/^\s/.test(after) ? ' ' : '') + after, caret: start.length };
 }
 
-export function dictation({ button, input, updated, language, agreed, failed }) {
+/** `blocked()`: Windows itself does not allow the microphone, which has its own way out. */
+export function dictation({ button, input, updated, language, agreed, failed, blocked }) {
   let state = 'off', turn = 0, around = ['', ''];
 
   function show(next) {
@@ -49,7 +50,7 @@ export function dictation({ button, input, updated, language, agreed, failed }) 
       if (mine !== turn) return;
       if (m.listening && state === 'starting') show('on');
       if (m.text !== undefined) write([m.text, m.interim].filter(Boolean).join(' '));
-      if (m.error) failed(PROBLEMS[m.error] ?? `Dictation stopped: ${m.error}`);
+      if (m.error) (m.error === 'not-allowed' ? blocked() : Promise.resolve(false)).catch(() => false).then((handled) => { if (!handled) failed(PROBLEMS[m.error] ?? `Dictation stopped: ${m.error}`); });
       if (m.ended) { show('off'); input.focus(); }
     };
     try { await invoke('start_dictation', { lang: language(), output }); } catch (error) { if (mine === turn) show('off'); failed(String(error)); }
