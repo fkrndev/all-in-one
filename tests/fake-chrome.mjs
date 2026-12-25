@@ -18,10 +18,14 @@ try {
   await say({ listening: true });
   await say({ text: '', interim: 'please per' });
   await say({ text: 'please fix', interim: 'the log' });
+  // A voice that rises and falls.
+  let speaking = true;
+  (async () => { for (let i = 0; speaking; i++) { await say({ level: 0.06 + 0.055 * Math.sin(i / 2.3) * Math.cos(i / 5) }).catch(() => {}); await sleep(100); } })();
   for (;;) {
     const answer = await (await fetch(`${url}stop`)).text();
     if (answer === 'stop') break;
   }
+  speaking = false;
   await sleep(200);
   await say({ text: 'please fix the login', interim: '' });
   await say({ ended: true });

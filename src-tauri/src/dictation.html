@@ -8,7 +8,26 @@ const QUIET = 30000; // Stops by itself when nobody has spoken for this long.
 const join = (a, b) => [a.trim(), b.trim()].filter(Boolean).join(' ');
 let sending = Promise.resolve();
 const say = (message) => (sending = sending.then(() => fetch('say', { method: 'POST', body: JSON.stringify(message) })).catch(gone));
-let done = '', last = ['', ''], stopping = false, over = false, heard = Date.now(), quickEnds = 0, problem = null, mic;
+let done = '', last = ['', ''], stopping = false, over = false, heard = Date.now(), quickEnds = 0, problem = null, mic, measuring;
+
+/** How loud it is, ten times a second, for the wave in the app. It only listens along, so the sound stays as it is. Without it, dictation still works. */
+async function measure() {
+  const sound = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }), context = new AudioContext(), meter = context.createAnalyser();
+  meter.fftSize = 2048;
+  context.createMediaStreamSource(sound).connect(meter);
+  const wave = new Float32Array(meter.fftSize);
+  let busy = false;
+  const timer = setInterval(async () => {
+    if (over || stopping) { clearInterval(timer); sound.getTracks().forEach((track) => track.stop()); return context.close(); }
+    if (busy) return;
+    meter.getFloatTimeDomainData(wave);
+    const level = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length);
+    busy = true;
+    // Not in line with the text, which must not wait for this.
+    await fetch('say', { method: 'POST', body: JSON.stringify({ level: Number(level.toFixed(4)) }) }).catch(() => {});
+    busy = false;
+  }, 100);
+}
 
 function gone() { over = true; mic?.abort(); window.close(); }
 
@@ -16,7 +35,7 @@ function listen() {
   const began = Date.now();
   mic = new (window.SpeechRecognition ?? window.webkitSpeechRecognition)();
   Object.assign(mic, { lang: '{{lang}}', continuous: true, interimResults: true });
-  mic.onaudiostart = () => say({ listening: true });
+  mic.onaudiostart = () => { say({ listening: true }); measuring ??= measure().catch(() => {}); };
   mic.onresult = (e) => {
     heard = Date.now();
     const pick = (sure) => [...e.results].filter((x) => x.isFinal === sure).map((x) => x[0].transcript).join('');

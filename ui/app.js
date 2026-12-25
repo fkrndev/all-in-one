@@ -113,10 +113,10 @@ const box = composer({
   changed: refreshSend, failed: (message) => guard(() => { throw message; }),
 });
 const mic = dictation({
-  button: $('dictate'), input, updated: () => box.update(), language, failed: (message) => guard(() => { throw message; }, () => mic.toggle()), blocked: openMicrophone,
+  button: $('dictate'), box: $('box'), canvas: $('wave'), input, updated: () => box.update(), language, failed: (message) => guard(() => { throw message; }, () => mic.toggle()), blocked: openMicrophone,
   async agreed() {
     if (store.get('dictation-agreed', false)) return true;
-    const yes = await confirmAction('Turn on dictation?', 'Google Chrome listens in the background and sends your voice to Google, which returns the text. The microphone is only on while the button is red, and it turns off after 30 seconds of silence.', 'Turn on', false);
+    const yes = await confirmAction('Turn on dictation?', 'Google Chrome listens in the background and sends your voice to Google, which returns the text. The microphone is only on while you see the sound wave, and it turns off after 30 seconds of silence.', 'Turn on', false);
     if (yes) store.set('dictation-agreed', true);
     return Boolean(yes);
   },
@@ -1275,8 +1275,8 @@ function showMovement() { document.body.classList.toggle('still', !store.get('mo
 let eager = false;
 async function submit(queue = false) {
   let s = current;
-  // The sentence is not finished: the send button ends dictation first, so the result can be checked.
-  if (mic.active()) return mic.stop();
+  // The last words are still on their way, so it is sent once they are there. The stop button only ends dictation, to check the text first.
+  if (mic.active()) return mic.stop(() => submit(queue));
   // Enter was pressed while the session was still being prepared: sent as soon as it is ready.
   if (!s && !box.isEmpty()) { if (starting) { eager = true; refresh(); } return; }
   if (!s || box.isEmpty() || s.reading) return;

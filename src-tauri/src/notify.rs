@@ -42,10 +42,17 @@ pub fn notify(window: WebviewWindow, session: String, title: String, body: Strin
     if toast { show(window.app_handle(), session, &title, &body, urgent) } else { Ok(()) }
 }
 
-/// Stops the flashing once the user is back.
-#[tauri::command]
+/// Stops the flashing and takes the notifications away, once the user is back or nothing is waiting anymore.
+#[tauri::command(async)]
 pub fn calm(window: WebviewWindow) {
     let _ = window.request_user_attention(None);
+    #[cfg(windows)]
+    {
+        use windows::UI::Notifications::ToastNotificationManager;
+        let id = windows::core::HSTRING::from(&window.app_handle().config().identifier);
+        // This fails when there never was one, which is fine.
+        let _ = ToastNotificationManager::History().and_then(|all| all.ClearWithId(&id));
+    }
 }
 
 fn open_session(app: &AppHandle, session: &str) {
@@ -59,15 +66,15 @@ fn open_session(app: &AppHandle, session: &str) {
 
 #[cfg(windows)]
 fn show(app: &AppHandle, session: String, title: &str, body: &str, urgent: bool) -> Result<(), String> {
-    use tauri_winrt_notification::{Scenario, Toast};
+    use tauri_winrt_notification::{Duration, Toast};
     let id = register(app).map_err(|e| format!("Could not register notifications: {e}"))?;
     let app = app.clone();
     let toast = Toast::new(&id).title(title).text1(body).sound(None).on_activated(move |_| {
         open_session(&app, &session);
         Ok(())
     });
-    // The reminder scenario stays on the screen until it is closed, but Windows requires a button for that.
-    let toast = if urgent { toast.scenario(Scenario::Reminder).add_button("Open All in One Code", "open") } else { toast };
+    // Both close by themselves: after about 25 seconds when the agent needs the user, otherwise after about 5.
+    let toast = if urgent { toast.duration(Duration::Long).add_button("Open All in One Code", "open") } else { toast };
     toast.show().map_err(|e| format!("Could not show a notification: {e}"))
 }
 

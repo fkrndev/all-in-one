@@ -168,7 +168,8 @@ These pages change the agents' own settings files, so the settings also apply ou
 
 ## Dictation and call transcripts
 
-The microphone button (or `Ctrl+M`) turns speech into text that you can correct before sending. **+ → Write down a call** does the same for Google Meet,
+The microphone button (or `Ctrl+M`) turns speech into text, with a wave that follows your voice. The square (or `Esc`)
+stops so that you can correct the text first; the send button sends it with the last words. **+ → Write down a call** does the same for Google Meet,
 Zoom, or anything else that plays on your computer, and keeps what you say apart from what the others say.
 
 Both use the [Web Speech API](https://developer.mozilla.org/docs/Web/API/Web_Speech_API) of the Google Chrome you have installed, running without

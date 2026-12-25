@@ -10,7 +10,7 @@ export function asksUser(text) {
 }
 
 export function alarm({ setting, failed, present }) {
-  let sound = null, playing = null, ringing = false;
+  let sound = null, playing = null, ringing = false, shown = false;
   // Sessions still waiting for the user; the alarm rings while this list is not empty and nobody looks at All in One Code.
   const waiting = new Set();
 
@@ -36,7 +36,15 @@ export function alarm({ setting, failed, present }) {
     playing = null;
   }
 
+  /** Takes the notifications off the screen and out of the notification center. */
+  function clear() {
+    if (!shown) return;
+    shown = false;
+    invoke('calm');
+  }
+
   function send(s, title, body, urgent) {
+    shown = true;
     invoke('notify', { session: s.id, title, body: body.slice(0, 200), urgent, toast: setting('toast') }).catch(failed);
   }
 
@@ -58,13 +66,12 @@ export function alarm({ setting, failed, present }) {
       if (!ringing) ring('done');
       if (!present()) send(s, title, body, false);
     },
-    answered(s) { waiting.delete(s); if (!waiting.size) quiet(); },
+    answered(s) { if (waiting.delete(s) && !waiting.size) { quiet(); clear(); } },
     /** The user is back in All in One Code. */
     back() {
-      if (!waiting.size) return;
+      clear();
       waiting.clear();
       quiet();
-      invoke('calm');
     },
     ring() { if (ringing) ring('urgent'); },
     preview: sing,

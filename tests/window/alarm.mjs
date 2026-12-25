@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { rmSync } from 'node:fs'; import { start } from './lib.mjs';
 rmSync(process.env.FAKE_DEVIN_STATE, { force: true });
 const h = await start('test n'), { until, js, id, key, type, idle } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -11,6 +12,9 @@ await h.run(async () => {
   await js(`(() => { window.touched = 0; addEventListener('pointermove', (e) => { if (e.isTrusted && (e.movementX || e.movementY)) window.touched++; }, true); addEventListener('pointerdown', (e) => { if (e.isTrusted) window.touched++; }, true); const w = window.__TAURI__.window.getCurrentWindow(); window.opened = 0; window.__TAURI__.event.listen('tauri://focus', async () => { if (await w.isFocused() && !await w.isMinimized()) window.opened++; }); })()`);
   await js(`window.__TAURI__.window.getCurrentWindow().hide().then(() => { window.fokusTes = false; })`); await sleep(800);
   await away(true); await send('hello'); await until('turn finished', `${idle} && /hello/.test(${h.text})`); await sleep(300); await ok('task done: rings once', await beeps() === 1, await beeps()); await sleep(4500); await ok('does not repeat', await beeps() === 1);
+  // The notification really is there, and gone once the user is back.
+  const shown = () => Number(execSync(`powershell -NoProfile -Command "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; @([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('local.duet.app')).Count"`, { windowsHide: true }).toString());
+  const there = shown(); await ok('a notification is there', there >= 1, there); await away(false); await sleep(700); const rest = shown(); await ok('gone once the user is back', rest === 0, rest); await away(true);
   await js(`localStorage.setItem('notify-toast', 'false')`);
   await send('WORK'); await until('permission card', `!!document.querySelector('.ask .primary')`); await sleep(11000); let n = await beeps(); await ok('needs permission: rings repeatedly like an alarm', n >= 3, n); const muted = await js('window.muted');
   await js(`window.__TAURI__.event.emit('tauri://focus')`); await js(`window.dispatchEvent(new PointerEvent('pointermove'))`); n = await beeps(); await sleep(9500); await ok('a false focus signal does not stop the alarm', await beeps() > n);
