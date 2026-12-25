@@ -101,7 +101,10 @@ a window, with its own profile. Sites other than `localhost` need your approval,
   on its own. Devin gets tools for it from the app: one to be woken when a command or subagent ends, and one to be woken after some time. Each time
   uses one turn. After 10 such turns without a message from you, or after Stop, Devin waits for you.
 - You can type and press Enter while an agent is still starting. The message is sent as soon as the agent is ready.
-- Drag sessions in the sidebar to put them in your own order. New ones still appear on top.
+- **Active** at the top of the sidebar collects the sessions that work, need you, or were used in the last 24 hours, from every folder and both agents.
+  "⋯" → **Remove from Active** takes one out until you use it again; the button next to the agent filter turns the section off.
+- Drag sessions in the sidebar to put them in your own order. New ones still appear on top. Escape puts a dragged one back.
+- Settings has 11 color themes, each with a light and a dark version.
 - When an answer is cut off at the model's output limit, the agent is told to go on from there. After three times in a row it stops and tells you, because it may be
   going around in circles.
 - **Scheduled** sends a saved message to an agent once, hourly, daily, on weekdays, weekly, or when you press **Run now**. You can also ask for it in
@@ -198,7 +201,7 @@ cargo tauri build --no-bundle
 ```
 
 All in One Code runs the original CLIs installed on your computer and uses their own sign-in. The **Sign in** button only runs the official
-sign-in command in the terminal panel; this app does not read or store any credentials. Settings shows the version of each CLI and can run its official update.
+sign-in command in the terminal panel; this app does not read or store any credentials. Settings shows the version of each CLI and can run its official update in the background, without a terminal.
 Set `AIO_DEVIN` and `AIO_CLAUDE` if a CLI is installed somewhere else. Dictation needs [Google Chrome](https://www.google.com/chrome/).
 
 This project is not affiliated with Cognition or Anthropic.

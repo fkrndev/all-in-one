@@ -1,5 +1,6 @@
-:root {
-  color-scheme: light dark;
+:root { color-scheme: light dark; font: 14px/20px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+/* Blue, the default. The other color themes are in themes.css; a page part can show one with `data-look`. */
+:root, [data-look] {
   --side: light-dark(#f3f5f9, #101218); --bg: light-dark(#fcfdff, #15171e); --line: light-dark(#e4e8ef, #262a36);
   --active: light-dark(#dde5f1, #2d3344); --hover: light-dark(#eaeff6, #1f232e); --bubble: light-dark(#f0f4fa, #1c202b);
   --field: light-dark(#ffffff, #1c202b); --edge: light-dark(#d3dae6, #343b4c); --raised: light-dark(#ffffff, #1e222d);
@@ -8,7 +9,6 @@
   --blue: light-dark(#2f6fe0, #5b9dff); --spark: light-dark(#2f7fe6, #4f9dfa); --glow: light-dark(#0f56b3, #b4e2ff); --add: light-dark(#e2f6e8, #15301f); --del: light-dark(#fdeae8, #3a1f22);
   --accent: linear-gradient(135deg, #4583f2, #2b5bd7); --shade: light-dark(#1b2a4a14, #00000059); --tint: color-mix(in srgb, var(--blue) 14%, transparent);
   --mono: "Cascadia Code", Consolas, monospace;
-  font: 14px/20px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -214,7 +214,7 @@ section h2, .heading { font-weight: 600; font-size: 12.5px; color: var(--dim); }
 .tab { border-radius: 9px; } .bars i { border-radius: 3px; } ::-webkit-scrollbar-thumb { background: transparent; background-clip: padding-box; } :hover::-webkit-scrollbar-thumb { background-color: var(--edge); } ::selection { background: color-mix(in srgb, var(--blue) 38%, transparent); }
 
 /* Without animations in Windows, decoration stands still. What shows that something is going on keeps moving, unless the user turned that off too. */
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } body.still *, :not(.orbit b, .spark i, .status > span, .plan i, #waking i, .server i, .call-bar i, #calling i, #using i, #dictate) { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } body.still *, :not(.orbit b, .spark i, .status > span, .plan i, #waking i, .updating i, .server i, .call-bar i, #calling i, #using i, #dictate) { animation: none !important; } }
 .file-content.editing { padding: 0; overflow: hidden; } .file-editor { display: flex; flex-direction: column; height: 100%; } .edit-area { flex: 1; min-height: 0; display: flex; }
 .gutter { flex: none; min-width: 50px; overflow: hidden; padding: 8px 10px 0 14px; text-align: right; color: var(--faint); font: 12.5px/18px var(--mono); user-select: none; } .line-numbers { white-space: pre; }
 .edit-stack { position: relative; flex: 1; min-width: 0; display: flex; overflow: hidden; } .code-paint { position: absolute; inset: 0 auto auto 0; min-width: 100%; margin: 0; padding: 8px 14px 24px 2px; border: 0; border-radius: 0; background: none; max-height: none; overflow: visible; font: 12.5px/18px var(--mono); tab-size: 4; white-space: pre; pointer-events: none; } .edit-stack > textarea.code-edit.see-through { color: transparent; caret-color: var(--text); }
@@ -270,12 +270,18 @@ blockquote { margin: 8px 0; padding: 2px 0 2px 12px; border-left: 3px solid var(
 .unseen { position: fixed; left: -9999px; top: 0; width: 800px; }
 .side-about { padding: 0 14px; } .side-about .chip { width: fit-content; } .side-about + .side-form { margin-top: 8px; }
 .message[data-chapter] { align-self: stretch; max-width: none; } .message[data-chapter] .user { max-width: 85%; }
-.waiting .mover { display: grid; place-items: center; padding: 2px 0; margin-left: -6px; background: none; color: var(--dim); cursor: grab; touch-action: none; } .waiting .mover .icon { width: 14px; height: 14px; stroke-width: 2.200; } .waiting.held { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); } .waiting.held .mover { cursor: grabbing; color: var(--blue); }
+.waiting .mover { display: grid; place-items: center; padding: 2px 0; margin-left: -6px; background: none; color: var(--dim); cursor: grab; touch-action: none; } .waiting .mover .icon { width: 14px; height: 14px; stroke-width: 2.200; } .waiting.movable { cursor: grab; } #queue .waiting.held, .queue .waiting.held { border-color: transparent; background: none; } .waiting.held > * { opacity: 0; }
 .search .menu-list h4 { margin: 10px 10px 4px; font-size: 12px; font-weight: 600; color: var(--dim); } .search .found-row { flex-wrap: wrap; row-gap: 2px; } .search .found-row p { flex-basis: 100%; margin: 0; font-size: 12.500px; text-align: left; color: var(--dim); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } .search mark { color: var(--text); background: color-mix(in srgb, var(--blue) 35%, transparent); border-radius: 3px; }
 ::highlight(found) { background: color-mix(in srgb, var(--blue) 45%, transparent); }
 /* Badges line up: the menu button keeps its place while hidden, and the dot comes before the badge. */
 #sessions li > .act { display: grid; visibility: hidden; margin: 0 5px 0 -3px; } #sessions li:is(:hover, :focus-within, .current) > .act { visibility: visible; } #sessions li .who { min-width: 48px; box-sizing: border-box; text-align: center; } #sessions li .dot { margin: 0 8px 0 4px; }
 #sessions li + li { margin-top: 2px; }
 #waking { display: flex; align-items: center; gap: 9px; margin: 0 4px 8px; font-size: 12.500px; color: var(--dim); animation: enter .2s ease-out .35s backwards; } #waking[hidden] { display: none; } #waking.sending { color: var(--text); } #waking small { margin-left: auto; } #waking i { flex: none; width: 11px; height: 11px; border: 2px solid color-mix(in srgb, var(--blue) 25%, transparent); border-top-color: var(--blue); border-radius: 50%; animation: waking .8s linear infinite; } @keyframes waking { to { transform: rotate(1turn); } }
-#sessions li.held { background: color-mix(in srgb, var(--blue) 22%, transparent); box-shadow: 0 6px 18px var(--shade), inset 0 0 0 1px var(--blue); } #sessions:has(li.held) .open { cursor: grabbing; } #sessions .open { touch-action: none; user-select: none; }
+#sessions li.held, #sessions li.held:hover { background: none; box-shadow: none; } #sessions li.held > * { opacity: 0; }
+.item p.good { color: var(--green); } .item p.bad { color: var(--red); } .updating button { display: flex; align-items: center; gap: 7px; } .updating button:disabled { opacity: 1; color: var(--dim); } .updating button i { width: 11px; height: 11px; border: 2px solid color-mix(in srgb, var(--blue) 25%, transparent); border-top-color: var(--blue); border-radius: 50%; animation: waking .8s linear infinite; }
+/* Color themes in Settings: each one is a small picture of itself. */
+.item.looks-item { display: block; } .item > .stepper { flex: none; } .looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; margin-top: 12px; } .look { display: grid; gap: 7px; padding: 6px 6px 8px; border: 1px solid var(--line); border-radius: 11px; text-align: left; background: none; } .look > span { padding: 0 4px; font-size: 12.5px; } .look[aria-checked="true"] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+.look-shot { display: grid; grid-template-columns: 30% 1fr; height: 58px; overflow: hidden; border: 1px solid var(--edge); border-radius: 7px; background: var(--bg); } .look-shot > b { background: var(--side); border-right: 1px solid var(--line); padding: 8px 5px; display: grid; gap: 5px; align-content: start; } .look-shot > b i { height: 4px; border-radius: 2px; background: var(--edge); } .look-shot > b i:first-child { background: var(--blue); } .look-shot > u { display: grid; gap: 6px; align-content: end; padding: 7px; } .look-shot > u i { height: 4px; border-radius: 2px; background: var(--dim); } .look-shot > u i:nth-child(2) { width: 60%; } .look-shot > u i:last-child { height: 11px; width: 34%; border-radius: 4px; background: var(--accent); justify-self: end; }
+/* The card that follows the pointer while a row is dragged. */
+.carried { min-width: 120px; position: fixed; top: 0; left: 0; z-index: 1000; pointer-events: none; padding: 6px 12px; border: 1px solid var(--edge); border-radius: 8px; background: var(--raised); color: var(--text); box-shadow: 0 8px 24px #0005; } .carried span { display: block; overflow: hidden; white-space: nowrap; } .carried.long span { mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); } .carrying, .carrying * { cursor: grabbing !important; } #sessions .open { touch-action: none; user-select: none; }
 #sessions li .who.shared { min-width: 0; padding: 1px 3px; color: var(--dim); background: none; } #sessions .who.shared .icon { margin: 0 0 -2px; }

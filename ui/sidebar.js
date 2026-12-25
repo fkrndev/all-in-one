@@ -5,11 +5,12 @@ import { menu } from './ui.js';
 import { agents, agentOf, agentsOf } from './agents.js';
 import { placeOf } from './place.js';
 import { moved } from './queue.js';
+import { carry } from './carry.js';
 
 const LIMIT = 10;
 export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-const PINNED = '*pinned';
+const PINNED = '*pinned', ACTIVE = '*active', DAY = 86_400_000;
 /** Pins and the archive belong to the conversation, even when its agent changes. */
 export const markOf = (s) => s.link?.id ?? s.id;
 
@@ -19,6 +20,12 @@ export function arranged(list, order = []) {
   return [...list.filter((s) => !known(s)), ...list.filter(known).sort((a, b) => at.get(markOf(a)) - at.get(markOf(b)))];
 }
 
+/** What the user is busy with: it works, wants something, was not looked at yet, or got a message in the last day. `left` holds what they took out, until it is used again. */
+export function isActive(s, state, left = {}, now = Date.now()) {
+  if (state) return true;
+  return Boolean(s.updatedAt) && now - Date.parse(s.updatedAt) < DAY && !(left[markOf(s)] >= s.updatedAt);
+}
+
 export function sidebar({ node, filter, select, beside, create, actions, marked }) {
   const opened = new Set(JSON.parse(localStorage.getItem('opened') ?? '[]')), full = new Set();
   let shown = '', only = localStorage.getItem('only') ?? 'all', last = '';
@@ -26,6 +33,13 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
 
   /** The user's own order per folder: { folder: [conversation, …] }. */
   let orders = JSON.parse(localStorage.getItem('session-order') ?? '{}'), held = null, redrawn = () => {};
+  let left = JSON.parse(localStorage.getItem('active-left') ?? '{}'), collected = localStorage.getItem('active') !== 'off';
+  function leave(s) {
+    // Older ones would have left by themselves.
+    left = { ...Object.fromEntries(Object.entries(left).filter(([, at]) => Date.now() - Date.parse(at) < DAY)), [markOf(s)]: s.updatedAt };
+    localStorage.setItem('active-left', JSON.stringify(left));
+    redrawn();
+  }
   function arrange(next) { orders = next; localStorage.setItem('session-order', JSON.stringify(orders)); redrawn(); }
   function place(g, s, to) {
     const seen = g.list.map(markOf), next = moved(seen, markOf(s), to);
@@ -35,30 +49,21 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
     arrange({ ...orders, [g.key]: g.all.map((id) => (visible.has(id) ? rest.shift() : id)) });
   }
 
-  /** Dragging starts after a few pixels, so a click stays a click. The list may be drawn anew meanwhile, so the drag follows the session. */
+  /** The list may be drawn anew meanwhile, so the drag follows the session. Escape puts it back. */
   function drag(e, key, s) {
     if (e.button || e.ctrlKey) return;
-    const doc = node.ownerDocument, stop = new AbortController(), on = (target, name, run, more) => target.addEventListener(name, run, { signal: stop.signal, ...more }), from = e.clientY;
-    const end = () => {
-      stop.abort();
-      if (held !== s) return;
-      held = null;
-      // The click that follows letting go must not open the session.
-      const block = (c) => { c.stopPropagation(); c.preventDefault(); };
-      doc.addEventListener('click', block, { capture: true, once: true });
-      setTimeout(() => doc.removeEventListener('click', block, { capture: true }));
-      redrawn();
-    };
-    on(doc, 'pointermove', (m) => {
-      if (held !== s) { if (Math.abs(m.clientY - from) < 5) return; held = s; redrawn(); }
-      const rows = [...node.querySelectorAll('li')].filter((li) => li.group?.key === key), group = rows[0]?.group, box = node.getBoundingClientRect();
-      if (!group) return end();
-      if (m.clientY < box.top + 24) node.scrollTop -= 8; else if (m.clientY > box.bottom - 24) node.scrollTop += 8;
-      place(group, s, rows.filter((li) => { const r = li.getBoundingClientRect(); return li.session !== s && m.clientY > r.top + r.height / 2; }).length);
+    const before = orders;
+    carry(e, {
+      row: e.currentTarget.closest('li'), text: s.title || 'New session',
+      begin() { held = { s, key }; redrawn(); },
+      move(m) {
+        const rows = [...node.querySelectorAll('li')].filter((li) => li.group?.key === key), group = rows[0]?.group, box = node.getBoundingClientRect();
+        if (!group) return false;
+        if (m.clientY < box.top + 24) node.scrollTop -= 8; else if (m.clientY > box.bottom - 24) node.scrollTop += 8;
+        place(group, s, rows.filter((li) => { const r = li.getBoundingClientRect(); return li.session !== s && m.clientY > r.top + r.height / 2; }).length);
+      },
+      end(cancelled) { held = null; if (cancelled && orders !== before) arrange(before); else redrawn(); },
     });
-    for (const name of ['pointerup', 'pointercancel']) on(doc, name, end);
-    on(doc.defaultView, 'blur', end);
-    on(doc, 'keydown', (k) => { if (k.key === 'Escape') { k.stopPropagation(); end(); } }, { capture: true });
   }
 
   /** The All / Devin / Claude buttons above the list. */
@@ -74,6 +79,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
     how.onclick = () => menu(how, [
       { label: 'Folders by name', checked: !recent, run: () => by(false) }, { label: 'Folders by last activity', checked: recent, run: () => by(true) }, '-',
       ...(Object.keys(orders).length ? [{ label: 'Sessions newest first again', hint: 'Forgets the order you dragged them into', run: () => arrange({}) }, '-'] : []),
+      { label: 'Show active sessions on top', hint: 'Sessions that work, need you, or were used in the last 24 hours, from every folder', checked: collected, run: () => { collected = !collected; localStorage.setItem('active', collected ? 'on' : 'off'); redraw(); } },
       { label: 'Show archived sessions', checked: archive, run: () => { archive = !archive; redraw(); } }]);
     filter.append(how);
   }
@@ -95,25 +101,29 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
     const now = current && !current.empty ? current.id : '';
     if (now && now !== last && only !== 'all' && !agentsOf(current).some((a) => a.id === only)) { only = 'all'; localStorage.setItem('only', only); }
     last = now;
-    const pinned = marked('pinned'), archived = marked('archived'), groups = new Map(), top = { key: PINNED, cwd: 'Pinned', list: [] }, everyone = new Map();
+    const pinned = marked('pinned'), archived = marked('archived'), groups = new Map(), top = { key: PINNED, cwd: 'Pinned', list: [] }, active = { key: ACTIVE, cwd: 'Active', list: [] }, everyone = new Map();
     for (const s of sessions) {
       if (s.empty || archived.has(markOf(s)) !== archive) continue;
       const home = !archive && pinned.has(markOf(s)) ? PINNED : s.home.toLowerCase();
       everyone.set(home, [...(everyone.get(home) ?? []), s]);
       if ((only !== 'all' && !agentsOf(s).some((a) => a.id === only))) continue;
       if (!archive && pinned.has(markOf(s))) { top.list.push(s); continue; }
+      // These stay in their folder as well.
+      if (!archive && collected && isActive(s, state(s), left)) active.list.push(s);
       // Sessions in a worktree stay together with their project.
       const key = s.home.toLowerCase();
       if (!groups.has(key)) groups.set(key, { key, cwd: s.home, list: [] });
       groups.get(key).list.push(s);
     }
     const newest = (a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''), byName = (a, b) => folderName(a.cwd).localeCompare(folderName(b.cwd), undefined, { sensitivity: 'base' });
-    for (const g of [top, ...groups.values()]) g.list.sort(newest);
+    for (const g of [top, active, ...groups.values()]) g.list.sort(newest);
+    everyone.set(ACTIVE, [...active.list]);
     const sorted = [...groups.values()].sort((a, b) => (recent && newest(a.list[0], b.list[0])) || byName(a, b));
-    for (const g of [top, ...sorted]) { g.list = arranged(g.list, orders[g.key]); g.all = arranged((everyone.get(g.key) ?? []).sort(newest), orders[g.key]).map(markOf); }
+    for (const g of [top, active, ...sorted]) { g.list = arranged(g.list, orders[g.key]); g.all = arranged((everyone.get(g.key) ?? []).sort(newest), orders[g.key]).map(markOf); }
+    if (active.list.length) sorted.unshift(active);
     if (top.list.length) sorted.unshift(top);
     // Only drawn again when its content changes, so an open menu does not lose what it is attached to.
-    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch, s.outside])]), current?.id, second?.id, only, recent, archive, held && markOf(held), Object.keys(orders).length > 0]);
+    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch, s.outside])]), current?.id, second?.id, only, recent, archive, held && [held.key, markOf(held.s)], Object.keys(orders).length > 0]);
     const redraw = redrawn = () => draw(sessions, current, second);
     if (key === shown) return;
     shown = key;
@@ -122,16 +132,16 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
     if (!sorted.length && only !== 'all') return node.replaceChildren(el('p', { className: 'none', textContent: `No ${agents[only].name} sessions yet.` }));
     node.replaceChildren(...sorted.map((g) => {
       // Pinned sessions are always visible; that is the point of them.
-      const pins = g === top, open = pins || archive || opened.has(g.key), rows = open ? (pins || full.has(g.key) ? g.list : g.list.slice(0, LIMIT)) : [];
+      const pins = g === top, lively = g === active, open = pins || archive || opened.has(g.key) !== lively, rows = open ? (pins || full.has(g.key) ? g.list : g.list.slice(0, LIMIT)) : [];
       const worst = ['asks', 'busy', 'unread'].find((k) => g.list.some((s) => state(s) === k));
       const head = pins ? el('div', { className: 'group' }, el('span', { className: 'name', title: 'Pinned', textContent: 'Pinned' })) : el('div', { className: 'group', ariaBusy: String(!open && worst === 'busy') },
-        el('button', { className: 'name', title: g.cwd, ariaExpanded: String(open), onclick: () => { toggle(g.key); redraw(); } }, el('span', { textContent: folderName(g.cwd) }), ...(placeOf(g.cwd) ? [el('small', { className: 'place', textContent: placeOf(g.cwd).name })] : []), icon(open ? 'down' : 'right')),
+        el('button', { className: 'name', title: lively ? 'Working, waiting for you, or used in the last 24 hours. They are in their folders too' : g.cwd, ariaExpanded: String(open), onclick: () => { toggle(g.key); redraw(); } }, el('span', { textContent: folderName(g.cwd) }), ...(placeOf(g.cwd) ? [el('small', { className: 'place', textContent: placeOf(g.cwd).name })] : []), icon(open ? 'down' : 'right')),
         ...(open ? [] : dot(worst)),
-        el('button', { className: 'act', title: `New session in ${folderName(g.cwd)}`, ariaLabel: 'New session here', onclick: () => create(g.cwd) }, icon('plus')), ...orbit(!open && worst === 'busy'));
+        ...(lively ? [] : [el('button', { className: 'act', title: `New session in ${folderName(g.cwd)}`, ariaLabel: 'New session here', onclick: () => create(g.cwd) }, icon('plus'))]), ...orbit(!open && worst === 'busy'));
       const list = el('ul', {}, ...rows.map((s) => {
         const more = el('button', { className: 'act', title: 'More', ariaLabel: 'More' }, icon('more'));
-        more.onclick = () => menu(more, actions(s));
-        const row = el('li', { className: `${s === current ? 'current' : s === second ? 'beside' : ''}${s === held ? ' held' : ''}`, ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), ...dot(state(s)), ...(only !== 'all' && agentsOf(s).length < 2 ? [] : [el('small', { className: `who ${only === 'all' ? agentOf(s).id : 'shared'}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), ...(only === 'all' ? [agentOf(s).name] : []))]), more, ...orbit(state(s) === 'busy'));
+        more.onclick = () => menu(more, [...(lively && !state(s) ? [{ label: 'Remove from Active', hint: 'It stays in its folder, and comes back when you use it again', run: () => leave(s) }, '-'] : []), ...actions(s)]);
+        const row = el('li', { className: `${s === current ? 'current' : s === second ? 'beside' : ''}${s === held?.s && g.key === held.key ? ' held' : ''}`, ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins || lively ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), ...dot(state(s)), ...(only !== 'all' && agentsOf(s).length < 2 ? [] : [el('small', { className: `who ${only === 'all' ? agentOf(s).id : 'shared'}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), ...(only === 'all' ? [agentOf(s).name] : []))]), more, ...orbit(state(s) === 'busy'));
         Object.assign(row, { session: s, group: g });
         const name = row.querySelector('.open');
         name.onpointerdown = (e) => drag(e, g.key, s);
@@ -140,7 +150,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
           if (!step) return;
           e.preventDefault();
           place(g, s, g.list.indexOf(s) + step);
-          [...node.querySelectorAll('li')].find((li) => li.session === s)?.querySelector('.open').focus();
+          [...node.querySelectorAll('li')].find((li) => li.session === s && li.group.key === g.key)?.querySelector('.open').focus();
         };
         return row;
       }));

@@ -7,7 +7,7 @@ const send = async (t) => { await type(t); await key('Enter'); }, row = `[...doc
 await h.run(async () => {
   await js(`localStorage.removeItem('devin-wakes'); localStorage.setItem('patience', '3000')`); await js('location.reload()'); await sleep(800); await until('opened again', `!!document.querySelector('#options .model') && !${id('input')}.disabled`);
   await key(',', 'Comma', 2); await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true, bubbles: true }))`); await until('the version shows', `/Version 3000\\.17\\.16/.test((${row})?.textContent)`);
-  await js(`(${row}).querySelector('button').click()`); await until('the new version is read', `/Version 3000\\.18\\.2/.test((${row})?.textContent)`, 40000);
+  await js(`(${row}).querySelector('button').click()`); await until('the new version is read', `/to 3000\\.18\\.2/.test((${row})?.textContent)`, 40000);
   await js(`${id('new')}.click()`); await until('back in the session', `!!document.querySelector('.log')`); await sleep(1500);
   await send('BACKGROUND WAKE one'); await until('first turn finished', `${idle} && ${text}.includes('BACKGROUND WAKE one')`);
   await until('Devin wakes up by itself and is seen working', `/Devin continued by itself/.test(${log}) && ${id('send')}.dataset.stops === 'true'`, 10000); await until('its own turn finished', `${idle} && ${text}.includes('Woke up by myself.')`, 12000);

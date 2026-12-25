@@ -1,5 +1,5 @@
 // A stand-in for Claude Code to try the app without using any quota. Its messages follow the official definitions
-// `@anthropic-ai/claude-agent-sdk` 0.3.357. Jalankan lewat `AIO_CLAUDE=...\tests\fake-claude.cmd`.
+// `@anthropic-ai/claude-agent-sdk` 0.3.357. Run it through `AIO_CLAUDE=...\tests\fake-claude.cmd`.
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
@@ -19,6 +19,9 @@ if (process.env.FAKE_MCP_LOG && process.argv[2] === 'plugin') {
 }
 const args = process.argv.slice(2), option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 const file = process.env.FAKE_CLAUDE_STATE ?? `${tmpdir()}/fake-claude.json`, known = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+const versionFile = `${file}.version`, version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8') : '2.1.300';
+if (args[0] === '--version') { console.log(`${version} (Claude Code)`); process.exit(); }
+if (args[0] === 'update') { console.log(`Current version: ${version}\nClaude Code is up to date (${version})`); process.exit(); }
 if (args[0] === 'auth') {
   if (args[1] === 'logout') { known.account = null; writeFileSync(file, JSON.stringify(known)); }
   else if (args[1] === 'login') { known.account = 'added@example.com'; writeFileSync(file, JSON.stringify(known)); console.log('Login successful.'); }

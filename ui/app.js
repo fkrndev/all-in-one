@@ -22,6 +22,7 @@ import { messages, quoted } from './messages.js';
 import { searchDialog, turnOf } from './search.js';
 import { waker, TOOLS as WAKE_TOOLS } from './wake.js';
 import { queueView, showQueue } from './queue.js';
+import { updater } from './updates.js';
 import { shortcuts } from './shortcuts.js';
 import { page } from './pages.js';
 import { rulesPage } from './rules.js';
@@ -837,19 +838,22 @@ function setView(id) {
 }
 document.body.dataset.view = store.get('view', 'normal');
 
-function setTheme(value) {
+/** `value` is light, dark or the same as Windows; `look` is the color theme. */
+function setTheme(value, look = store.get('look', 'blue')) {
   store.set('theme', value);
+  store.set('look', look);
   document.documentElement.style.colorScheme = value === 'system' ? '' : value;
+  document.documentElement.dataset.look = look;
   dock.follow();
-  shells.recolor?.();
+  shells.recolor();
 }
 setTheme(store.get('theme', 'system'));
 
 function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
-    version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), update: (agent, done) => guard(() => updateAgent(agent, done)),
-    theme: () => store.get('theme', 'system'), setTheme, zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
+    version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), updates,
+    theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
     operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, resumes, setResumes: (on) => store.set('resume', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
@@ -978,20 +982,17 @@ async function signOut(agent) {
     refresh();
   });
 }
-/** The CLI's official update in the terminal panel, because it may ask something. The new version is used once the agent is not working. */
-async function updateAgent(agent, done) {
-  const before = versions[agent.id];
-  await shells.run(await invoke('update_command', { agent: agent.id }));
-  for (let i = 0; i < 200; i++) {
-    await new Promise((r) => setTimeout(r, 3000));
-    if (await readVersion(agent) === before || !versions[agent.id]) continue;
-    done();
-    while ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) await new Promise((r) => setTimeout(r, 2000));
+/** The CLIs' official updates, in the background. The new version is used once the agent is not working. */
+const working = (agent) => [...sessions.values()].some((s) => s.busy && agentOf(s) === agent && !placeOf(s.cwd));
+const idle = async (agent) => { while (working(agent)) await new Promise((r) => setTimeout(r, 1000)); };
+const updates = updater({
+  install: (agent) => invoke('update_agent', { agent: agent.id }), read: (agent) => readVersion(agent), busy: working, idle,
+  async changed(agent, version) {
+    if (current) talk.note(current, `${agent.name} is now on version ${version}.`);
+    await idle(agent);
     await invoke('restart_agent', { agent: agent.id });
-    if (current) talk.note(current, `${agent.name} is now on version ${versions[agent.id]}.`);
-    return;
-  }
-}
+  },
+});
 /** Runs the CLI's official sign-in in the terminal panel, then waits until the account can be read. */
 let signing = 0;
 async function signIn(agent) {

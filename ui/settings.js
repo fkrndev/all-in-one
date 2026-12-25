@@ -4,10 +4,11 @@ import { icon } from './icons.js';
 import { SOUNDS } from './sounds.js';
 import { LANGUAGES } from './dictation.js';
 import { agents } from './agents.js';
+import { LOOKS } from './themes.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, update, theme, setTheme, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, verifies, setVerifies, resumes, setResumes, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
+export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, agentPreview, setAgentPreview, verifies, setVerifies, resumes, setResumes, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -32,6 +33,15 @@ export function settings({ get, set, preview, version, update, theme, setTheme, 
 
   const look = el('select', { ariaLabel: 'Theme' }, ...[['system', 'Same as Windows'], ['light', 'Light'], ['dark', 'Dark']].map(([value, textContent]) => el('option', { value, textContent, selected: value === theme() })));
   look.onchange = () => setTheme(look.value);
+  const looks = el('div', { className: 'looks', role: 'radiogroup', ariaLabel: 'Colors' }, ...LOOKS.map(({ id, name }) => {
+    const shot = el('div', { className: 'look-shot', ariaHidden: 'true' }, el('b', {}, el('i'), el('i'), el('i')), el('u', {}, el('i'), el('i'), el('i')));
+    shot.dataset.look = id;
+    const b = el('button', { type: 'button', className: 'look', role: 'radio', ariaChecked: String(id === colors()) }, shot, el('span', { textContent: name }));
+    b.onclick = () => { setLook(id); for (const other of looks.children) other.ariaChecked = String(other === b); };
+    return b;
+  }));
+  const looksItem = item('Colors', 'Every color theme has a light and a dark version.', looks);
+  looksItem.classList.add('looks-item');
 
   const spoken = el('select', { ariaLabel: 'Dictation language' }, ...LANGUAGES.map(([value, name]) => el('option', { value, textContent: name, selected: value === language() })));
   spoken.onchange = () => setLanguage(spoken.value);
@@ -53,9 +63,19 @@ export function settings({ get, set, preview, version, update, theme, setTheme, 
   });
 
   const tools = Object.values(agents).map((agent) => {
-    const row = item(`${agent.name} command line`, 'Reading its version…', el('button', { textContent: 'Check for updates', title: 'Runs its official update in the terminal panel', onclick: () => update(agent, show) })), about = row.querySelector('p');
-    const show = () => version(agent).then((v) => { about.textContent = v ? `Version ${v}. Updating takes effect here as soon as ${agent.name} is not working.` : 'Not found on this computer.'; });
-    show();
+    const button = el('button', { textContent: 'Check for updates', title: 'Runs its official update in the background', onclick: () => updates.run(agent) });
+    const row = item(`${agent.name} command line`, 'Reading its version…', button), about = row.querySelector('p');
+    updates.watch(agent, async (state) => {
+      const working = ['waiting', 'running'].includes(state?.phase);
+      row.classList.toggle('updating', working);
+      button.disabled = working;
+      button.replaceChildren(...(working ? [el('i')] : []), working ? { waiting: 'Waiting…', running: 'Updating…' }[state.phase] : state?.phase === 'failed' ? 'Try again' : 'Check for updates');
+      about.role = 'status';
+      about.className = { done: 'good', same: 'good', failed: 'bad' }[state?.phase] ?? '';
+      if (state) { about.title = about.textContent = state.text; return; }
+      const v = await version(agent);
+      if (!updates.active(agent) && !about.className) about.textContent = v ? `Version ${v}` : 'Not found on this computer.';
+    });
     return row;
   });
 
@@ -84,5 +104,6 @@ export function settings({ get, set, preview, version, update, theme, setTheme, 
     item('Let agents use applications on this computer', 'Agents can look at a window and press, type and scroll in it, for example in Excel or a program you are building. Each application asks you first, in every session and every permission mode. Terminals, browsers, password managers and Windows settings are never available. Applies to sessions you open from now on.', toggle('Let agents use applications on this computer', operates, setOperates)),
     item('Dictation language', 'Speak with the microphone button or Ctrl+M. Google Chrome turns your voice into text online.', spoken),
     item('Theme', 'Follow Windows, or always light or dark.', look),
+    looksItem,
     item('Interface size', 'You can also use Ctrl + and Ctrl −.', size));
 }

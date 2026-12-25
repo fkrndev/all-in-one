@@ -28,6 +28,7 @@ mod snapshot;
 mod team;
 mod terminal;
 mod tied;
+mod updates;
 mod wake;
 mod windows;
 mod workspace;
@@ -57,6 +58,8 @@ struct Devin {
     captures: Captures,
     /// Which place a session that is not on this computer lives in.
     homes: std::sync::Mutex<HashMap<String, Place>>,
+    /// Held while Devin's own file is replaced, so that nothing starts it on this computer.
+    updating: Mutex<()>,
 }
 
 /// A part of the conversation, not a list of commands, choices or usage.
@@ -71,6 +74,7 @@ impl Devin {
     /// The live connection; Devin is started when there is none or it has stopped.
     async fn client(&self, app: &AppHandle, place: &Place) -> Result<Client, String> {
         let key = place.key();
+        let _open = if place.remote() { None } else { Some(self.updating.lock().await) };
         let mut agents = self.agents.lock().await;
         if let Some(agent) = agents.get(&key).filter(|agent| !agent.client.is_closed()) {
             return Ok(agent.client.clone());
@@ -134,6 +138,14 @@ impl Devin {
     async fn stop_all(&self) {
         let all: Vec<_> = self.agents.lock().await.drain().map(|(_, agent)| agent).collect();
         for agent in all {
+            agent.stop().await;
+        }
+    }
+
+    /// Stops only the one on this computer.
+    async fn stop_here(&self) {
+        let agent = self.agents.lock().await.remove(&Place::Here.key());
+        if let Some(agent) = agent {
             agent.stop().await;
         }
     }
@@ -294,13 +306,6 @@ async fn agent_version(agent: String) -> Result<Option<String>, String> {
     let program = if agent == "claude" { claude_sessions::program() } else { program() };
     let text = run(program, &["--version"], 30).await?;
     Ok(text.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit()) && word.contains('.')).map(str::to_owned))
-}
-
-/// The agent's official update command, for the user to run in the terminal panel.
-#[tauri::command]
-fn update_command(agent: String) -> String {
-    let program = if agent == "claude" { claude_sessions::program() } else { program() };
-    format!("& '{}' update", program.display().to_string().replace('\'', "''"))
 }
 
 /// Signs out through the CLI's official command. Stored sessions are not deleted.
@@ -569,7 +574,7 @@ fn main() {
             search::search_sessions, initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_comments, git::pr_auto_merge, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             snapshot::turn_start, snapshot::turn_end, snapshot::turn_swap, snapshot::turn_forget, combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, computer::computer_for_agents, computer::computer_about, computer::computer_use, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, update_command, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
+            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, computer::computer_for_agents, computer::computer_about, computer::computer_use, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::stop_dictation, list_claude_sessions, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, updates::update_agent, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::changes, workspace::file_versions, workspace::compare, workspace::compare_choices, workspace::read_image, workspace::read_text, workspace::save_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, plugins::list_plugins, plugins::preview_plugin, plugins::change_plugin, connectors::add_connector, connectors::remove_connector, connectors::sign_in_connector, kill_task,

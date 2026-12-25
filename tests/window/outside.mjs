@@ -15,7 +15,7 @@ const open = (title) => js(`[...document.querySelectorAll('#sessions li .open')]
 const items = `[...document.querySelectorAll('.menu button')].map((x) => x.textContent.trim()).join('|')`, groups = `[...document.querySelectorAll('#sessions .group .name')].map((x) => x.title)`;
 await h.run(async () => {
   sdk(...all); writeFileSync(process.env.FAKE_CLAUDE_STATE, JSON.stringify({ [A]: { turns: [{ leaf: 'a2', text: 'one' }, { leaf: 'a3', text: 'two' }] }, [B]: { turns: [{ leaf: 'a2', text: 'one' }, { leaf: 'a3', text: 'two' }] } }));
-  await js(`['panel', 'saved', 'only', 'outside', 'pinned', 'archived', 'folders-by'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"claude"'); location.reload()`); await sleep(1000);
+  await js(`['panel', 'saved', 'only', 'outside', 'pinned', 'archived', 'folders-by'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"claude"'); localStorage.setItem('active', 'off'); location.reload()`); await sleep(1000);
   await until('Desktop sessions appear, those made by programs or without a folder do not', `${ready} && ${rows} === 'From Desktop|Desktop second'`);
   await more('From Desktop'); await until('the original cannot be deleted from here', `${items}.endsWith('|Pin|Archive|Delete original…')`); await key('Escape');
   await open('From Desktop'); await until('the conversation can be read', `${ready} && /question from Desktop[^]*answer Desktop[^]*already found[^]*message second[^]*answer second[^]*continues here as a copy/.test(${log})`); ok('internal notes do not show', !await js(`/secret/.test(${log})`)); await h.shot('outside');

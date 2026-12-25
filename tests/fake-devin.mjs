@@ -24,6 +24,8 @@ if (process.env.FAKE_MCP_LOG && process.argv[2] === 'plugins') {
 // The version is kept next to the data, so that an update can be imitated.
 const versionFile = `${process.env.FAKE_DEVIN_STATE}.version`, version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8') : '3000.17.16';
 if (args === '--version') { console.log(`devin ${version} (fake)`); process.exit(); }
+// Like the real one on Windows, which only names the command to run.
+if (args === 'update' && existsSync(`${process.env.FAKE_DEVIN_STATE}.site`)) { console.log(`\n ◆ To update, run: irm ${process.env.AIO_DEVIN_SITE}install.ps1 | iex`); process.exit(); }
 if (args === 'update') { writeFileSync(versionFile, '3000.18.2'); console.log('Updated to 3000.18.2'); process.exit(); }
 if (args === 'auth status') { console.log('User:\n  Name:              Test Account\n  Email:             test@example.com\n\nAccount:\n  Tier:              Devin Pro'); process.exit(); }
 if (args === 'mcp login example_server') { console.log('Logged in.'); process.exit(); }

@@ -28,6 +28,7 @@ export function floating({ title, node, size = [900, 720], ready, zoom, resized,
   /** Theme and view follow the main window. */
   function follow() {
     doc.documentElement.style.colorScheme = document.documentElement.style.colorScheme;
+    doc.documentElement.dataset.look = document.documentElement.dataset.look ?? 'blue';
     doc.body.dataset.view = document.body.dataset.view;
     doc.body.style.setProperty('--agent', document.body.style.getPropertyValue('--agent'));
     window.__TAURI__.webviewWindow.WebviewWindow.getByLabel(label).then((w) => w?.setZoom(zoom())).catch(() => {});

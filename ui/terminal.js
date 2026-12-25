@@ -120,7 +120,8 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
     requestAnimationFrame(() => { planned = false; const t = now(); if (t && !panel.hidden && t.node.clientHeight > 20) t.fit.fit(); });
   }
   new ResizeObserver(resize).observe(body);
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { for (const t of all) t.term.options.theme = theme(); });
+  const recolor = () => { for (const t of all) t.term.options.theme = theme(); };
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', recolor);
 
   function toggle(show = panel.hidden) {
     if (show && !folder()) return;
@@ -172,5 +173,5 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
     return guard(() => open(command));
   }
 
-  return { toggle, sync, ended, run };
+  return { toggle, sync, ended, run, recolor };
 }

@@ -1,6 +1,7 @@
 // Messages waiting in line: dragged into another order, sent into the running work, sent instead of it, or removed.
 import { el } from './render.js';
 import { icon } from './icons.js';
+import { carry } from './carry.js';
 
 /** The list with `item` at position `to`, counted without the item itself. */
 export function moved(list, item, to) {
@@ -27,22 +28,22 @@ export function queueView({ textOf, nameOf, send, replace, refresh }) {
     if (next.some((x, i) => x !== s.queue[i])) { s.queue = next; refresh(); }
   };
 
-  /** Rows are drawn anew while the agent works, so the drag follows the message and not its row. */
+  /** Rows are drawn anew while the agent works, so the drag follows the message and not its row. Escape puts it back. */
   function drag(e, s, message) {
-    if (e.button) return;
+    if (e.button || e.target.closest('button:not(.mover)')) return;
     e.preventDefault();
-    e.currentTarget.focus();
-    const list = e.currentTarget.closest('.waiting').parentNode, doc = list.ownerDocument, stop = new AbortController(), on = (target, name, run) => target.addEventListener(name, run, { signal: stop.signal });
-    const end = () => { stop.abort(); held = null; refresh(); };
-    held = message;
-    refresh();
-    on(doc, 'pointermove', (m) => {
-      if (!s.queue.includes(message)) return end();
-      const others = [...list.children].filter((row) => row.message !== message);
-      place(s, message, others.filter((row) => { const r = row.getBoundingClientRect(); return m.clientY > r.top + r.height / 2; }).length);
+    const row = e.currentTarget, list = row.parentNode, before = s.queue.indexOf(message);
+    row.querySelector('.mover').focus();
+    carry(e, {
+      row, text: textOf(message),
+      begin() { held = message; refresh(); },
+      move(m) {
+        if (!s.queue.includes(message)) return false;
+        const others = [...list.children].filter((x) => x.message !== message);
+        place(s, message, others.filter((x) => { const r = x.getBoundingClientRect(); return m.clientY > r.top + r.height / 2; }).length);
+      },
+      end(cancelled) { held = null; if (cancelled) place(s, message, before); refresh(); },
     });
-    for (const name of ['pointerup', 'pointercancel']) on(doc, name, end);
-    on(doc.defaultView, 'blur', end);
   }
 
   return (s) => (s?.queue ?? []).map((message, at, all) => {
@@ -53,7 +54,8 @@ export function queueView({ textOf, nameOf, send, replace, refresh }) {
     row.message = message;
     if (all.length > 1) {
       const grip = el('button', { type: 'button', className: 'mover', title: 'Drag to change the order, or use the arrow keys', ariaLabel: `Move message ${at + 1} of ${all.length}` }, icon('grip'));
-      grip.onpointerdown = (e) => drag(e, s, message);
+      row.onpointerdown = (e) => drag(e, s, message);
+      row.classList.add('movable');
       grip.onkeydown = (e) => {
         const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
         if (!step) return;

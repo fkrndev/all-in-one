@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '../..'), here = import.meta.dirname;
-const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'messages', 'queue', 'search', 'waking', 'order', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'compare', 'review', 'pulls', 'worktree', 'place', 'place-ssh', 'signin', 'auto', 'wake', 'cut', 'alarm', 'term', 'letters', 'tones', 'dictate', 'call', 'map', 'connect', 'plugins', 'rules', 'split', 'keys', 'windows', 'many', 'long', 'smooth', 'preview', 'server', 'crash', 'team', 'outside', 'schedule', 'propose', 'cross', 'computer', 'console'];
+const names = process.argv.length > 2 ? process.argv.slice(2) : ['main', 'env', 'panel', 'edit', 'turns', 'messages', 'queue', 'search', 'waking', 'order', 'active', 'looks', 'question', 'extras', 'claude', 'switch', 'undo', 'git', 'compare', 'review', 'pulls', 'worktree', 'place', 'place-ssh', 'signin', 'update', 'auto', 'wake', 'cut', 'alarm', 'term', 'letters', 'tones', 'dictate', 'call', 'map', 'connect', 'plugins', 'rules', 'split', 'keys', 'windows', 'many', 'long', 'smooth', 'preview', 'server', 'crash', 'team', 'outside', 'schedule', 'propose', 'cross', 'computer', 'console'];
 // Outside the screen and without taking the focus, so it does not disturb whoever uses the computer. SHOW=1 shows it.
 const away = process.env.SHOW ? {} : { x: -4000, y: 0, focus: false, skipTaskbar: true };
 // The debugging port only exists in test builds; the released app does not open it.
@@ -25,7 +25,7 @@ copyFileSync(join(root, 'target/debug/all-in-one-code.exe'), exe);
 let failed = 0;
 for (const name of names) {
   console.log(`\n== ${name}`);
-  const env = { ...process.env, AIO_DEVIN_CONFIG: join(dir, 'config-devin'), AIO_CLAUDE_CONFIG: join(dir, 'config-claude'), AIO_DEVIN: join(root, 'tests/fake-devin.cmd'), FAKE_DEVIN_STATE: join(dir, 'fake.json'), AIO_CLAUDE: join(root, 'tests/fake-claude.cmd'), ANTHROPIC_API_KEY: 'key-fake', AIO_GH: join(root, 'tests/fake-gh.cmd'), AIO_EDITOR: join(root, 'tests/fake-editor.cmd'), FAKE_EDITOR_LOG: join(dir, 'editor.txt'), FAKE_GH_STATE: join(dir, 'fake-gh.json'),
+  const env = { ...process.env, AIO_DEVIN_CONFIG: join(dir, 'config-devin'), AIO_CLAUDE_CONFIG: join(dir, 'config-claude'), AIO_DEVIN: join(root, 'tests/fake-devin.cmd'), AIO_DEVIN_SITE: 'http://127.0.0.1:9334/', FAKE_DEVIN_STATE: join(dir, 'fake.json'), AIO_CLAUDE: join(root, 'tests/fake-claude.cmd'), ANTHROPIC_API_KEY: 'key-fake', AIO_GH: join(root, 'tests/fake-gh.cmd'), AIO_EDITOR: join(root, 'tests/fake-editor.cmd'), FAKE_EDITOR_LOG: join(dir, 'editor.txt'), FAKE_GH_STATE: join(dir, 'fake-gh.json'),
     // Never run by the stand-ins; it only has to be a file that exists, so the real one is not downloaded.
     ...(process.env.REAL_CODE_MAP ? {} : { AIO_CODE_MAP: join(root, 'tests/fake-devin.cmd') }), ...(process.env.REAL_CHROME ? {} : { AIO_CHROME: join(root, 'tests/fake-chrome.cmd') }), FAKE_CLAUDE_STATE: join(dir, 'fake-claude.json'), ...(process.env.REAL_SDK ? {} : { AIO_SDK: join(root, 'tests/fake-sdk.mjs') }), FAKE_SDK_STATE: join(dir, 'fake-sdk.json'), ...(['connect', 'plugins'].includes(name) ? { FAKE_MCP_LOG: join(dir, 'fake-mcp.log') } : {}) };
   if (spawnSync(process.execPath, [join(here, `${name}.mjs`), exe, dir], { stdio: 'inherit', env }).status) failed++;
