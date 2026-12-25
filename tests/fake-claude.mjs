@@ -108,6 +108,13 @@ async function answer(text) {
     assistant([{ type: 'tool_use', id, name: 'Agent', input: { description: 'Count files', prompt: 'Count the files here.', subagent_type: 'Explore' } }]);
     assistant([{ type: 'text', text: 'Helper is thinking.' }], id);
     await use('Glob', { pattern: '*' }, { parent: id, done: () => ['helper-only-output', {}] });
+    // Recorded from Claude Code 2.1: the result of a subagent's step carries no details, only `task_started` tells of the background.
+    if (text.includes('NESTED')) {
+      const run = `toolu_${randomUUID().slice(0, 8)}`;
+      assistant([{ type: 'tool_use', id: run, name: 'Bash', input: { command: 'npm run nested', run_in_background: true } }], id);
+      send({ type: 'system', subtype: 'task_started', task_id: 'n1', tool_use_id: run, is_backgrounded: true, task_type: 'local_bash' });
+      setTimeout(() => send({ type: 'system', subtype: 'task_notification', task_id: 'n1', tool_use_id: run, status: 'failed', summary: 'nested output' }), 3000);
+    }
     result(id, [{ type: 'text', text: '[Subagent hand-back] internal note\n  **2 files** found.' }], { status: 'completed', content: [{ type: 'text', text: '**2 files** found.' }] });
   }
   if (text.includes('BACKGROUND')) {

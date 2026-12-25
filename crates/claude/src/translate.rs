@@ -32,11 +32,11 @@ pub struct Translator {
     streamed: HashSet<String>,
     message: String,
     /// `tool_use` blocks not finished yet: name and input.
-    tools: HashMap<String, (String, Value)>,
+    tools: HashMap<String, (String, Value, Option<String>)>,
     /// Those whose command the user changed.
     edited: HashSet<String>,
-    /// Background tasks: task ID to the ID of its `tool_use`, and whether it is a subagent.
-    tasks: HashMap<String, (String, bool)>,
+    /// Background tasks: task ID to the ID of its `tool_use`, whether it is a subagent, and the subagent that started it.
+    tasks: HashMap<String, (String, bool, Option<String>)>,
     todos: Vec<(String, Value)>,
     /// The last message of the main conversation: where to continue when what follows is undone.
     leaf: Value,
@@ -168,7 +168,7 @@ impl Translator {
     fn tool(&mut self, block: &Value, parent: Option<&str>, out: &mut Vec<Out>) {
         let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else { return };
         let input = &block["input"];
-        self.tools.insert(id.to_owned(), (name.to_owned(), input.clone()));
+        self.tools.insert(id.to_owned(), (name.to_owned(), input.clone(), parent.map(str::to_owned)));
         if let Some(plan) = self.plan(id, name, input) {
             if parent.is_none() {
                 self.both(out, plan);
@@ -231,7 +231,7 @@ impl Translator {
         let extra = &message["tool_use_result"];
         for block in message["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
             let Some(id) = block["tool_use_id"].as_str() else { continue };
-            let Some((name, input)) = self.tools.remove(id) else { continue };
+            let Some((name, input, _)) = self.tools.remove(id) else { continue };
             let failed = block["is_error"] == true;
             if self.edited.remove(id) {
                 self.both(out, owned(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "rawInput": input }), parent));
@@ -253,15 +253,12 @@ impl Translator {
             let report = is_agent(&name).then(|| output(&extra["content"])).filter(|text| !text.is_empty());
             let text = report.unwrap_or_else(|| output(&block["content"]));
             // A command moved to the background is not finished; its end arrives as `task_notification`.
-            let background = extra["backgroundTaskId"].as_str();
-            if let Some(task) = background {
-                self.tasks.insert(task.to_owned(), (id.to_owned(), false));
-                let meta = json!({
-                    "cognition.ai/background": true,
-                    "cognition.ai/backgroundShellId": task,
-                    "cognition.ai/backgroundCommand": input["command"],
-                });
-                self.both(out, owned(json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "in_progress", "_meta": meta }), parent));
+            // Inside a subagent, and for `Monitor`, only `task_started` told that it runs there.
+            if self.tasks.values().any(|(tool, agent, _)| tool == id && !agent) {
+                continue;
+            }
+            if let Some(task) = extra["backgroundTaskId"].as_str() {
+                self.background(out, task, id, &input, parent);
                 continue;
             }
             let mut update = json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": if failed { "failed" } else { "completed" } });
@@ -275,7 +272,7 @@ impl Translator {
             if is_agent(&name) {
                 if launched {
                     let task = extra["agentId"].as_str().or(extra["taskId"].as_str()).unwrap_or(id);
-                    self.tasks.insert(task.to_owned(), (id.to_owned(), true));
+                    self.tasks.insert(task.to_owned(), (id.to_owned(), true, None));
                     out.push(self.notice("agent_task", json!({ "agent": id, "task": task })));
                 } else {
                     let summary = json!({ "agentId": id, "success": !failed, "summary": text });
@@ -283,6 +280,17 @@ impl Translator {
                 }
             }
         }
+    }
+
+    /// The step `tool` goes on in the background as `task`.
+    fn background(&mut self, out: &mut Vec<Out>, task: &str, tool: &str, input: &Value, parent: Option<&str>) {
+        self.tasks.insert(task.to_owned(), (tool.to_owned(), false, parent.map(str::to_owned)));
+        let meta = json!({
+            "cognition.ai/background": true,
+            "cognition.ai/backgroundShellId": task,
+            "cognition.ai/backgroundCommand": input["command"],
+        });
+        self.both(out, owned(json!({ "sessionUpdate": "tool_call_update", "toolCallId": tool, "status": "in_progress", "_meta": meta }), parent));
     }
 
     fn system(&mut self, message: &Value, out: &mut Vec<Out>) {
@@ -301,12 +309,17 @@ impl Translator {
             "task_started" if message["task_type"] == "local_agent" && message["is_backgrounded"] == false => {}
             "commands_changed" => out.push(self.update(commands(&message["commands"]))),
             "task_started" => {
-                if let (Some(task), Some(tool)) = (message["task_id"].as_str(), message["tool_use_id"].as_str()) {
-                    self.tasks.insert(task.to_owned(), (tool.to_owned(), message["task_type"] == "local_agent"));
+                let (Some(task), Some(tool)) = (message["task_id"].as_str(), message["tool_use_id"].as_str()) else { return };
+                if message["task_type"] == "local_agent" {
+                    self.tasks.insert(task.to_owned(), (tool.to_owned(), true, None));
+                } else if message["is_backgrounded"] == true {
+                    if let Some((_, input, parent)) = self.tools.get(tool).cloned() {
+                        self.background(out, task, tool, &input, parent.as_deref());
+                    }
                 }
             }
             "task_notification" => {
-                let Some((tool, agent)) = message["task_id"].as_str().and_then(|id| self.tasks.remove(id)) else { return };
+                let Some((tool, agent, parent)) = message["task_id"].as_str().and_then(|id| self.tasks.remove(id)) else { return };
                 let good = message["status"] == "completed";
                 let update = if agent {
                     marker(&tool, "completed", "subagent_completed", json!({ "agentId": tool, "success": good, "summary": message["summary"] }))
@@ -314,10 +327,10 @@ impl Translator {
                     json!({
                         "sessionUpdate": "tool_call_update", "toolCallId": tool, "status": if good { "completed" } else { "failed" },
                         "content": [{ "type": "content", "content": { "type": "text", "text": message["summary"] } }],
-                        "_meta": { "terminal_exit": { "exit_code": if good { 0 } else { 1 } } },
+                        "_meta": { "terminal_exit": { "exit_code": if good { json!(0) } else if message["status"] == "failed" { json!(1) } else { Value::Null } } },
                     })
                 };
-                self.both(out, update);
+                self.both(out, owned(update, parent.as_deref()));
             }
             "local_command_output" => self.both(out, chunk("agent_message_chunk", &message["content"])),
             "compact_boundary" => out.push(self.notice("compacted", json!({}))),
@@ -403,7 +416,7 @@ impl Translator {
             // The step must show what really ran, and Claude's description belongs to the old command.
             let mut shown = input.clone();
             shown.as_object_mut().map(|fields| fields.remove("description"));
-            if let Some((_, known)) = self.tools.get_mut(&call) {
+            if let Some((_, known, _)) = self.tools.get_mut(&call) {
                 known.clone_from(&shown);
                 self.edited.insert(call);
             }

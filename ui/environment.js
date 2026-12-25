@@ -5,14 +5,16 @@ import { icon } from './icons.js';
 import { folderName } from './sidebar.js';
 import { agentOf } from './agents.js';
 import { category, elapsed } from './summary.js';
+import { ended, failed } from './tasks.js';
 
 const { invoke } = window.__TAURI__.core;
-const FEW = 5;
+const FEW = 5, LATEST = 50;
 const CODE = /\.(m?[jt]sx?|py|rs|c|h|cc|cpp|hpp|cs|go|java|kt|rb|php|lua|luau|sh|ps1|bat|cmd|html?|css|scss|vue|svelte|sql|swift|json|toml|ya?ml)$/i;
 
+export const TASK_ICON = { agent: 'agent', command: 'terminal', wait: 'clock' };
 const codeMapLabel = ({ on, status }) => (!on ? 'Off' : { ready: 'On', downloading: 'Downloading…', failed: 'Failed' }[status] ?? 'Off');
 
-export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, codeMap, openSettings, plan, openUsage }) {
+export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, codeMap, openSettings, plan, openUsage, waits }) {
   let shown = '', connectors = null, git = null, last = null;
   const instructions = new Map(), signIn = new Set(), expanded = { files: false, done: false };
 
@@ -25,7 +27,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     return r;
   };
   const task = (s, t, hint) => {
-    const r = row(t.kind === 'agent' ? 'agent' : 'terminal', '', { hint });
+    const r = row(TASK_ICON[t.kind], '', { hint });
     r.querySelector('.label').replaceWith(el('button', { className: 'label', textContent: t.command, title: `Show output of ${t.command}`, onclick: () => openTask(s, t) }));
     return r;
   };
@@ -57,7 +59,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
       invoke('has_instructions', { cwd: s.cwd, agent: agent.id }).then((yes) => { instructions.set(notes, yes); draw(last); });
     }
     const files = outputs(s), has = instructions.get(notes), changed = git?.files.length, isSaved = saved(s);
-    const tasks = [...s.agents.values(), ...s.tasks.values()], running = tasks.filter((t) => t.end === null), done = tasks.filter((t) => t.end !== null).reverse();
+    const tasks = [...s.agents.values(), ...s.tasks.values(), ...waits(s)], running = tasks.filter((t) => t.end === null), done = ended(tasks), bad = done.filter(failed);
     const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
     const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, connectors, waiting, git?.branch, changed, git?.added, git?.removed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, codeMap(), plan(s).limits]);
     if (key === shown) return;
@@ -97,8 +99,15 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
         r.querySelector('.time').dataset.start = t.start;
         return r;
       }));
-      if (done.length) parts.push(row('stack', `${done.length} finished`, { run: () => { expanded.done = !expanded.done; draw(last); } }));
-      if (expanded.done) parts.push(...done.slice(0, 50).map((t) => { const r = task(s, t, t.code ? `exit ${t.code}` : elapsed(t.end - t.start)); r.classList.add('done'); return r; }));
+      const open = (which) => () => { expanded.done = expanded.done === which ? false : which; draw(last); };
+      if (done.length) {
+        const r = el('div', { className: 'row' }, icon('stack'), el('button', { className: 'label', textContent: `${done.length} finished`, ariaExpanded: String(expanded.done === 'all'), onclick: open('all') }));
+        if (bad.length) r.append(el('button', { className: 'failed', textContent: `${bad.length} failed`, title: 'Show only those that failed', ariaExpanded: String(expanded.done === 'failed'), onclick: open('failed') }));
+        parts.push(r);
+      }
+      const list = { all: done, failed: bad }[expanded.done] ?? [];
+      parts.push(...list.slice(0, LATEST).map((t) => { const r = task(s, t, t.code ? `exit ${t.code}` : elapsed(t.end - t.start)); r.classList.add('done'); r.classList.toggle('bad', failed(t)); return r; }));
+      if (list.length > LATEST) parts.push(el('button', { className: 'more', textContent: `Show all ${done.length}`, onclick: () => openTask(s, null) }));
     }
     const top = node.scrollTop;
     node.replaceChildren(...parts);

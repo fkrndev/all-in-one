@@ -2,13 +2,15 @@
 import { createServer } from 'node:http';
 import { readFileSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { start, connect, disconnect } from './lib.mjs';
 
 rmSync(process.env.FAKE_DEVIN_STATE, { force: true });
 let list = ['first message'];
 const site = createServer((q, r) => { if (q.url === '/away') { r.writeHead(302, { location: 'http://localhost:9337/' }); return r.end(); } r.end(`<p>clock ${Date.now()}</p>${list.map((x) => `<p id="list">${x}</p>`).join('')}`); }).listen(9337);
 const h = await start('test watch'), { until, js, id, key, type, idle, text } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
-const log = `document.querySelector('#scroll .log').innerText`, left = () => readdirSync(tmpdir()).filter((x) => x.startsWith('aio-watch-')).length, before = left();
+// The app the developer uses may be watching pages too, so only files about this test's page count.
+const log = `document.querySelector('#scroll .log').innerText`, mine = (x) => { try { return /first message/.test(readFileSync(join(tmpdir(), x), 'utf8')); } catch { return false; } }, left = () => readdirSync(tmpdir()).filter((x) => x.startsWith('aio-watch-') && mine(x)).length, before = left();
 await h.run(async () => {
   await js(`['panel', 'saved', 'only'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"devin"'); location.reload()`); await sleep(1000); await until('ready', `!${id('input')}.disabled && !!document.querySelector('#options .model')`);
   await type('watch it'); await key('Enter'); await until('answered', `${idle} && ${text}.includes('Echo: watch it')`, 15000);

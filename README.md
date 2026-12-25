@@ -102,7 +102,7 @@ a window, with its own profile. Sites other than `localhost` need your approval,
   uses one turn. Agents never stop going on by themselves, unless you press Stop or turn on **Pause after going on by itself** in Settings. It is off at first; you choose the number (10 to begin with) and whether it counts for Devin, Claude or both.
 - Agents can also wait for a web page, such as a new message in a chat. Devin has a tool for it: the app opens the page in [ego lite](https://lite.ego.app)
   with your sign-ins, only reads its text, and wakes Devin at the first change. It does not ask first: a line in the conversation names the site,
-  with a button to cancel, and the text goes to the model. Claude does it with a background command of its own.
+  with a button to cancel, and the text goes to the model. What an agent waits for is also listed under **Background tasks**. Claude does it with a background command of its own.
 - Devin also gets tools it lacks: **monitor** wakes it at matching lines in a log while the command goes on, **workflow** lets several helpers work on the
   steps of a plan, **notify_user** shows a Windows notification, and **language** answers questions about definitions, uses and errors from the language
   server of the project, if one is installed. That server only runs while it is asked something and stops after five minutes.
@@ -200,7 +200,13 @@ Only the last part of a conversation is drawn; older parts load as you scroll up
 Claude process that has been idle for 10 minutes is closed until your next message. This does not affect what the agents remember, because Devin and
 Claude keep their own context.
 
-## Running it
+## Installing
+
+Download the installer from the [latest release](https://github.com/fkrndev/all-in-one/releases/latest) and open it. It is for Windows 10 and 11 (64-bit),
+and it is not signed, so Windows may warn about an unknown publisher; **More info → Run anyway** goes on. You also need at least one of
+[Devin CLI](https://docs.devin.ai/cli) and [Claude Code CLI](https://code.claude.com/docs).
+
+## Building it yourself
 
 You need [Rust](https://rustup.rs), [Tauri CLI 2](https://tauri.app), and at least one of
 [Devin CLI](https://docs.devin.ai/cli) and [Claude Code CLI](https://code.claude.com/docs).

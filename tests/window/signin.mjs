@@ -20,7 +20,7 @@ try {
   await pick('Claude'); await pick('Sign in with a subscription');
   await until('the sign-in runs in the terminal', `/auth login[^]*Login successful/.test(document.querySelector('.screen:not([hidden]) .xterm-rows')?.innerText.replace(/\\u00a0/g, ' '))`, 20000);
   await until('no error message', `${id('banner')}.hidden`);
-  await until('the new account is read', `(${id('account')}.click(), /added@example/.test([...document.querySelectorAll('.menu button')].map((b) => b.title).join()))`, 15000);
+  await until('the new account is read', `(${id('account')}.click(), /added@example/.test([...document.querySelectorAll('.menu button')].map((b) => b.title + b.textContent).join()))`, 15000);
   await w.shot('login-without-folder');
 } catch (e) { code = 1; console.log(String(e.message)); await w.shot('failed-login'); }
 console.log('console errors:', w.errors, '| exit', await w.close());

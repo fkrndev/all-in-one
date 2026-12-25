@@ -8,10 +8,10 @@ const MOST = 5, TOGETHER = 1500, SHOWN = 40, WIDTH = 500;
  * `open(s, file, on)` starts reading and gives `{ path, stop }`; `on(lines)` gets the lines added since. `nudge(s, text)` sends an automatic
  * message and answers false when that is not allowed anymore; `tell(s, text, label, run)` shows a line with a button.
  */
-export function monitors({ open, nudge, tell, note, busy = () => false }) {
+export function monitors({ open, nudge, tell, note, changed = () => {}, busy = () => false }) {
   const all = new Map();
   const say = (text, isError = false) => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) });
-  const end = (s, one) => { clearTimeout(one.timer); one.over = true; one.stop?.(); const list = all.get(s); list?.delete(one); if (!list?.size) all.delete(s); };
+  const end = (s, one) => { clearTimeout(one.timer); one.over = true; one.stop?.(); const list = all.get(s); list?.delete(one); if (!list?.size) all.delete(s); changed(s); };
 
   function flush(s, one) {
     one.timer = null;
@@ -46,7 +46,10 @@ export function monitors({ open, nudge, tell, note, busy = () => false }) {
       } catch (e) { end(s, one); return say(String(e?.message ?? e), true); }
       if (one.over) { begun.stop(); return say('Monitoring was stopped.', true); }
       one.stop = begun.stop;
-      tell(s, `Monitoring ${name}${pattern ? ` for ${pattern}` : ''}`, 'Stop', () => { if (one.over) return; end(s, one); note(s, `${name} is no longer monitored.`); });
+      const label = `Monitoring ${name}${pattern ? ` for ${pattern}` : ''}`, cancel = () => { if (one.over) return; end(s, one); note(s, `${name} is no longer monitored.`); };
+      one.task = { kind: 'wait', id: crypto.randomUUID(), command: label, task: `${begun.path}\n\n${what}`, start: Date.now(), end: null, code: null, stopping: false, cancel };
+      tell(s, label, 'Stop', cancel);
+      changed(s);
       return say(`Monitoring ${begun.path}. ${begun.exists ? 'Only lines added from now on count, so look at what is already in it if that matters.' : 'It does not exist yet; monitoring begins as soon as it does.'} You will get matching lines in this conversation. End your turn now. Do not poll.`);
     },
     drop(s, { file } = {}) {
@@ -56,5 +59,6 @@ export function monitors({ open, nudge, tell, note, busy = () => false }) {
     },
     stop(s) { for (const one of [...(all.get(s) ?? [])]) end(s, one); },
     count: (s) => all.get(s)?.size ?? 0,
+    list: (s) => [...(all.get(s) ?? [])].map((one) => one.task).filter(Boolean),
   };
 }

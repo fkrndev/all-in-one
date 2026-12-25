@@ -1,25 +1,34 @@
 // Pure functions: keep track of commands Devin runs in the background.
 const M = 'cognition.ai/';
 
-/** Updates `tasks` (id → task) from one update of a tool step. `live` is false while history loads. */
-export function track(tasks, u, live, now = Date.now()) {
+/** Updates `tasks` (id → task) from one update of a tool step. `live` is false while history loads, `owner` is the subagent it came from. Answers whether anything changed. */
+export function track(tasks, u, live, now = Date.now(), owner = null) {
   const meta = u._meta ?? {}, raw = meta[`${M}backgroundShellId`], id = raw == null ? null : String(raw);
   if (id && meta[`${M}kill`]) return end(tasks.get(id), null, now);
   // IDs can be used again; the `background` mark tells a new command from a step that only reads its output.
   const before = tasks.get(id), reused = before?.end != null && before.call !== u.toolCallId && meta[`${M}background`] === true;
   if (reused) { tasks.delete(id); tasks.set(`${id} ${before.call}`, before); }
+  let changed = false;
   if (id && !tasks.has(id)) {
+    changed = true;
     const command = meta[`${M}backgroundCommand`] ?? u.rawInput?.command ?? u.title ?? 'Command';
-    tasks.set(id, { kind: 'command', id, call: u.toolCallId, command, start: now, end: live ? null : now, code: null, stopping: false });
+    tasks.set(id, { kind: 'command', id, call: u.toolCallId, command, start: now, end: live ? null : now, code: null, stopping: false, ...(owner ? { owner } : {}) });
   }
   const exit = meta.terminal_exit;
-  if (!exit && u.status !== 'failed') return;
-  for (const t of tasks.values()) if (t.call === u.toolCallId) end(t, exit?.exit_code ?? null, now);
+  if (!exit && u.status !== 'failed') return changed;
+  for (const t of tasks.values()) if (t.call === u.toolCallId && end(t, exit ? exit.exit_code ?? null : 1, now)) changed = true;
+  return changed;
 }
 
 export function end(task, code = null, now = Date.now()) {
-  if (task && task.end === null) Object.assign(task, { end: now, code });
+  if (!task || task.end !== null) return false;
+  Object.assign(task, { end: now, code });
+  return true;
 }
+/** What the user stopped did not fail. */
+export const failed = (task) => task.end !== null && Boolean(task.code) && !task.stopped;
+/** Those that ended, the latest first. */
+export const ended = (tasks) => tasks.filter((t) => t.end !== null).sort((a, b) => b.end - a.end);
 
 export const isBackground = (u) => u._meta?.[`${M}backgroundShellId`] != null || u._meta?.[`${M}background`] === true;
 

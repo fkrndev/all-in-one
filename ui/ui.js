@@ -37,6 +37,8 @@ export function menu(anchor, items, parent = null) {
     b.append(...(x.sub ? [icon('right')] : x.checked ? [icon('check')] : x.key ? [el('small', { className: 'key', textContent: x.key })] : []));
     return b;
   }));
+  // One row at a time is lit: the one under the pointer, or the one the arrow keys lead to. While searching, the field keeps the focus.
+  list.onpointermove = (e) => { const b = e.target.closest('button'); if (b && b !== b.ownerDocument.activeElement && b.ownerDocument.activeElement?.tagName !== 'INPUT') b.focus({ preventScroll: true }); };
   const move = (step) => {
     const all = [...list.querySelectorAll('button')], now = all.indexOf(box.ownerDocument.activeElement);
     all[(now + step + all.length) % all.length]?.focus();

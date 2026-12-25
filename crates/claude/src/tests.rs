@@ -67,6 +67,34 @@ fn background_commands_stay_open_until_notified() {
     assert_eq!((&ended[0]["toolCallId"], &ended[0]["_meta"]["terminal_exit"]["exit_code"]), (&json!("t1"), &json!(1)));
 }
 
+/// Recorded from Claude Code 2.1: for these, only `task_started` tells that they run in the background.
+#[test]
+fn monitors_and_commands_of_subagents_are_background_tasks_too() {
+    let started = |task: &str, tool: &str, background: bool| json!({ "type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": tool, "is_backgrounded": background, "task_type": "local_bash" });
+    let ended = |task: &str, tool: &str, status: &str| json!({ "type": "system", "subtype": "task_notification", "task_id": task, "tool_use_id": tool, "status": status, "summary": "x" });
+    let mut t = Translator::new("s");
+    t.feed(says("m", None, json!([{ "type": "tool_use", "id": "t1", "name": "Monitor", "input": { "command": "tail -f x.log", "description": "Errors" } }])));
+    let begun = updates(&t.feed(started("b1", "t1", true)));
+    assert_eq!((&begun[0]["status"], &begun[0]["_meta"]["cognition.ai/backgroundShellId"]), (&json!("in_progress"), &json!("b1")));
+    assert!(updates(&t.feed(result_of("t1", "Monitor started", json!({ "taskId": "b1", "persistent": false })))).is_empty());
+    assert_eq!(updates(&t.feed(ended("b1", "t1", "stopped")))[0]["_meta"]["terminal_exit"], json!({ "exit_code": null }));
+
+    t.feed(says("m2", Some("a1"), json!([{ "type": "tool_use", "id": "t2", "name": "Bash", "input": { "command": "npm test", "run_in_background": true } }])));
+    let begun = updates(&t.feed(started("b2", "t2", true)));
+    let owner = |u: &Value| u["_meta"]["cognition.ai/subagent_context"]["parentAgentId"].clone();
+    assert_eq!((owner(&begun[0]), &begun[0]["_meta"]["cognition.ai/backgroundCommand"]), (json!("a1"), &json!("npm test")));
+    let mut result = result_of("t2", "running", Value::Null);
+    result["parent_tool_use_id"] = "a1".into();
+    assert!(updates(&t.feed(result)).is_empty());
+    let over = updates(&t.feed(ended("b2", "t2", "failed")));
+    assert_eq!((owner(&over[0]), &over[0]["_meta"]["terminal_exit"]["exit_code"]), (json!("a1"), &json!(1)));
+
+    // A command that is waited for ends as before.
+    t.feed(says("m3", None, json!([{ "type": "tool_use", "id": "t3", "name": "Bash", "input": { "command": "ls" } }])));
+    assert!(updates(&t.feed(started("b3", "t3", false))).is_empty());
+    assert_eq!(updates(&t.feed(result_of("t3", "a", json!({ "stdout": "a" }))))[0]["status"], "completed");
+}
+
 #[test]
 fn subagents_own_their_steps() {
     let mut t = Translator::new("s");

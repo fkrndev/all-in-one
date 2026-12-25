@@ -27,5 +27,9 @@ await h.run(async () => {
   await key('Escape'); await until('nothing is left behind', `!document.querySelector('.menu, .point')`);
 
   await open('two'); await go([700, 400]); await press(); ok('a click elsewhere closes it', await js(`!document.querySelector('.menu, .point')`));
+  // Only one row is lit, and it is clear whose account this session uses.
+  const lit = `[...document.querySelectorAll('.menu button')].filter((b) => b.matches(':hover, :focus')).map((b) => b.querySelector('.label').firstChild.textContent).join()`;
+  await go(await middle(id('account'))); await press(); await until('the account menu', `!!${item('Settings')}`); await go(await middle(item('Claude'))); ok('one row is lit', await js(lit) === 'Claude', await js(lit));
+  ok('the agent in use is marked', await js(`/In use/.test(${item('Devin')}.innerText) && !/In use/.test(${item('Claude')}.innerText)`)); await h.shot('account'); await key('ArrowUp'); ok('the arrow keys go on from there', await js(`document.activeElement.innerText.startsWith('Devin') && getComputedStyle(${item('Claude')}).backgroundColor === 'rgba(0, 0, 0, 0)'`)); await key('Escape');
   await js(`['active', 'agent', 'only'].forEach((k) => localStorage.removeItem(k))`);
 });

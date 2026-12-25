@@ -9,7 +9,7 @@ const second = () => new Promise((done) => setTimeout(done, 1000));
 const started = Date.now();
 
 const task = await createTaskSpace(about.name), page = task.page('p1');
-/** The user allowed one site, so a page that leads somewhere else is not read. */
+/** Only the site that was named, so a page that leads somewhere else, such as a sign-in page, is not read. */
 async function read() {
   const { origin, text } = await look();
   if (origin !== about.origin) throw new Error(`The page leads to ${origin}. Watch that address instead, or let the user sign in first if it asks for that.`);

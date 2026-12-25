@@ -2,14 +2,16 @@
 import { el, markdown } from './render.js';
 import { icon } from './icons.js';
 import { elapsed } from './summary.js';
+import { ended, failed } from './tasks.js';
+import { TASK_ICON } from './environment.js';
 
-export function taskView({ kill }) {
+export function taskView({ kill, waits }) {
   const node = el('div', { className: 'task-view' });
   let selected = null, shown = '', last = null;
 
-  const state = (t) => (t.end === null ? (t.stopping ? 'Stopping…' : 'Running') : t.code ? 'Failed' : 'Finished');
+  const state = (t) => (t.end === null ? (t.stopping ? 'Stopping…' : t.kind === 'wait' ? 'Waiting' : 'Running') : failed(t) ? 'Failed' : t.stopped ? 'Stopped' : 'Finished');
   const length = (t) => { const s = el('span', { textContent: elapsed((t.end ?? Date.now()) - t.start) }); if (t.end === null) s.dataset.start = t.start; return s; };
-  const output = (s, t) => ((s.tools.get(t.call)?.data ?? s.kept?.get(t.call))?.content ?? []).filter((c) => c.content?.type === 'text').map((c) => c.content.text).join('\n').replace(/^\n+|\n+$/g, '');
+  const output = (s, t) => ((s.tools.get(t.call)?.data ?? s.kept?.get(t.call) ?? s.agents.get(t.owner)?.view?.tools.get(t.call)?.data)?.content ?? []).filter((c) => c.content?.type === 'text').map((c) => c.content.text).join('\n').replace(/^\n+|\n+$/g, '');
   const stop = (s, t) => el('button', { className: 'stop', title: 'Stop', ariaLabel: `Stop ${t.command}`, disabled: t.stopping, onclick: (e) => { e.stopPropagation(); kill(s, t); } }, el('i'));
 
   const head = (s, t, ...facts) => [
@@ -28,20 +30,21 @@ export function taskView({ kill }) {
   function draw(s) {
     last = s;
     if (!s || !node.isConnected) return;
-    const tasks = [...s.agents.values(), ...s.tasks.values()], t = tasks.find((x) => x === selected);
+    const tasks = [...s.agents.values(), ...s.tasks.values(), ...waits(s)], t = tasks.find((x) => x === selected);
     const text = t?.kind === 'command' ? output(s, t) : '';
     const key = JSON.stringify([s.id, t?.id, text, tasks.map((x) => ({ ...x, view: 0 }))]);
     if (key === shown) return;
     shown = key;
     if (!t) {
       const row = (x) => el('div', { className: `task ${state(x).toLowerCase()}` },
-        el('button', { className: 'open', title: x.command, onclick: () => { selected = x; draw(last); } }, icon(x.kind === 'agent' ? 'agent' : 'terminal'), el('span', { textContent: x.command }), el('small', {}, x.end === null ? '' : state(x) + ' · ', length(x))), ...(x.end === null ? [stop(s, x)] : []));
-      const running = tasks.filter((x) => x.end === null), done = tasks.filter((x) => x.end !== null).reverse();
-      node.replaceChildren(...(tasks.length ? [] : [el('p', { className: 'note', textContent: 'Subagents and commands that keep running in the background show up here.' })]),
-        ...(running.length ? [el('h2', { textContent: 'Running' }), ...running.map(row)] : []), ...(done.length ? [el('h2', { textContent: 'Finished' }), ...done.map(row)] : []));
+        el('button', { className: 'open', title: x.command, onclick: () => { selected = x; draw(last); } }, icon(TASK_ICON[x.kind]), el('span', { textContent: x.command }), el('small', {}, x.end === null ? '' : state(x) + ' · ', length(x))), ...(x.end === null ? [stop(s, x)] : []));
+      const running = tasks.filter((x) => x.end === null), done = ended(tasks), bad = done.filter(failed).length;
+      node.replaceChildren(...(tasks.length ? [] : [el('p', { className: 'note', textContent: 'Subagents, commands that keep running in the background, and what an agent is waiting for show up here.' })]),
+        ...(running.length ? [el('h2', { textContent: 'Running' }), ...running.map(row)] : []), ...(done.length ? [el('h2', {}, 'Finished', ...(bad ? [el('span', { className: 'failed', textContent: `${bad} failed` })] : [])), ...done.map(row)] : []));
       return;
     }
     if (t.kind === 'agent') return drawAgent(s, t);
+    if (t.kind === 'wait') return node.replaceChildren(...head(s, t), el('pre', { className: 'command', textContent: t.task }));
     const old = node.querySelector('.output'), follow = !old || old.dataset.call !== t.call || old.scrollHeight - old.scrollTop - old.clientHeight < 40, top = old?.scrollTop;
     const screen = el('pre', { className: 'output' }, text, ...(t.end === null ? [] : [`${text ? '\n\n' : ''}[${t.code === null ? 'ended' : `exited with code ${t.code}`}]`]));
     screen.dataset.call = t.call;

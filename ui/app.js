@@ -125,9 +125,9 @@ const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, b
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
   codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
-  saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill,
+  saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill, waits: (s) => awake.list(s),
 });
-const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill }), usagePage = usageView({ ask: report1, plan });
+const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill, waits: (s) => awake.list(s) }), usagePage = usageView({ ask: report1, plan });
 // Made early, because the title bar already asks it for chapters.
 const notes = messages({
   store, keyOf: markOf, guard, fork, textOf: (s, node) => textIn(s, node), nameOf: (s) => agentOf(s).name, changed: () => draw(), attach: (x) => box.addQuote(x),
@@ -1058,7 +1058,7 @@ $('account').onclick = () => {
     '-', ...Object.values(agents).map((agent) => {
       const x = accounts.get(agent.id);
       if (!x?.signedIn) return { label: agent.name, detail: x?.name === agent.name ? 'Checking…' : 'Not signed in', note: 'Sign in…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) };
-      return { label: agent.name, detail: [x.name, x.plan].filter(Boolean).join(' · '), hint: x.email, sub: () => [
+      return { label: agent.name, detail: [x.name, x.plan].filter(Boolean).join(' · '), hint: x.email === x.name ? '' : x.email, note: current && agentOf(current) === agent ? 'In use' : '', sub: () => [
         { label: x.key ? 'Sign in with a subscription…' : 'Switch account…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) },
         ...(agent === agents.devin ? [{ label: 'Open account page', run: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) }] : []),
         ...(x.key ? [] : [{ label: 'Sign out', danger: true, run: () => signOut(agent) }])] };
@@ -1345,13 +1345,13 @@ function nudge(s, text) {
 const wake = waker({
   watch,
   find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text),
-  nudge,
+  nudge, changed: refresh,
 });
 /** Files that agents monitor, by ID: what to do with new lines. */
 const followed = new Map();
 listen('file-lines', ({ payload: { id, lines } }) => followed.get(id)?.(lines));
 const monitor = monitors({
-  nudge, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text), busy: (s) => s.busy,
+  nudge, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text), busy: (s) => s.busy, changed: refresh,
   async open(s, file, on) {
     const { path, exists, outside: far } = await invoke('follow_target', { folders: [s.cwd, ...s.folders], file }), shown = path.replace(/^\\\\\?\\/, '');
     if (far && !s.files?.has(path)) {
@@ -1400,6 +1400,8 @@ const awake = {
     return wake.answer(payload);
   },
   stop(s) { wake.stop(s); monitor.stop(s); workflow.stop(s); },
+  /** What it waits for, to show under Background tasks. */
+  list: (s) => [...wake.list(s), ...monitor.list(s)],
 };
 const secrets = envCards({
   invoke, guard, nudge, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, nameOf: (s) => agentOf(s).name, card: (s, parts) => talk.secrets(s, parts),
@@ -1907,6 +1909,7 @@ async function handOff(s) {
 }
 
 async function kill(s, task) {
+  if (task.kind === 'wait') return task.cancel();
   task.stopping = true;
   refresh();
   const stopIt = () => (task.cancel ? task.cancel() : task.helper ? crew.stop(s, task.id) : !agentOf(s).extras ? invoke('claude_control', { session: s.id, request: { subtype: 'stop_task', task_id: task.taskId ?? task.id } }) : task.kind === 'agent' ? extra(s, 'subagent/cancel', { agentId: task.id }) : invoke('kill_task', { session: s.id, task: task.id }));
@@ -1916,6 +1919,7 @@ async function kill(s, task) {
       await stopIt();
       for (let i = 0; i < 50 && task.end === null; i++) await new Promise((r) => setTimeout(r, 100));
       if (task.end === null) throw `${agentOf(s).name} could not stop “${task.command}”. It is still running.`;
+      task.stopped = true;
     } finally { task.stopping = false; refresh(); }
   });
 }
@@ -1973,7 +1977,7 @@ function receive(s, u, about) {
   const owner = ownerOf(u);
   if (owner && u.sessionUpdate !== 'usage_update') {
     const a = s.agents.get(owner);
-    if (a) { draw1(a.view, u); if (u.sessionUpdate === 'tool_call_update' && u.status === 'completed') { refresh(); if (s === current && !s.loading) { changes.soon(); dock.reload(); } } }
+    if (a) { draw1(a.view, u); if (u.toolCallId && track(s.tasks, { ...a.view.tools.get(u.toolCallId)?.data, ...u }, !s.loading, Date.now(), owner)) refresh(); if (u.sessionUpdate === 'tool_call_update' && u.status === 'completed') { refresh(); if (s === current && !s.loading) { changes.soon(); dock.reload(); } } }
     return;
   }
   if (KINDS.has(u.sessionUpdate)) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { track, report, describe, isAuto, AUTO, resume, wakesItself } from '../ui/tasks.js';
+import { track, end, ended, failed, report, describe, isAuto, AUTO, resume, wakesItself } from '../ui/tasks.js';
 
 const bg = (id, extra = {}) => ({ toolCallId: `call-${id}`, status: 'completed', rawInput: { command: `run ${id}` }, _meta: { 'cognition.ai/backgroundShellId': id, ...extra } });
 
@@ -54,4 +54,22 @@ test('a reused shell id starts a new task, but reading its output does not', () 
   assert.equal(tasks.size, 1);
   track(tasks, start('two'), true, 4);
   assert.deepEqual([...tasks.values()].map((t) => [t.command, t.end]), [['one', 2], ['two', null]]);
+});
+
+test('failed counts what went wrong, not what the user stopped, and the latest comes first', () => {
+  const tasks = new Map(), exit = (id, code) => ({ toolCallId: `call-${id}`, _meta: { terminal_exit: { exit_code: code } } });
+  for (const id of ['good', 'wrong', 'stopped']) assert.equal(track(tasks, bg(id), true, 1), true);
+  assert.equal(track(tasks, bg('good'), true, 2), false);
+  tasks.get('stopped').stopped = true;
+  track(tasks, exit('wrong', 1), true, 5); track(tasks, exit('stopped', 137), true, 6); track(tasks, exit('good', 0), true, 7);
+  const list = ended([...tasks.values()]);
+  assert.deepEqual(list.map((t) => t.id), ['good', 'stopped', 'wrong']);
+  assert.deepEqual(list.filter(failed).map((t) => t.id), ['wrong']);
+  assert.equal(end(tasks.get('good')), false);
+});
+
+test('a command of a subagent remembers whose it is', () => {
+  const tasks = new Map();
+  track(tasks, bg('a'), true, 1, 'helper');
+  assert.equal(tasks.get('a').owner, 'helper');
 });
