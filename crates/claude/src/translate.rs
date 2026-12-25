@@ -37,6 +37,8 @@ pub struct Translator {
     edited: HashSet<String>,
     /// Background tasks: task ID to the ID of its `tool_use`, whether it is a subagent, and the subagent that started it.
     tasks: HashMap<String, (String, bool, Option<String>)>,
+    /// The task IDs of all subagents so far.
+    agents: HashSet<String>,
     todos: Vec<(String, Value)>,
     /// The last message of the main conversation: where to continue when what follows is undone.
     leaf: Value,
@@ -261,6 +263,13 @@ impl Translator {
                 self.background(out, task, id, &input, parent);
                 continue;
             }
+            // What the main agent tells a subagent belongs in the conversation of that subagent too.
+            if let Some(text) = input["message"].as_str().filter(|_| name == "SendMessage" && !failed && extra["success"] != false) {
+                let task = extra["resumedAgentId"].as_str().or(input["to"].as_str()).unwrap_or_default();
+                if self.agents.contains(task) {
+                    self.both(out, marker(task, "in_progress", "subagent_message", json!({ "agentId": task, "taskId": task, "message": text })));
+                }
+            }
             let mut update = json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": if failed { "failed" } else { "completed" } });
             if let Some(diff) = (!failed).then(|| full_diff(&name, &input, extra)).flatten() {
                 update["content"] = json!([diff]);
@@ -305,13 +314,18 @@ impl Translator {
                     self.begin(out);
                 }
             }
-            // A subagent that is waited for ends through its tool result, so only background ones are noted here.
-            "task_started" if message["task_type"] == "local_agent" && message["is_backgrounded"] == false => {}
             "commands_changed" => out.push(self.update(commands(&message["commands"]))),
             "task_started" => {
                 let (Some(task), Some(tool)) = (message["task_id"].as_str(), message["tool_use_id"].as_str()) else { return };
                 if message["task_type"] == "local_agent" {
-                    self.tasks.insert(task.to_owned(), (tool.to_owned(), true, None));
+                    // A subagent that is waited for ends through its tool result.
+                    let background = message["is_backgrounded"] != false;
+                    if background {
+                        self.tasks.insert(task.to_owned(), (tool.to_owned(), true, None));
+                    }
+                    self.agents.insert(task.to_owned());
+                    // One that goes on after it was done keeps its task ID, but `tool` is then the message that woke it.
+                    self.both(out, marker(tool, "in_progress", "subagent_task", json!({ "agentId": tool, "taskId": task, "isBackground": background })));
                 } else if message["is_backgrounded"] == true {
                     if let Some((_, input, parent)) = self.tools.get(tool).cloned() {
                         self.background(out, task, tool, &input, parent.as_deref());
@@ -322,7 +336,7 @@ impl Translator {
                 let Some((tool, agent, parent)) = message["task_id"].as_str().and_then(|id| self.tasks.remove(id)) else { return };
                 let good = message["status"] == "completed";
                 let update = if agent {
-                    marker(&tool, "completed", "subagent_completed", json!({ "agentId": tool, "success": good, "summary": message["summary"] }))
+                    marker(&tool, "completed", "subagent_completed", json!({ "agentId": tool, "taskId": message["task_id"], "success": good, "summary": message["summary"] }))
                 } else {
                     json!({
                         "sessionUpdate": "tool_call_update", "toolCallId": tool, "status": if good { "completed" } else { "failed" },

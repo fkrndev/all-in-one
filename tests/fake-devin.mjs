@@ -145,6 +145,16 @@ async function turn(id, whole) {
     shells.set(shell, exit);
     if (ms) setTimeout(() => exit(2), ms);
   }
+  // Recorded from Devin 3000.17.16: it goes on under its old ID, with the message as its task, and answers only in its summary.
+  const resumed = text.match(/run_subagent with resume set to (\S+),/)?.[1];
+  if (resumed) {
+    const message = text.split('\nMessage:\n')[1], mark = (status, _meta) => update(id, { sessionUpdate: 'tool_call_update', toolCallId: resumed, status, _meta });
+    update(id, { sessionUpdate: 'tool_call', toolCallId: `${resumed}-again`, title: 'Resumed subagent Count files', rawInput: { title: 'Follow-up', task: message, resume: resumed } });
+    mark('in_progress', { 'cognition.ai/subagent_started': { agentId: resumed, title: 'Count files', task: message, profile: 'Explore', depth: 1, isBackground: false, model: 'Subagent Free Default' } });
+    await sleep(1500);
+    mark('completed', { 'cognition.ai/subagent_completed': { agentId: resumed, success: true, summary: `Helper heard: ${message}`, depth: 1 } });
+    update(id, { sessionUpdate: 'tool_call_update', toolCallId: `${resumed}-again`, status: 'completed' });
+  }
   if (text.includes('SUBAGENT')) {
     // The messages follow recordings of Devin 3000.17.16.
     const agentId = randomUUID().slice(0, 8), mine = { 'cognition.ai/subagent_context': { parentAgentId: agentId } }, slow = text.includes('ENDLESS');

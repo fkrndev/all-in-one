@@ -62,6 +62,8 @@ async function say(text, thinking) {
 }
 const result = (id, content, extra, { parent = null, failed = false } = {}) => send({ type: 'user', parent_tool_use_id: parent, tool_use_result: extra, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: failed }] } });
 
+/** Subagents: task ID to the ID of their step. */
+const tasks = new Map();
 /** Uses one tool; `ask` means asking for permission first. */
 async function use(name, input, { ask = false, parent = null, done = () => ['ok', {}] } = {}) {
   const id = `toolu_${randomUUID().slice(0, 8)}`;
@@ -103,9 +105,21 @@ async function answer(text) {
     if (reply.interrupt) turn.stopped = true; else await say(`Answer: ${JSON.stringify(reply.updatedInput?.answers ?? reply.message)}`);
   }
   if (text.includes('PROPOSE')) { const ok = await use('ExitPlanMode', { plan: '# Plan\n\n- step one' }, { ask: true }); if (ok) { state.mode = 'acceptEdits'; send({ type: 'system', subtype: 'status', status: null, permissionMode: state.mode }); } }
+  // Recorded from Claude Code 2.1: a subagent that was done goes on under its old step, but its task then names the message that woke it.
+  const to = text.match(/with SendMessage to (\S+),/)?.[1];
+  if (to && !text.includes('IGNORE')) {
+    const message = text.split('\nMessage:\n')[1], old = tasks.get(to);
+    await use('SendMessage', { to, message }, { done: (_, id) => {
+      send({ type: 'system', subtype: 'task_started', task_id: to, tool_use_id: id, is_backgrounded: true, task_type: 'local_agent' });
+      setTimeout(() => { assistant([{ type: 'text', text: `Helper heard: ${message}` }], old); send({ type: 'system', subtype: 'task_notification', task_id: to, tool_use_id: id, status: 'completed', summary: `Helper heard: ${message}` }); }, 2500);
+      return ['{"success":true}', { success: true, resumedAgentId: to }];
+    } });
+  }
   if (text.includes('SUBAGENT')) {
-    const id = `toolu_${randomUUID().slice(0, 8)}`;
+    const id = `toolu_${randomUUID().slice(0, 8)}`, task = randomUUID().slice(0, 8);
+    tasks.set(task, id);
     assistant([{ type: 'tool_use', id, name: 'Agent', input: { description: 'Count files', prompt: 'Count the files here.', subagent_type: 'Explore' } }]);
+    send({ type: 'system', subtype: 'task_started', task_id: task, tool_use_id: id, is_backgrounded: false, task_type: 'local_agent' });
     assistant([{ type: 'text', text: 'Helper is thinking.' }], id);
     await use('Glob', { pattern: '*' }, { parent: id, done: () => ['helper-only-output', {}] });
     // Recorded from Claude Code 2.1: the result of a subagent's step carries no details, only `task_started` tells of the background.

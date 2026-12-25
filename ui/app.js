@@ -38,6 +38,7 @@ import { taskView } from './taskview.js';
 import { AUTO, UNPAUSED, track, end, report, describe, resume, wakesItself } from './tasks.js';
 import { category } from './summary.js';
 import { ownerOf, trackAgent } from './subagents.js';
+import { messenger } from './messenger.js';
 import { sideChat, RECAP } from './sidechat.js';
 import { usageView, usageCard, isReport } from './usage.js';
 import { agents, agentOf, agentsOf, otherThan, outOfQuota } from './agents.js';
@@ -128,7 +129,7 @@ const env = environment({ node: $('environment'), guard, listConnectors, addFold
   codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
   saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill, waits: (s) => awake.list(s), shares: (s) => shares() && placeOf(s.cwd)?.kind !== 'ssh',
 });
-const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill, waits: (s) => awake.list(s) }), usagePage = usageView({ ask: report1, plan });
+const changesNode = el('div', { className: 'changes' }), taskPage = taskView({ kill, post: { can: (...x) => post.can(...x), waits: (...x) => post.waits(...x), send: (...x) => post.send(...x), again: (...x) => post.again(...x), drop: (...x) => post.drop(...x) }, nameOf: (s) => agentOf(s).name, waits: (s) => awake.list(s) }), usagePage = usageView({ ask: report1, plan });
 // Made early, because the title bar already asks it for chapters.
 const notes = messages({
   store, keyOf: markOf, guard, fork, textOf: (s, node) => textIn(s, node), nameOf: (s) => agentOf(s).name, changed: () => draw(), attach: (x) => box.addQuote(x),
@@ -1070,6 +1071,7 @@ $('account').onclick = () => {
 
 let planned = false;
 function refresh() {
+  for (const s of sessions.values()) if (s.agents.size) post.look(s);
   if (planned) return;
   planned = true;
   requestAnimationFrame(() => { planned = false; draw(); });
@@ -1345,6 +1347,12 @@ function nudge(s, text) {
   deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] });
   return true;
 }
+/** The user's messages to subagents. */
+const post = messenger({
+  claude: (s) => !agentOf(s).extras, changed: refresh,
+  free: (s) => s.ready && !s.busy && !s.loading && !s.reading && !s.reviewing && !s.queue.length && !s.asks.size && sessions.has(s.id),
+  deliver(s, text) { goOn(s); return deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); },
+});
 const wake = waker({
   watch,
   find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text),
@@ -1976,6 +1984,14 @@ function receive(s, u, about) {
   const helper = trackAgent(s.agents, u, !s.loading);
   if (helper) {
     helper.view ??= subview(s.cwd);
+    if (helper.news) {
+      const { said, before } = helper.news, v = helper.view;
+      delete helper.news;
+      // Devin only gives the answer in its summary, which now makes room for the next one.
+      if (before.trim() && before.trim() !== v.lastText?.trim()) draw1(v, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: before } });
+      talk.stream(v, 'user', { type: 'text', text: said }, crypto.randomUUID());
+      post.arrived(helper);
+    }
     // Ending while the main agent is idle means nobody is waiting for the result.
     if (helper.end !== null && !s.loading && !agentOf(s).continuesAlone && helper.background && !helper.stopping && !s.busy) announce(s, helper);
     return refresh();

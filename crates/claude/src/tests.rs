@@ -291,3 +291,25 @@ fn a_session_from_elsewhere_becomes_an_ordinary_record() {
     assert_eq!(log[6]["content"]["text"], "/review 12");
     assert_eq!((&log[8]["content"]["mimeType"], &log[9]["content"]["text"]), (&json!("image/png"), &json!("this")));
 }
+
+/// Recorded from Claude Code 2.1: a message to a subagent that was done starts it again, with the message as its step.
+#[test]
+fn a_subagent_that_is_woken_keeps_its_task() {
+    let mut t = Translator::new("s");
+    let started = |tool: &str, background: bool| json!({ "type": "system", "subtype": "task_started", "task_id": "x9", "tool_use_id": tool, "is_backgrounded": background, "task_type": "local_agent" });
+    let mark = |u: &Value, name: &str| u["_meta"][format!("cognition.ai/{name}")].clone();
+    t.feed(says("m", None, json!([{ "type": "tool_use", "id": "t1", "name": "Agent", "input": { "description": "Count", "prompt": "Count." } }])));
+    assert_eq!(mark(&updates(&t.feed(started("t1", false)))[0], "subagent_task"), json!({ "agentId": "t1", "taskId": "x9", "isBackground": false }));
+    t.feed(result_of("t1", "two", json!({ "status": "completed", "agentId": "x9" })));
+
+    t.feed(says("m2", None, json!([{ "type": "tool_use", "id": "t2", "name": "SendMessage", "input": { "to": "x9", "message": "And folders?" } }])));
+    assert_eq!(mark(&updates(&t.feed(started("t2", true)))[0], "subagent_task")["taskId"], "x9");
+    let told = updates(&t.feed(result_of("t2", "ok", json!({ "success": true, "resumedAgentId": "x9" }))));
+    assert_eq!(mark(&told[0], "subagent_message"), json!({ "agentId": "x9", "taskId": "x9", "message": "And folders?" }));
+    let over = updates(&t.feed(json!({ "type": "system", "subtype": "task_notification", "task_id": "x9", "tool_use_id": "t2", "status": "completed", "summary": "three" })));
+    assert_eq!(mark(&over[0], "subagent_completed")["taskId"], "x9");
+
+    // To another session, or refused: nothing to show.
+    t.feed(says("m3", None, json!([{ "type": "tool_use", "id": "t3", "name": "SendMessage", "input": { "to": "someone", "message": "Hi" } }])));
+    assert_eq!(updates(&t.feed(result_of("t3", "ok", json!({ "success": true })))).len(), 1);
+}
