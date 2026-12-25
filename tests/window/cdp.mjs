@@ -25,6 +25,8 @@ export async function launch(exe, folder, dir, env = {}) {
   // The window never really gets the focus, so the app is told otherwise, unless a test says so.
   await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
   await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('readystatechange', () => { const t = window.__TAURI_INTERNALS__; if (document.readyState !== 'interactive' || !t) return; const old = t.invoke; t.invoke = (c, a, o) => (c === 'plugin:window|is_focused' ? Promise.resolve(window.fokusTes ?? true) : old(c, a, o)); });` });
+  // In every test: a dialog or menu whose content is wider than itself counts as an error.
+  await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `new MutationObserver((list) => { for (const { addedNodes } of list) for (const box of addedNodes) if (box.matches?.('.dialog, .menu')) setTimeout(() => { if (box.isConnected && box.scrollWidth > box.clientWidth + 1) throw new Error('Too wide for its box: ' + box.innerText.slice(0, 80)); }, 60); }).observe(document, { childList: true, subtree: true })` });
   await cdp('Runtime.evaluate', { expression: `window.dispatchEvent(new PointerEvent('pointermove', { movementX: 5 }))` });
   const js = async (expression) => {
     const r = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
