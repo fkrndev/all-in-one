@@ -40,7 +40,7 @@ const ago = (at, now = Date.now()) => { const m = Math.round((now - new Date(at)
  * `sessions()`: all sessions that may be seen. `updates(s, n)`: the history of the last `n` messages. `allow(from, to, what)` asks the
  * user. `deliver(s, message)` sends or queues. `suggested(s, task)` shows the card.
  */
-export function crossing({ sessions, find, updates, allow, unasked, deliver, suggested }) {
+export function crossing({ limited = () => true, sessions, find, updates, allow, unasked, deliver, suggested }) {
   const say = (text, bad = false) => ({ content: [{ type: 'text', text }], ...(bad ? { isError: true } : {}) });
   const line = (s) => `- id ${markOf(s)}: “${s.title || 'Untitled'}”, ${agentOf(s).name}, in ${folderName(s.home)}, ${s.asks?.size ? 'waiting for the user' : s.busy ? 'working' : 'idle'}, last used ${s.busy ? 'just now' : ago(s.updatedAt)}`;
   const agreed = new Set();
@@ -79,7 +79,7 @@ export function crossing({ sessions, find, updates, allow, unasked, deliver, sug
       const text = String(a.message ?? '').trim();
       if (!text) return say('Write a message.', true);
       const hops = (from.hops ?? 0) + 1;
-      if (hops > HOPS) return say('These sessions have sent each other several messages without the user. Stop here and tell the user what is still open.', true);
+      if (limited(from) && hops > HOPS) return say('These sessions have sent each other several messages without the user. Stop here and tell the user what is still open.', true);
       if (!await permit(from, to, 'send')) return say('The user did not allow you to send messages to that session.', true);
       const busy = to.busy, whole = relay({ title: from.title || 'Untitled', id: markOf(from) }, text);
       await deliver(to, { text: whole, blocks: [{ type: 'text', text: whole }], hops });

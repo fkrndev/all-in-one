@@ -14,7 +14,7 @@ const { invoke } = window.__TAURI__.core;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i, MARKDOWN = /\.(md|mdx|markdown)$/i;
 const FIXED = { changes: { title: 'Changes', icon: 'branch' }, tasks: { title: 'Background tasks', icon: 'stack' }, side: { title: 'Side chat', icon: 'chat' }, usage: { title: 'Usage', icon: 'chart' }, preview: { title: 'Preview', icon: 'globe' }, call: { title: 'Call transcript', icon: 'mic' } };
 
-export function sidePanel({ node, views, folder, guard, mention, openTerminal, preview, shown, hide, saved, unsaved, attach, zoom }) {
+export function sidePanel({ node, views, folder, guard, mention, openTerminal, preview, shown, hide, emptied, saved, unsaved, attach, zoom }) {
   const tabs = el('div', { className: 'tabs', role: 'tablist' }), body = el('div', { className: 'side-body' });
   const plus = el('button', { className: 'tool-button', title: 'Open…', ariaLabel: 'Open' }, icon('plus'));
   const wide = el('button', { className: 'tool-button', title: 'Expand', ariaLabel: 'Expand' }, icon('expand'));
@@ -79,7 +79,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
     all = all.filter((x) => x !== t);
     if (now() === t) active.set(t.key, mine[at + 1] ?? mine[at - 1]);
     unsaved(pending());
-    if (!here().length && !treeOn) hide(); else draw();
+    if (!here().length && !treeOn) emptied(); else draw();
   }
   /** Names of files with unsaved edits, in all folders. */
   const pending = () => [...all, ...out.map((x) => x.tab)].filter((t) => t.dirty?.()).map((t) => t.title);

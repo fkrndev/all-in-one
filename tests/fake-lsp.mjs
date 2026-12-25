@@ -13,13 +13,16 @@ const answers = {
   'textDocument/hover': (p) => ({ contents: { kind: 'markdown', value: `the word ${wordAt(p)}` } }),
   'textDocument/documentSymbol': (p) => files.get(p.textDocument.uri).split('\n').flatMap((line, at) => { const m = /function (\w+)/.exec(line); return m ? [{ name: m[1], kind: 12, range: { start: { line: at, character: 0 }, end: { line: at, character: 1 } } }] : []; }),
 };
-let changed = true;
+let changed = true, configured = false;
 function got(m) {
   if (m.method === 'exit') { log('exit'); process.exit(); }
   if (m.method === 'initialized') { log('started'); send({ id: ids++, method: 'window/workDoneProgress/create', params: { token: 1 } }); send({ method: '$/progress', params: { token: 1, value: { kind: 'begin', title: 'Reading' } } }); setTimeout(() => send({ method: '$/progress', params: { token: 1, value: { kind: 'end' } } }), 3000); }
   if (m.method === 'textDocument/didOpen') { files.set(m.params.textDocument.uri, m.params.textDocument.text); check(m.params.textDocument.uri); }
   if (m.method === 'textDocument/didChange') { files.set(m.params.textDocument.uri, m.params.contentChanges[0].text); check(m.params.textDocument.uri); }
+  if (m.method === 'workspace/didChangeConfiguration') configured = true;
   if (m.id == null || !m.method) return;
+  // Like Pyright, which never answers before it was told the settings.
+  if (!configured && m.method !== 'initialize') return;
   // Once, as if the project changed while it was thinking.
   if (m.method === 'textDocument/references' && changed) { changed = false; return send({ id: m.id, error: { code: -32801, message: 'content modified' } }); }
   send(answers[m.method] ? { id: m.id, result: answers[m.method](m.params) ?? null } : { id: m.id, error: { code: -32601, message: 'unknown' } });

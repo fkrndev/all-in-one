@@ -99,16 +99,23 @@ a window, with its own profile. Sites other than `localhost` need your approval,
 - **Open side by side** in a session's "⋯" menu, or Ctrl+click in the sidebar, shows two sessions next to each other.
 - Agents continue by themselves when something they started in the background ends, so you can tell one to wait and then go on. Claude does this
   on its own. Devin gets tools for it from the app: one to be woken when a command or subagent ends, and one to be woken after some time. Each time
-  uses one turn. After 10 such turns without a message from you, or after Stop, Devin waits for you.
+  uses one turn. Agents never stop going on by themselves, unless you press Stop or turn on **Pause after going on by itself** in Settings. It is off at first; you choose the number (10 to begin with) and whether it counts for Devin, Claude or both.
 - Agents can also wait for a web page, such as a new message in a chat. Devin has a tool for it: the app opens the page in [ego lite](https://lite.ego.app)
   with your sign-ins, only reads its text, asks you once per site, and wakes Devin at the first change. Claude does it with a background command of its own.
+- Devin also gets tools it lacks: **monitor** wakes it at matching lines in a log while the command goes on, **workflow** lets several helpers work on the
+  steps of a plan, **notify_user** shows a Windows notification, and **language** answers questions about definitions, uses and errors from the language
+  server of the project, if one is installed. That server only runs while it is asked something and stops after five minutes.
+- Agents can ask for something with a **form** on a card in the conversation. Secret fields go straight into `.env` and are not sent to the model. The **+**
+  next to the message box has **Add to .env** for doing that yourself.
+- Pictures a step read or made show small on its row. Click one to see it large.
 - You can type and press Enter while an agent is still starting. The message is sent as soon as the agent is ready.
 - **Active** at the top of the sidebar collects the sessions that work, need you, or were used in the last 24 hours, from every folder and both agents.
   "⋯" → **Remove from Active** takes one out until you use it again; the button next to the agent filter turns the section off.
 - Drag sessions in the sidebar to put them in your own order. New ones still appear on top. Escape puts a dragged one back.
-- Settings has 11 color themes, each with a light and a dark version.
-- When an answer is cut off at the model's output limit, the agent is told to go on from there. After three times in a row it stops and tells you, because it may be
-  going around in circles.
+- Settings has 11 color themes, each with a light and a dark version and a scene that goes with it. Pick another scene, use a picture of your own, or turn it off.
+- **Code view** (`Ctrl+E`) shows the folders of the project next to its files, for changes you make by hand. Drag the edge of the sidebar to make it wider.
+- When an answer is cut off at the model's output limit, the agent is told to go on from there. With the pause below turned on, it stops after three
+  times in a row, because it may be going around in circles.
 - **Scheduled** sends a saved message to an agent once, hourly, daily, on weekdays, weekly, or when you press **Run now**. You can also ask for it in
   a conversation; the agent proposes, and you check and save. The app has to be open. A missed run can happen once when it opens again.
 

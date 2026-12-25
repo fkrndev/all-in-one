@@ -217,6 +217,8 @@ impl Running {
         let answer = server.request("initialize", hello).await?;
         let _ = server.abilities.set(answer["capabilities"].clone());
         server.notify("initialized", json!({})).await?;
+        // Some servers, such as Pyright, only begin once they were told the settings.
+        server.notify("workspace/didChangeConfiguration", json!({ "settings": {} })).await?;
         Ok(server)
     }
 
@@ -650,6 +652,37 @@ mod tests {
         assert_eq!(wrong(&[json!({ "severity": 2, "message": "b", "range": range(0, 0) }), json!({ "severity": 1, "message": "a", "range": range(4, 4) }), json!({ "severity": 4, "message": "c", "range": range(1, 1) })]), "Error on line 5: a\nWarning on line 1: b");
         assert_eq!(words(&json!([{ "language": "ts", "value": "let a" }, "text"])), "let a\n\ntext");
         assert_eq!(name(file.parent().unwrap(), &file), "a.ts");
+    }
+
+    /// With a real server: `REAL_LSP="path" cargo test -- --ignored --nocapture real_server`, for a server for Python.
+    #[test]
+    #[ignore = "needs a language server"]
+    fn real_server() {
+        let root = simple(&std::fs::canonicalize(std::env::temp_dir()).unwrap()).join(format!("aio-lsp-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("shop.py"), "def price(total: int) -> int:\n    return total * 2\n\nprint(price(3))\n").unwrap();
+        std::fs::write(root.join("bill.py"), "from shop import price\n\nresult: str = price(4)\n").unwrap();
+        let program = std::env::var_os("REAL_LSP").unwrap().into();
+        tauri::async_runtime::block_on(async {
+            let begun = Instant::now();
+            let place = locate(std::slice::from_ref(&root), "shop.py").unwrap();
+            let server = Running::start(program, &["--stdio"], &place.root, place.language).await.unwrap();
+            eprintln!("started {:?}", begun.elapsed());
+            let (text, _) = server.show(&place.file, place.id).await.unwrap();
+            eprintln!("ready {} {:?} busy {:?}", server.ready().await, begun.elapsed(), server.busy.lock().unwrap());
+            let at = json!({ "textDocument": { "uri": Url::from_file_path(&place.file).unwrap() }, "position": { "line": 0, "character": column(&text, 1, "price").unwrap() }, "context": { "includeDeclaration": true } });
+            let found = places(&server.request("textDocument/references", at).await.unwrap());
+            eprintln!("{} {:?}", usage(&root, &found), begun.elapsed());
+            assert_eq!(found.len(), 4);
+            let place = locate(std::slice::from_ref(&root), "bill.py").unwrap();
+            let before = server.told.load(Ordering::Relaxed);
+            let (_, new) = server.show(&place.file, place.id).await.unwrap();
+            let wrong = problems(&server, &place, new, before).await;
+            eprintln!("{wrong:?} {:?}", begun.elapsed());
+            assert!(wrong.unwrap().contains("str"));
+            server.stop().await;
+        });
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

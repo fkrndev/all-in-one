@@ -1,10 +1,10 @@
 // A picture behind the app. Wherever there is text, enough of the theme's own color lies over it, however strong the user makes the picture.
 import { el } from './render.js';
-import { SCENES, scene } from './scenes.js';
+import { SCENES, scene, fitting } from './scenes.js';
 
 /** This much of the theme's color covers the picture behind text. Together with the glow around letters, everything stays readable on any picture. */
 export const COVER = 0.84;
-const WIDEST = 2560, USUAL = { kind: 'none', name: '', strength: 40, blur: 0 };
+const WIDEST = 2560, USUAL = { kind: 'theme', name: '', strength: 35, blur: 0 };
 
 /** The extra cover behind text, when the whole picture is already covered by `dim` (0 to 1). */
 export const veil = (dim) => (dim >= COVER ? 0 : 1 - (1 - COVER) / (1 - dim));
@@ -29,15 +29,16 @@ async function reduced(file) {
 }
 
 export function backdrop({ store, guard }) {
+  const wish = matchMedia('(prefers-color-scheme: dark)'), fit = () => fitting(store.get('look', 'blue'), ({ dark: true, light: false })[store.get('theme', 'system')] ?? wish.matches);
   const node = el('div', { id: 'backdrop', ariaHidden: 'true', hidden: true }), now = () => ({ ...USUAL, ...store.get('backdrop', {}) });
   document.body.prepend(node);
-  let own = null, turn = 0;
+  let own = null, turn = 0, redraw = () => {};
 
   async function show() {
     const mine = ++turn, { kind, name, strength, blur } = now();
     if (kind === 'own') own ??= await storage('readonly', (all) => all.get('backdrop')).catch(() => null);
     if (mine !== turn) return;
-    const address = kind === 'own' ? own : kind === 'scene' ? scene(name) : null, dim = 1 - Math.min(50, Math.max(10, strength)) / 100;
+    const address = kind === 'own' ? own : kind === 'scene' ? scene(name) : kind === 'theme' ? scene(fit()) : null, dim = 1 - Math.min(50, Math.max(10, strength)) / 100;
     node.hidden = !address;
     document.body.classList.toggle('pictured', Boolean(address));
     if (!address) { node.style.removeProperty('--picture'); return; }
@@ -56,7 +57,7 @@ export function backdrop({ store, guard }) {
     async function draw() {
       const { kind, name } = now(), mine = await storage('readonly', (all) => all.get('backdrop')).catch(() => null);
       const tile = (label, on, address, run) => { const shot = el('div', { className: 'back-shot' }); if (address) shot.style.backgroundImage = `url("${address}")`; else shot.textContent = '—'; return el('button', { type: 'button', className: 'back', role: 'radio', ariaChecked: String(on), onclick: () => guard(async () => { await run(); await draw(); }) }, shot, el('span', { textContent: label })); };
-      box.replaceChildren(tile('None', kind === 'none', null, () => set({ kind: 'none' })), ...SCENES.map((x) => tile(x, kind === 'scene' && name === x, scene(x), () => set({ kind: 'scene', name: x }))), ...(mine ? [tile('Your picture', kind === 'own', mine, () => { own = mine; return set({ kind: 'own' }); })] : []));
+      box.replaceChildren(tile('Matches the colors', kind === 'theme', scene(fit()), () => set({ kind: 'theme' })), tile('None', kind === 'none', null, () => set({ kind: 'none' })), ...SCENES.map((x) => tile(x, kind === 'scene' && name === x, scene(x), () => set({ kind: 'scene', name: x }))), ...(mine ? [tile('Your picture', kind === 'own', mine, () => { own = mine; return set({ kind: 'own' }); })] : []));
       sliders.hidden = kind === 'none';
     }
     file.onchange = () => guard(async () => {
@@ -70,8 +71,12 @@ export function backdrop({ store, guard }) {
       await draw();
     });
     draw();
+    redraw = draw;
     return el('div', { className: 'item looks-item' }, el('div', {}, el('strong', { textContent: 'Background' }), el('p', { textContent: 'A picture behind the app. Behind text it is always covered enough to read well.' })), box, sliders, el('button', { type: 'button', className: 'back-own', textContent: 'Choose a picture…', title: 'It stays on this computer', onclick: () => file.click() }), file);
   }
+  /** The color theme, or light and dark, may have changed. */
+  const follow = () => { if (now().kind === 'theme') show(); redraw(); };
+  wish.addEventListener('change', follow);
   show();
-  return { page };
+  return { page, follow };
 }

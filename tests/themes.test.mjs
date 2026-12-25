@@ -35,3 +35,10 @@ test('text stays readable on any background picture', async () => {
     for (const back of ['bg', 'side']) { const seen = over(color(back), COVER, picture); for (const [front, least] of [['text', 7], ['dim', 3.4]]) assert.ok(contrast(color(front), seen) >= least, `${id} ${mode ? 'dark' : 'light'} ${front} on ${back} over ${picture}: ${contrast(color(front), seen).toFixed(2)}`); }
   }
 });
+
+test('every color theme has a scene of its own that exists', async () => {
+  const { SCENES, fitting, scene } = await import('../ui/scenes.js');
+  for (const { id } of LOOKS) for (const dark of [true, false]) assert.ok(SCENES.includes(fitting(id, dark)), id);
+  for (const name of SCENES) { const svg = decodeURIComponent(scene(name).split(',')[1]); assert.ok(svg.endsWith('</svg>') && !/NaN|undefined/.test(svg), name); }
+  assert.equal(scene('nothing'), null);
+});

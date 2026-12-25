@@ -34,7 +34,7 @@ import { terminals } from './terminal.js';
 import { sidePanel } from './side.js';
 import { mapped as withLocalPaths, outward, pickPlace, placeKey, placeOf, remedy } from './place.js';
 import { taskView } from './taskview.js';
-import { track, end, report, describe, resume, wakesItself } from './tasks.js';
+import { AUTO, UNPAUSED, track, end, report, describe, resume, wakesItself } from './tasks.js';
 import { category } from './summary.js';
 import { ownerOf, trackAgent } from './subagents.js';
 import { sideChat, RECAP } from './sidechat.js';
@@ -194,6 +194,7 @@ const crew = team({
 function crossed() { return store.get('crossing', true); }
 const unasked = (s) => /^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue);
 const links = crossing({
+  limited: (s) => autoLimit(s) !== Infinity,
   sessions: () => [...sessions.values()].filter((s) => !s.helperOf && !s.empty && !s.outside && !marked('archived', s)),
   find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, unasked,
   async updates(s, n) { await prepare(s); return s.past ? s.past.read(Math.max(0, s.past.count - n + 1), Infinity) : []; },
@@ -273,7 +274,7 @@ const dock = sidePanel({
   node: $('side'), views: { changes: { node: changesNode, refresh: () => changes.refresh() }, tasks: { node: taskPage.node, refresh: () => taskPage.draw(current) }, side: { node: sidePage.node, refresh: () => { sidePage.draw(current); sidePage.focus(); } }, usage: { node: usagePage.node, refresh: () => usagePage.refresh(current) }, call: { node: callPage.node, refresh: () => callPage.refresh() } }, folder: () => current?.cwd, guard,
   saved: () => changes.soon(), unsaved: (names) => holdWindow(names),
   mention: (path) => { if (current) box.insert(`${mention(path)} `); }, openTerminal: () => shells.toggle(true),
-  shown: () => panel('side'), hide: () => panel(null), attach: (doc) => equip(doc), zoom: () => zoom,
+  shown: () => panel('side'), hide: () => panel(null), emptied: () => panel('environment'), attach: (doc) => equip(doc), zoom: () => zoom,
 });
 // Without a session the terminal opens in the home folder, so signing in need not wait for a project folder.
 const home = await window.__TAURI__.path.homeDir();
@@ -590,7 +591,12 @@ function trim(s, most = MOST, keep = SHOWN) {
 
 /** Sessions that are out of sight and not working: their drawing is released, and drawn again from the record when opened. */
 const WARM = 2;
-const resting = (s) => s.ready && !s.busy && !s.empty && !s.asks.size && !s.queue.length && !s.loading && !s.digging && !s.helperOf && !s.helper && ![...s.tasks.values(), ...s.agents.values()].some((t) => t.end === null);
+/** Claude may have set an alarm of its own; it only rings while its process runs. */
+function hasAlarm(s, { title, rawInput }) {
+  if (/^Used (CronCreate|Monitor)$/.test(title ?? '')) s.awakeUntil = Infinity;
+  if (title === 'Used ScheduleWakeup') s.awakeUntil = Math.max(s.awakeUntil ?? 0, Date.now() + (Number(rawInput?.delaySeconds) || 3600) * 1000 + 10 * 60_000);
+}
+const resting = (s) => !(s.awakeUntil > Date.now()) && s.ready && !s.busy && !s.empty && !s.asks.size && !s.queue.length && !s.loading && !s.digging && !s.helperOf && !s.helper && ![...s.tasks.values(), ...s.agents.values()].some((t) => t.end === null);
 function release() {
   const idle = [...sessions.values()].filter((s) => !scrollerOf(s) && !s.asleep && s.past && s.log.firstChild && resting(s)).sort((a, b) => (b.seenAt ?? 0) - (a.seenAt ?? 0));
   for (const s of idle.slice(WARM)) {
@@ -852,16 +858,18 @@ function setTheme(value, look = store.get('look', 'blue')) {
   document.documentElement.dataset.look = look;
   dock.follow();
   shells.recolor();
+  picture?.follow();
 }
+let picture = null;
 setTheme(store.get('theme', 'system'));
-const picture = backdrop({ store, guard });
+picture = backdrop({ store, guard });
 
 function openSettings() {
   scroll.replaceChildren(settings({
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), updates,
     theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), backdrop: () => picture.page(), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
-    operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, resumes, setResumes: (on) => store.set('resume', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, pause: { on: () => store.get('auto-pause', false), limit: () => store.get('auto-limit', 10), who: () => store.get('auto-pause-for', 'both'), set: (name, value) => store.set({ on: 'auto-pause', limit: 'auto-limit', who: 'auto-pause-for' }[name], value) }, resumes, setResumes: (on) => store.set('resume', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -1294,19 +1302,28 @@ async function submit(queue = false) {
 }
 
 // After this many automatic turns without a user message, All in One Code stops, so nothing goes on forever.
-const AUTO_LIMIT = 10;
+/** How often an agent may go on in a row without a message from the user. Off unless the user chose a number; then nothing here stops an agent by itself. */
+const autoLimit = (s) => (store.get('auto-pause', false) && ['both', agentOf(s).id].includes(store.get('auto-pause-for', 'both')) ? store.get('auto-limit', 10) : Infinity);
 /** Answers that were cut off are continued automatically, at most this many times in a row. */
-const CUTS = 3;
+const cutLimit = (s) => (autoLimit(s) === Infinity ? Infinity : 3);
 function resumes() { return store.get('resume', true); }
 
 /** Whether the app may still start a turn by itself. */
 function mayNudge(s) {
   if (!s.auto || !s.ready || !sessions.has(s.id)) return false;
-  if (s.autoTurns < AUTO_LIMIT) return true;
-  s.auto = false;
-  talk.note(s, `Paused after ${AUTO_LIMIT} automatic turns. Send a message to continue.`);
+  if (s.autoTurns < autoLimit(s)) return true;
+  pauseAlone(s);
   return false;
 }
+/** `cut`: a turn was already under way, so the agent is asked to take it up again. */
+function pauseAlone(s, cut = false) {
+  s.auto = false;
+  s.held = [];
+  talk.offer(s, `${agentOf(s).name} went on by itself ${s.autoTurns} times in a row, so it is paused to protect your quota. Nothing is lost.`, 'Continue', () => { if (!s.held) return; const news = s.held; goOn(s); if (cut) news.unshift(`${AUTO} ${UNPAUSED}`); if (news.length) nudge(s, news.join('\n\n---\n\n')); else talk.note(s, 'It goes on when there is something new.'); refresh(); });
+  bell.needsUser(s, `${agentOf(s).name} is paused`, `It went on by itself ${s.autoTurns} times in a row.`);
+}
+/** The user wants it to go on, with a message or with the button. */
+function goOn(s) { s.auto = true; s.autoTurns = 0; s.held = null; bell.answered(s); }
 /** Pages that are watched, by ID: what to do with news about them. */
 const watched = new Map();
 listen('page-watch', ({ payload: { id, kind, text } }) => { const on = watched.get(id); if (kind !== 'started') watched.delete(id); on?.(kind, text); });
@@ -1327,7 +1344,12 @@ const watch = {
   },
 };
 /** Sends an automatic message, unless the agent may not go on by itself anymore. */
-function nudge(s, text) { if (!mayNudge(s)) return false; deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); return true; }
+function nudge(s, text) {
+  // News that comes during the pause waits for the user, the latest at most.
+  if (!mayNudge(s)) { if (s.held && sessions.has(s.id)) { s.held = [...s.held, text].slice(-5); return true; } return false; }
+  deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] });
+  return true;
+}
 const wake = waker({
   watch,
   find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text),
@@ -1412,10 +1434,9 @@ function announce(s, task) {
   function tell() {
     if (patient && !s.busy && Date.now() - s.exited < PATIENCE) { s.timer = setTimeout(tell, PATIENCE); return; }
     const list = s.finished.splice(0);
-    if (!mayNudge(s)) return;
     const output = (t) => (t.kind === 'agent' ? t.summary : ((s.tools.get(t.call)?.data ?? s.kept?.get(t.call))?.content ?? []).map((c) => c.content?.text ?? '').join('\n'));
     const text = report(list.map((t) => ({ kind: t.kind, id: t.id, command: t.command, code: t.code, output: output(t) })));
-    deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] });
+    nudge(s, text);
   }
 }
 
@@ -1557,7 +1578,7 @@ async function deliver(s, message) {
   s.running++;
   if (!message.auto) s.cuts = 0;
   if (message.auto) s.autoTurns++;
-  else { s.auto = true; s.autoTurns = 0; s.hops = message.hops ?? 0; }
+  else { goOn(s); s.hops = message.hops ?? 0; }
   if (s.empty) { s.empty = false; unused.remove(s.id); s.title ||= (message.text || 'Attachment').slice(0, 80); trail.list.splice(++trail.at, Infinity, s.id); }
   s.updatedAt = new Date().toISOString();
   s.outside = false;
@@ -1599,13 +1620,13 @@ async function deliver(s, message) {
   talk.finish(s);
   const cut = ['max_tokens', 'max_turn_requests'].includes(reason) && !failed;
   s.cuts = cut ? (s.cuts ?? 0) + 1 : 0;
-  const onward = cut && resumes() && s.cuts <= CUTS && !s.queue.length;
+  const onward = cut && resumes() && s.cuts <= cutLimit(s) && !s.queue.length;
   if (STOP[reason] && !onward) talk.note(s, STOP[reason]);
   closeTurn(s);
   showHint(s);
   if (s === current) { changes.soon(); dock.reload(); }
   if (onward) { const text = resume(s.cuts, reason); return deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); }
-  if (cut && s.cuts > CUTS && !s.queue.length) talk.offer(s, `${agentOf(s).name} hit the limit ${s.cuts} times in a row. It may be going around in circles; a smaller or clearer request often helps.`, 'Continue anyway', () => { s.cuts = 0; const text = resume(2, reason); deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); });
+  if (cut && s.cuts > cutLimit(s) && !s.queue.length) talk.offer(s, `${agentOf(s).name} hit the limit ${s.cuts} times in a row. It may be going around in circles; a smaller or clearer request often helps.`, 'Continue anyway', () => { s.cuts = 0; const text = resume(2, reason); deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); });
   if (!failed && sendNext(s)) return { reason, failed };
   for (const x of s.queue) delete x.next;
   // The queue is held when this turn was stopped or failed, so the user decides.
@@ -1911,6 +1932,7 @@ function stop(s) {
   s.halt = true;
   // After the user stopped it, a finished background task must not set the agent going again.
   s.auto = false;
+  s.held = null;
   awake.stop(s);
   crew.stop(s);
   for (const answer of [...s.asks.values()]) answer(null);
@@ -1980,6 +2002,7 @@ function receive(s, u, about) {
       // The mark for the background can come later, without its command.
       const running = [...s.tasks.values()].filter((t) => t.end === null);
       track(s.tasks, { ...s.tools.get(u.toolCallId).data, ...u }, !s.loading);
+      if (!s.loading && agentOf(s).continuesAlone) hasAlarm(s, s.tools.get(u.toolCallId).data);
       for (const task of running) if (task.end !== null && !task.stopping && u._meta?.terminal_exit) announce(s, task);
       if (s.tasks.size) refresh();
       if (u.status !== 'completed') return;
@@ -2036,7 +2059,11 @@ let reading = null;
 function claudeNotice(s, name, params) {
   if (name === 'turn') {
     // Claude can start a turn by itself, for example after its background task ends.
-    if (params.running && !s.running) aloneBegin(s);
+    if (params.running && !s.running) {
+      aloneBegin(s);
+      // Claude wakes itself, so its limit is kept here: the turn that is one too many is stopped.
+      if (s.auto !== false && ++s.autoTurns > autoLimit(s)) { s.autoTurns--; invoke('cancel', { session: s.id }).catch(() => {}); pauseAlone(s, true); }
+    }
     if (!params.running) aloneEnd(s);
   }
   if (name === 'suggestion') { s.hint = params.text ?? null; if (!s.busy) showHint(s); return; }
