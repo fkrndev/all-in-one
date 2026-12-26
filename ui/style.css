@@ -83,7 +83,7 @@ h1 { font: inherit; margin: 0 4px 0 5px; overflow: hidden; text-overflow: ellips
 a { color: var(--blue); }
 code, pre { font: 12.5px/18px var(--mono); } pre { margin: 0; padding: 10px 12px; overflow: auto; max-height: 400px; background: var(--bubble); border: 1px solid var(--line); border-radius: 8px; user-select: text; }
 :not(pre) > code { background: var(--hover); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; }
-.code { position: relative; margin: 10px 0; } .copy { position: absolute; top: 5px; right: 5px; font-size: 12px; background: var(--raised); opacity: 0; } .code:hover .copy, .copy:focus-visible { opacity: 1; }
+.code { position: relative; margin: 10px 0; } .copy { position: absolute; top: 5px; right: 5px; font-size: 12px; background: var(--raised); opacity: 0; } .code:hover .copy, .copy:focus-visible { opacity: 1; } .run-code { display: none; position: absolute; top: 5px; right: 5px; padding: 5px; background: var(--raised); color: var(--green); } .run-code .icon { width: 13px; height: 13px; } .log .agent .run-code { display: grid; } .log .agent .run-code + .copy { right: 36px; }
 .note { color: var(--dim); } .note.error { color: var(--red); white-space: pre-wrap; }
 
 summary { list-style: none; cursor: default; color: var(--dim); } summary::-webkit-details-marker { display: none; } summary:hover { color: var(--text); }

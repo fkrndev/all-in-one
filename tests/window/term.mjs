@@ -1,6 +1,7 @@
 import { execSync } from 'node:child_process'; import { rmSync, existsSync, readFileSync } from 'node:fs'; import { start } from './lib.mjs';
 rmSync(process.env.FAKE_DEVIN_STATE, { force: true });
 const h = await start('test t'), { until, js, id, shot, cdp } = h;
+const ok = (name, yes) => { if (!yes) throw new Error(`FAILED: ${name}`); console.log('OK  ', name); };
 const screen = `(document.querySelector('.screen:not([hidden]) .xterm-rows')?.innerText ?? '').replace(/\\u00a0/g, ' ')`;
 const put = (text) => cdp('Input.insertText', { text });
 const hit = async (key, code, vk, modifiers = 0, text) => { const k = { key, code, windowsVirtualKeyCode: vk, modifiers, ...(text ? { text } : {}) }; await cdp('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...k }); await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k }); };
@@ -10,6 +11,9 @@ const shells = () => Number(execSync(`powershell -NoProfile -Command "@(Get-CimI
 const trace = () => js(`(() => { window.trace = []; const t0 = performance.now(), log = (x) => trace.push(((performance.now() - t0) / 1000).toFixed(2) + ' ' + x); for (const k of ['keydown', 'input', 'focusout', 'pointerdown']) addEventListener(k, (e) => log(k + ' ' + (e.data ?? e.key ?? '').toString().slice(0, 24)), true); for (const k of ['focus', 'blur']) addEventListener(k, () => log('window ' + k)); const inner = window.__TAURI_INTERNALS__, old = inner.invoke; inner.invoke = (c, a, o) => { if (c === 'write_terminal') log('send ' + JSON.stringify(a).slice(0, 90)); return old(c, a, o); }; })()`);
 await h.run(async () => { try { await trace(); await steps(); } catch (e) { console.log('TRACE', await js('JSON.stringify(window.trace?.slice(-24))')); throw e; } });
 async function steps() {
+  // A command in an answer runs with one click; other code has no such button.
+  await js(`${id('input')}.focus()`); await put('look\n\n```powershell\necho ("ki"+"wi")\n```\n\n```json\n{}\n```'); await enter(); const runs = `document.querySelectorAll('#scroll .agent .run-code')`; await until('a run button on the command only', `${runs}.length === 1 && document.querySelectorAll('#scroll .agent .copy').length === 2 && ${h.idle}`, 15000); ok('not in the user\'s own message', await js(`[...document.querySelectorAll('#scroll .user .run-code')].every((b) => getComputedStyle(b).display === 'none')`));
+  await js(`${runs}[0].scrollIntoView({ block: 'center' })`); await shot('run-button'); await js(`${runs}[0].click()`); await until('it runs in the terminal', `!${id('terminal')}.hidden && /^kiwi$/m.test(${screen})`, 25000); await shot('run'); await js(`document.querySelector('#terminal .tab .x').click()`); await until('closed again', `${id('terminal')}.hidden`);
   await hit('`', 'Backquote', 192, 2); await until('the panel opens with a prompt in the session\'s folder', `!${id('terminal')}.hidden && /PS .*test t>/.test(${screen}.replace(/\\n/g, ''))`, 20000);
   await put('echo ("hel"+"lo é ✓")'); await enter(); await until('the command runs, special characters are right', `${screen}.includes('hello é ✓')`);
   await put('git status --short --branch'); await enter(); await until('git in the right folder', `${screen}.includes('## main')`); await shot('terminal');

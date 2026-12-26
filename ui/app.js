@@ -2350,6 +2350,9 @@ function followLink(e) {
   const link = e.target.closest('a'), copy = e.target.closest('.copy');
   const file = link && linkedFile(link.getAttribute('href'));
   if (file) { e.preventDefault(); fileMenus.follow(file); } else if (link) { e.preventDefault(); guard(() => invoke('open_url', { url: link.getAttribute('href') })); }
+  const run = e.target.closest('.run-code');
+  // The user has the command in front of them, so the click is their yes.
+  if (run) shells.run(run.parentNode.querySelector('code').textContent.trim());
   if (copy) clipboard().writeText(copy.nextSibling.textContent).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500); });
 }
 equip(document);

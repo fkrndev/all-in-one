@@ -2,6 +2,7 @@
 // never raw HTML, so an answer cannot insert elements.
 
 import { MAX, langOf, paint, tokens } from './highlight.js';
+import { icon } from './icons.js';
 
 /** Diff lines: { kind: 'same' | 'add' | 'del' | 'gap', text, at }. `at` is the line number; for removed lines, the old one. */
 export function diffLines(before, after, context = 3) {
@@ -129,6 +130,8 @@ const spans = (text) => inline(text).map((s) => {
 
 export const markdown = (text) => draw(parse(text));
 
+/** Blocks with these names hold commands, not output. */
+const SHELL = /^(powershell|pwsh|ps1?|bash|sh|shell|zsh|cmd|bat|batch)$/i;
 const blocksOf = new WeakMap();
 const same = (a, b) => a.type === b.type && a.text === b.text && a.lang === b.lang && (a.text !== undefined || JSON.stringify(a) === JSON.stringify(b));
 /** For an answer still streaming in: settled blocks are left alone, and only the end is drawn again. */
@@ -145,7 +148,7 @@ const listItem = (t) => (typeof t === 'string' ? el('li', {}, ...spans(t)) : el(
 function draw(blocks) {
   return blocks.map((b) => {
     switch (b.type) {
-      case 'code': return el('div', { className: 'code' }, el('button', { className: 'copy', textContent: 'Copy' }), el('pre', {}, el('code', {}, ...(b.lang && b.text.length < MAX ? paint(tokens(b.text, b.lang)) : [b.text]))));
+      case 'code': return el('div', { className: 'code' }, ...(SHELL.test(b.lang ?? '') && b.text.trim() ? [el('button', { className: 'run-code', title: 'Run in the terminal', ariaLabel: 'Run in the terminal' }, icon('play'))] : []), el('button', { className: 'copy', textContent: 'Copy' }), el('pre', {}, el('code', {}, ...(b.lang && b.text.length < MAX ? paint(tokens(b.text, b.lang)) : [b.text]))));
       case 'quote': return el('blockquote', {}, ...draw(b.sub));
       case 'heading': return el('h3', {}, ...spans(b.text));
       case 'ul': return el('ul', {}, ...b.items.map(listItem));

@@ -120,6 +120,7 @@ a window, with its own profile. Sites other than `localhost` need your approval,
   "⋯" → **Remove from Active** takes one out until you use it again; the button next to the agent filter turns the section off.
 - Drag sessions in the sidebar to put them in your own order. New ones still appear on top. Escape puts a dragged one back.
 - Settings has 11 color themes, each with a light and a dark version and a scene that goes with it. Pick another scene, use a picture of your own, or turn it off.
+- Commands in an answer have a **run** button, which opens them in a new tab of the terminal panel.
 - **Code view** (`Ctrl+E`) shows the folders of the project next to its files, for changes you make by hand. Drag the edge of the sidebar to make it wider.
 - When an answer is cut off at the model's output limit, the agent is told to go on from there. With the pause below turned on, it stops after three
   times in a row, because it may be going around in circles.

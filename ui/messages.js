@@ -55,7 +55,7 @@ export function nodeAt(log, { n, k }, hidden) {
 /** The text as it looks on screen, without the buttons of code blocks. */
 function looks(node) {
   const copy = node.cloneNode(true), doc = node.ownerDocument;
-  for (const x of copy.querySelectorAll('.copy')) x.remove();
+  for (const x of copy.querySelectorAll('.copy, .run-code')) x.remove();
   const box = el('div', { className: 'unseen' }, copy);
   doc.body.append(box);
   const text = copy.innerText.trim();
