@@ -33,6 +33,7 @@ import { language as speaker, TOOLS as LANGUAGE_TOOLS } from './language.js';
 import { queueView, showQueue } from './queue.js';
 import { openTurns, verdict, goOnText, stash, naps, awake as wokenOf } from './comeback.js';
 import { veiled } from './keys.js';
+import { offered, pick as pickModels, moved as movedTo } from './compare.js';
 import { updater } from './updates.js';
 import { shortcuts } from './shortcuts.js';
 import { page } from './pages.js';
@@ -266,6 +267,34 @@ async function spawn(s, { title, message }, tree) {
   Object.assign(made, { title, named: true });
   deliver(made, { text: message, blocks: [{ type: 'text', text: message }] }).then(() => { if (!made.link) invoke('rename_session', { session: made.id, title }).catch(() => {}); });
   return made;
+}
+/** The message in the box goes to several models at once, each in a worktree of its own. */
+async function compareModels() {
+  const s = current, home = s?.home ?? folder();
+  if (!home) return;
+  await guard(async () => {
+    if (box.isEmpty()) throw 'Write the message first, then choose the models it goes to.';
+    if (placeOf(home)) throw 'This only works in projects on this computer.';
+    const message = await box.read(), chosen = await pickModels(offered(agents, store.get('offers', {}), (agent, value) => agent === agents.devin && prices.get(value)?.free), message.text || 'the attachment');
+    if (!chosen) return;
+    box.clear();
+    const mode = s && s.options.find((o) => o.id === 'mode')?.currentValue, words = (message.text || 'Attachment').replace(/\s+/g, ' ').slice(0, 60), failed = [];
+    if (s) talk.note(s, `Sending to ${chosen.map((x) => x.name).join(', ')}. Each one gets a copy of the project, which can take a moment.`);
+    // One after the other, because Git makes one copy at a time.
+    for (const { agent, value, name } of chosen) {
+      try {
+        const cwd = await newTree(home, `${name} ${words}`), made = await create(cwd, agent), title = `${name}: ${words}`;
+        await applyOptions(made, [{ id: 'model', currentValue: value }, ...(mode && s && agentOf(s) === agent && !/^bypass/.test(mode) ? [{ id: 'mode', currentValue: mode }] : [])]);
+        Object.assign(made, { title, named: true });
+        deliver(made, { ...message, blocks: movedTo(message.blocks, home, cwd) }).then(() => { if (!made.link) invoke('rename_session', { session: made.id, title }).catch(() => {}); });
+      } catch (error) { failed.push(`${name}: ${error?.message ?? error}`); }
+    }
+    refresh();
+    $('board').click();
+    // Nothing the user wrote gets lost.
+    if (failed.length === chosen.length) box.insert(message.text);
+    if (failed.length) throw `Not started. ${failed.join(' ')}`;
+  });
 }
 function operates() { return store.get('computer', false); }
 let usingTimer = null;
@@ -2510,6 +2539,7 @@ $('attach').onclick = () => menu($('attach'), [
   { label: 'Add files or photos', icon: 'plus', run: async () => box.addPaths(await invoke('pick_files')) },
   { label: 'Mention a file', icon: 'note', run: () => box.start('@') },
   { label: 'Commands and skills', icon: 'skill', run: () => box.start('/') },
+  { label: 'Send to several models…', icon: 'agent', detail: 'Compare how they solve it, each in its own copy of the project', run: compareModels },
   { label: 'Add to .env', icon: 'lock', detail: 'Keys and passwords, saved in this project without going through the chat', run: () => secrets.add(folder()) },
   { label: 'Write down a call', icon: 'mic', detail: 'Google Meet, Zoom, or anything this computer plays', run: () => { dock.open('call'); if (!callPage.on()) callPage.start(); } }]);
 $('calling').onclick = () => dock.open('call');
@@ -2557,7 +2587,7 @@ const keysOf = shortcuts([
   { group: 'View', keys: ['Ctrl+O'], label: 'Change how much of the agent’s work is shown', run: cycleView },
   { group: 'View', keys: ['Ctrl+=', 'Ctrl++', 'Ctrl+Shift+='], label: 'Zoom in', repeats: true, run: () => setZoom(zoom + 0.1) }, { group: 'View', keys: ['Ctrl+-'], label: 'Zoom out', repeats: true, run: () => setZoom(zoom - 0.1) }, { group: 'View', keys: ['Ctrl+0'], label: 'Normal size', run: () => setZoom(0.8) },
   { group: 'View', keys: ['Ctrl+,'], label: 'Settings', run: openSettings }, { group: 'View', keys: ['Ctrl+/'], label: 'This list', run: () => openShortcuts() },
-]);
+], store);
 function openShortcuts() { scroll.replaceChildren(keysOf.page()); scroll.scrollTop = 0; }
 const fileMenus = fileMenu({ folder: () => current?.cwd, guard, mention: (path) => { if (current) box.insert(`${mention(path)} `); }, open: (path, line) => { panel('side'); dock.openFile(path, line); }, others: (target) => notes.items(target), more: (target) => dock.treeItems(target) });
 /** What applies in every window: shortcuts, the file menu, links, and signs that the user is there. */

@@ -77,3 +77,8 @@ body:is([data-side="left"], [data-side="bottom"]) #side .side-body { border-radi
 #stashed { display: flex; align-items: center; gap: 3px; width: auto; color: var(--blue); } #stashed[hidden] { display: none; } .dictating #stashed { display: none; }
 .pasted-key { display: flex; align-items: center; gap: 10px; } .pasted-key input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12.5px; } .pasted-key small { color: var(--dim); }
 .dialog:has(.pasted-key) { width: 520px; } .dialog:has(.pasted-key) form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+
+/* Several models, and the user's own keys */
+.compare-list { display: grid; gap: 2px; max-height: 42vh; overflow-y: auto; } .compare-list > small { color: var(--dim); padding: 8px 6px 2px; } .dialog label.compare-model { display: flex; align-items: center; gap: 9px; padding: 5px 6px; border-radius: 8px; cursor: pointer; } .dialog label.compare-model[hidden] { display: none; } .compare-model:hover { background: var(--hover); } .compare-model input { flex: none; width: auto; } .compare-model span { flex: 1; } .compare-model:has(:disabled) { opacity: .5; }
+.dialog:has(.compare-list) form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; } .dialog:has(.compare-list) { width: 460px; }
+.shortcuts .item > div { flex: 1; } .shortcuts .item small.bad { display: block; } .change-key { padding: 2px 9px; border-radius: 8px; font-size: 12px; color: var(--dim); } .change-key:hover { color: var(--text); }
