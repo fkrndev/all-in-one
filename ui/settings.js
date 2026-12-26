@@ -8,7 +8,7 @@ import { LOOKS } from './themes.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, same: false, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
+export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -66,6 +66,27 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
 
   const spoken = el('select', { ariaLabel: 'Dictation language' }, ...LANGUAGES.map(([value, name]) => el('option', { value, textContent: name, selected: value === language() })));
   spoken.onchange = () => setLanguage(spoken.value);
+  /** Where speech becomes text, with the download that the way without the internet needs. */
+  const where = el('select', { ariaLabel: 'Where speech becomes text' }, ...[['', 'Google, online'], ['local', 'This computer']].map(([value, name]) => el('option', { value, textContent: name, selected: (value === 'local') === hearing.local() })));
+  const fetchModel = el('button'), hears = item('Where speech becomes text', '', el('span', { className: 'update-buttons' }, fetchModel, where)), hearsText = hears.querySelector('p');
+  hears.classList.add('whole');
+  let watching = null;
+  async function drawHearing() {
+    clearTimeout(watching);
+    const here = where.value === 'local', now = await hearing.status().catch((e) => ({ error: String(e) }));
+    hearsText.className = here && now.error ? 'bad' : '';
+    hearsText.textContent = !here ? 'Google Chrome sends your voice to Google, which returns the text. The text appears while you speak.'
+      : now.fetching ? `Downloading the speech model… ${now.percent}%`
+        : now.error ? `Not downloaded. ${now.error}`
+          : now.ready ? 'Your voice stays on this computer, also without the internet. The text appears a few seconds after each pause. While you dictate it uses about 1 GB of memory. Transcripts of calls still use Google.'
+            : 'This needs a speech model, which is downloaded once: 260 MB. After that, your voice stays on this computer.';
+    fetchModel.hidden = !here || now.fetching;
+    fetchModel.textContent = now.ready ? 'Delete the model' : now.error ? 'Try again' : 'Download';
+    fetchModel.onclick = async () => { if (now.ready) await hearing.remove(); else hearing.download().catch(() => {}).then(drawHearing); setTimeout(drawHearing, 200); };
+    if (now.fetching) watching = setTimeout(() => { if (hears.isConnected) drawHearing(); }, 1000);
+  }
+  where.onchange = () => { hearing.use(where.value === 'local'); drawHearing(); };
+  drawHearing();
 
   const mapSwitch = toggle('Code map', () => codeMap().on, setCodeMap);
   const mapItem = item('Code map', '', mapSwitch), about = mapItem.querySelector('p');
@@ -129,7 +150,7 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
     item('Let agents use the preview', 'Agents can open pages in the Preview panel, see them, click and type. Sites other than localhost ask you first. Applies to sessions you open from now on.', toggle('Let agents use the preview', agentPreview, setAgentPreview)),
     item('Check web changes in the preview', 'In projects with a dev server, agents look at the page after changing it and fix what is wrong before they finish. Uses a little more of your quota. Applies to sessions you open from now on.', toggle('Check web changes in the preview', verifies, setVerifies)),
     item('Let agents use applications on this computer', 'Agents can look at a window and press, type and scroll in it, for example in Excel or a program you are building. Each application asks you first in every session, except in Bypass mode. Terminals, browsers, password managers and Windows settings are never available. Applies to sessions you open from now on.', toggle('Let agents use applications on this computer', operates, setOperates)),
-    item('Dictation language', 'Speak with the microphone button or Ctrl+M. Google Chrome turns your voice into text online.', spoken),
+    item('Dictation language', 'Speak with the microphone button or Ctrl+M.', spoken), hears,
     item('Theme', 'Follow Windows, or always light or dark.', look),
     looksItem,
     backdrop(),

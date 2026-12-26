@@ -197,6 +197,10 @@ These pages change the agents' own settings files, so the settings also apply ou
 
 ## Dictation and call transcripts
 
+**Settings → Where speech becomes text** offers two ways: Google through your Chrome, or this computer. The second one downloads
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp) and a model once (260 MB). Your voice then stays here, and dictation works without the internet; the text
+comes a few seconds after each pause, and about 1 GB of memory is used while you dictate. Call transcripts always use Google.
+
 The microphone button (or `Ctrl+M`) turns speech into text, with a wave that follows your voice. The square (or `Esc`)
 stops so that you can correct the text first; the send button sends it with the last words. **+ → Write down a call** does the same for Google Meet,
 Zoom, or anything else that plays on your computer, and keeps what you say apart from what the others say.

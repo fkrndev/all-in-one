@@ -23,25 +23,42 @@ pub async fn install(archive: &Archive, place: &Path) -> Result<(), String> {
     result
 }
 
+/// A single file; while it is on its way it ends in `.part`, and its size tells how far it is.
+pub async fn file(url: &str, expected: &str, place: &Path) -> Result<(), String> {
+    let draft = place.with_extension("part");
+    let result = async {
+        load(url, &draft, expected).await?;
+        std::fs::rename(&draft, place).map_err(|e| format!("The download could not be put in place: {e}"))
+    }
+    .await;
+    if result.is_err() {
+        let _ = std::fs::remove_file(&draft);
+    }
+    result
+}
+
 async fn fetch(archive: &Archive, draft: &Path, place: &Path) -> Result<(), String> {
     // The `curl` and `tar` that come with Windows, by full path, so no other program on PATH is taken for them.
     let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows folder not found")?).join("System32");
     let file = draft.join(archive.name);
     let (file_text, draft_text) = (file.display().to_string(), draft.display().to_string());
-    crate::run(system.join("curl.exe"), &["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "-o", &file_text, archive.url], 1800)
-        .await
-        .map_err(|e| format!("The download failed: {e}"))?;
-    let path = file.clone();
-    let sum = tauri::async_runtime::spawn_blocking(move || checksum(&path)).await.map_err(|e| e.to_string())??;
-    if sum != archive.checksum {
-        return Err("The downloaded file is not the expected one, so it was deleted.".into());
-    }
+    load(archive.url, &file, archive.checksum).await?;
     let mut args = vec!["-xf", &file_text, "-C", &draft_text];
     args.extend(archive.members);
     crate::run(system.join("tar.exe"), &args, 300).await.map_err(|e| format!("The download could not be unpacked: {e}"))?;
     std::fs::remove_file(&file).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(place);
     std::fs::rename(draft, place).map_err(|e| format!("The download could not be put in place: {e}"))
+}
+
+async fn load(url: &str, file: &Path, expected: &str) -> Result<(), String> {
+    let system = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows folder not found")?).join("System32");
+    crate::run(system.join("curl.exe"), &["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "-o", &file.display().to_string(), url], 1800)
+        .await
+        .map_err(|e| format!("The download failed: {e}"))?;
+    let path = file.to_owned();
+    let sum = tauri::async_runtime::spawn_blocking(move || checksum(&path)).await.map_err(|e| e.to_string())??;
+    if sum == expected { Ok(()) } else { Err("The downloaded file is not the expected one, so it was deleted.".into()) }
 }
 
 pub fn checksum(path: &Path) -> Result<String, String> {

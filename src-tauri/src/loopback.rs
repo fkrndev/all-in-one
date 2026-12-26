@@ -92,6 +92,62 @@ pub fn capture(out: UnboundedSender<Vec<u8>>) {
 #[cfg(not(windows))]
 pub fn capture(_: UnboundedSender<Vec<u8>>) {}
 
+/// The microphone, until the receiver is closed. `trouble` gets the reason when it cannot be used.
+pub fn microphone(out: UnboundedSender<Vec<u8>>, trouble: UnboundedSender<&'static str>) {
+    // For tests: a recording at the pace of speech, 16-bit mono at 16 kHz.
+    if let Some(path) = std::env::var_os("AIO_SPOKEN") {
+        std::thread::spawn(move || {
+            let sound = std::fs::read(path).unwrap_or_default();
+            let quiet = vec![0; 3200];
+            for part in sound.get(44..).unwrap_or_default().chunks(3200).map(<[u8]>::to_vec).chain(std::iter::repeat(quiet)) {
+                if out.send(part).is_err() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        });
+        return;
+    }
+    #[cfg(windows)]
+    std::thread::spawn(move || {
+        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+        let Some(device) = cpal::default_host().default_input_device() else {
+            let _ = trouble.send("audio-capture");
+            return;
+        };
+        let open = || {
+            let config = device.default_input_config().ok()?;
+            let mut squeeze = Squeeze::new(config.channels(), config.sample_rate());
+            let (out, lost) = (out.clone(), trouble.clone());
+            // Pulled out while it was listening.
+            let failed = move |error: cpal::Error| {
+                // A short hiccup is no reason to stop.
+                if matches!(error.kind(), cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated) {
+                    let _ = lost.send("audio-capture");
+                }
+            };
+            let stream = match config.sample_format() {
+                cpal::SampleFormat::F32 => device.build_input_stream(config.config(), move |data: &[f32], _: &_| drop(out.send(squeeze.feed(data.iter().copied()))), failed, None),
+                cpal::SampleFormat::I16 => device.build_input_stream(config.config(), move |data: &[i16], _: &_| drop(out.send(squeeze.feed(data.iter().map(|s| f32::from(*s) / 32768.0)))), failed, None),
+                cpal::SampleFormat::I32 => device.build_input_stream(config.config(), move |data: &[i32], _: &_| drop(out.send(squeeze.feed(data.iter().map(|s| *s as f32 / 2_147_483_648.0)))), failed, None),
+                _ => return None,
+            }
+            .ok()?;
+            stream.play().ok()?;
+            Some(stream)
+        };
+        let Some(_stream) = open() else {
+            let _ = trouble.send("not-allowed");
+            return;
+        };
+        while !out.is_closed() {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    });
+    #[cfg(not(windows))]
+    let _ = trouble.send("audio-capture");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

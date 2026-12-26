@@ -45,6 +45,10 @@ impl Dictation {
         }
     }
 
+    pub async fn keep(&self, stop: watch::Sender<bool>, task: JoinHandle<()>) {
+        *self.0.lock().await = Some(Running { stop, task });
+    }
+
     /// Stops at once; the process dies with the task that owns it.
     pub async fn close(&self) {
         if let Some(running) = self.0.lock().await.take() {

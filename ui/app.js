@@ -84,6 +84,8 @@ const worktrees = store.get('worktrees', {});
 const apart = (cwd) => worktrees[cwd.toLowerCase()];
 /** The dictation language. The Indonesian mode also recognizes English words within a sentence. */
 function language() { return store.get('dictation-language', 'id-ID'); }
+/** Whether speech becomes text on this computer instead of at Google. */
+function hearsHere() { return store.get('dictation-local', false); }
 /** The agent for new sessions: the one picked last. */
 const chosen = () => agents[store.get('agent', 'devin')] ?? agents.devin;
 
@@ -156,8 +158,10 @@ const box = composer({
 });
 const aside = stash({ store, box, button: $('stashed'), failed: (message) => guard(() => { throw message; }) });
 const mic = dictation({
-  button: $('dictate'), box: $('box'), canvas: $('wave'), input, updated: () => box.update(), language, failed: (message) => guard(() => { throw message; }, () => mic.toggle()), blocked: openMicrophone,
+  button: $('dictate'), box: $('box'), canvas: $('wave'), input, updated: () => box.update(), language, local: hearsHere, failed: (message) => guard(() => { throw message; }, () => mic.toggle()), blocked: openMicrophone,
   async agreed() {
+    // Nothing leaves the computer.
+    if (hearsHere()) return true;
     if (store.get('dictation-agreed', false)) return true;
     const yes = await confirmAction('Turn on dictation?', 'Google Chrome listens in the background and sends your voice to Google, which returns the text. The microphone is only on while you see the sound wave, and it turns off after 30 seconds of silence.', 'Turn on', false);
     if (yes) store.set('dictation-agreed', true);
@@ -1016,7 +1020,7 @@ function openSettings() {
     own: { list: () => invoke('own_sounds'), add: () => guard(async () => { const [path] = await invoke('pick_files'); return path ? invoke('add_sound', { path }) : null; }), remove: async (name) => await confirmAction('Remove this sound?', `“${name}” is deleted from this app. Your original file stays.`, 'Remove') && (await guard(() => invoke('remove_sound', { name })), true), update: appUpdateItem },
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), updates,
-    theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), backdrop: () => picture.page(), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
+    theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), backdrop: () => picture.page(), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value), hearing: { local: hearsHere, use: (on) => store.set('dictation-local', on), status: () => invoke('speech_status'), download: () => invoke('speech_download'), remove: () => guard(() => invoke('speech_remove')) },
     shares, setShares: (on) => { store.set('shared-notes', on); invoke('notes_for_agents', { on }); refresh(); },
     operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, pause: { on: () => store.get('auto-pause', false), limit: () => store.get('auto-limit', 10), who: () => store.get('auto-pause-for', 'both'), set: (name, value) => store.set({ on: 'auto-pause', limit: 'auto-limit', who: 'auto-pause-for' }[name], value) }, resumes, setResumes: (on) => store.set('resume', on), continues, setContinues: (on) => store.set('continue-after', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
