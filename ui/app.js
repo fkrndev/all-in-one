@@ -1128,6 +1128,8 @@ const queueRows = queueView({ textOf: (message) => unrelay(message.text)?.text ?
 function draw() {
   const s = current;
   drawProgress(s);
+  // A session both agents worked on belongs to neither.
+  for (const x of [s, second]) if (x?.log) x.log.dataset.agent = x.link ? 'both' : agentOf(x).id;
   overview.draw();
   $('title').textContent = s ? s.title || 'New session' : 'All in One Code';
   $('chapters').hidden = !s || !notes.list(s).length;

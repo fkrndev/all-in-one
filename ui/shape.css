@@ -1,0 +1,51 @@
+/* The shape of the window: panels that float next to each other, tiles instead of a long menu, and one card for writing. */
+:root { --gap: 8px; --round: 16px; --panel-line: 1px solid color-mix(in srgb, var(--text) 9%, transparent); }
+
+/* Panels */
+body:not(.floating) { padding: var(--gap); gap: var(--gap); }
+body:not(.floating) > aside { border: var(--panel-line); border-radius: var(--round); overflow: clip; overflow-clip-margin: 6px; }
+main { gap: var(--gap); }
+main > header.bar { border: var(--panel-line); border-radius: var(--round); padding-left: 12px; background: var(--side); }
+#window-buttons { border-radius: 0 var(--round) var(--round) 0; overflow: hidden; }
+#middle { gap: var(--gap); }
+#center { border-radius: var(--round); overflow: hidden; }
+body:not(.floating) #middle > section[id] { border: var(--panel-line); border-radius: var(--round); }
+#environment { background: var(--side); }
+#terminal { border: var(--panel-line); border-radius: var(--round); overflow: hidden; }
+.zones { inset: calc(41px + var(--gap)) 0 0; }
+#sidebar-grip { inset: 14px -8px 14px auto; }
+
+/* The menu: what is used most as tiles, two rows of four */
+nav { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; padding: 4px 9px 12px; }
+nav button { flex-direction: column; justify-content: center; gap: 5px; padding: 9px 2px 7px; border-radius: 12px; font-size: 10.5px; line-height: 13px; color: var(--dim); background: color-mix(in srgb, var(--text) 4%, transparent); }
+nav button:hover:not(:disabled) { color: var(--text); background: var(--tint); }
+nav button .icon { width: 17px; height: 17px; }
+nav #new { color: #fff; background: var(--accent); } nav #new .icon { color: #fff; }
+
+/* Sessions */
+#sessions li { border-radius: 10px; margin-bottom: 2px; }
+#sessions li.current { background: var(--tint); box-shadow: none; } #sessions li.current .open { font-weight: 600; }
+.group .name { font-size: 12px; font-weight: 600; }
+#account-plan { white-space: nowrap; }
+#account { margin: 0 8px 8px; border: 0; border-radius: 12px; padding: 9px 10px; background: color-mix(in srgb, var(--text) 4%, transparent); }
+
+/* The conversation: every answer carries the color of the agent that wrote it */
+.log { --by: var(--blue); } .log[data-agent="claude"] { --by: #cb5f38; } .log[data-agent="devin"] { --by: light-dark(#5b6472, #dfe4ec); }
+#scroll .log > .agent, #beside .log > .agent { position: relative; padding-left: 16px; }
+#scroll .log > .agent::before, #beside .log > .agent::before { content: ""; position: absolute; inset: 3px auto 3px 0; width: 2.5px; border-radius: 2px; background: var(--by); opacity: .75; }
+.user { border-radius: 14px; }
+
+/* Writing: the choices are part of the same card */
+#box { border-radius: 20px; padding: 9px 10px 7px; }
+#box > #settings { margin-top: 7px; padding: 7px 0 0; border-top: 1px solid var(--line); gap: 5px; }
+#box > #settings > button:not(#usage), #mode button { border-radius: 999px; padding: 2px 10px 2px 8px; background: color-mix(in srgb, var(--text) 5%, transparent); }
+#box > #settings button:hover:not(:disabled) { background: var(--hover); }
+
+@media (max-width: 1000px) { #side { top: calc(41px + 2 * var(--gap)); right: var(--gap); bottom: var(--gap); } }
+
+/* The side panel at the left or below keeps its handle outside its edge, so its parts are rounded instead of cut. */
+body:is([data-side="left"], [data-side="bottom"]):not(.floating) #side { border: var(--panel-line); }
+body:is([data-side="left"], [data-side="bottom"]) #side .side-bar { border-radius: var(--round) var(--round) 0 0; }
+body:is([data-side="left"], [data-side="bottom"]) #side .side-body { border-radius: 0 0 var(--round) var(--round); overflow: hidden; }
+
+.card .who { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 10.5px; line-height: 15px; }
