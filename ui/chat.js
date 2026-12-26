@@ -308,7 +308,10 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
       answered(s);
     };
     const card = questionCard({ message, schema: requestedSchema, submit: (content, text) => finish({ action: 'accept', content }, `You answered: ${text}`), skip: () => finish({ action: 'decline' }, 'Question skipped') });
-    s.asks.set(id, () => finish({ action: 'cancel' }, 'Question canceled'));
+    const cancel = () => finish({ action: 'cancel' }, 'Question canceled');
+    // Typing is also an answer: the message follows right after this.
+    cancel.typed = () => finish({ action: 'decline' }, 'Answered in your message');
+    s.asks.set(id, cancel);
     add(s, card);
     doing(s, 'Waiting for your answer');
   }

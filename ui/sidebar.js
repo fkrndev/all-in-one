@@ -20,6 +20,27 @@ export function arranged(list, order = []) {
   return [...list.filter((s) => !known(s)), ...list.filter(known).sort((a, b) => at.get(markOf(a)) - at.get(markOf(b)))];
 }
 
+/**
+ * Forks stand under the session they came from, as `{ s, depth, kids }`; `parents` gives the mark of that session. One whose session is not
+ * in the list stands by itself. `closed` holds the sessions whose forks are folded away, unless one of them is `shown`.
+ */
+export function nested(list, parents, closed = new Set(), shown = null) {
+  const here = new Map(list.map((s) => [markOf(s), s])), under = new Map(), out = [], seen = new Set();
+  for (const s of list) { const p = parents[markOf(s)]; if (p !== markOf(s) && here.has(p)) under.set(p, [...(under.get(p) ?? []), s]); }
+  const all = (s, found = []) => { for (const k of under.get(markOf(s)) ?? []) if (!found.includes(k)) { found.push(k); all(k, found); } return found; };
+  const add = (s, depth) => {
+    if (seen.has(s)) return;
+    seen.add(s);
+    const kids = all(s), folded = closed.has(markOf(s)) && !kids.includes(shown);
+    out.push({ s, depth: Math.min(depth, 2), kids, folded: kids.length > 0 && folded });
+    if (folded) for (const k of kids) seen.add(k); else for (const k of under.get(markOf(s)) ?? []) add(k, depth + 1);
+  };
+  for (const s of list) if (!here.has(parents[markOf(s)]) || parents[markOf(s)] === markOf(s)) add(s, 0);
+  // A circle has no beginning; nothing may get lost.
+  for (const s of list) add(s, 0);
+  return out;
+}
+
 /** What the user is busy with: it works, wants something, was not looked at yet, or got a message in the last day. `left` holds what they took out, until it is used again. */
 export function isActive(s, state, left = {}, now = Date.now()) {
   if (state) return true;
@@ -40,6 +61,9 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
     localStorage.setItem('active-left', JSON.stringify(left));
     redrawn();
   }
+  let parents = JSON.parse(localStorage.getItem('forks') ?? '{}');
+  const folded = new Set(JSON.parse(localStorage.getItem('forks-folded') ?? '[]'));
+  function fold(s) { const id = markOf(s); if (!folded.delete(id)) folded.add(id); localStorage.setItem('forks-folded', JSON.stringify([...folded])); redrawn(); }
   function arrange(next) { orders = next; localStorage.setItem('session-order', JSON.stringify(orders)); redrawn(); }
   function place(g, s, to) {
     const seen = g.list.map(markOf), next = moved(seen, markOf(s), to);
@@ -126,11 +150,11 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
     for (const g of [top, active, ...groups.values()]) g.list.sort(newest);
     everyone.set(ACTIVE, [...active.list]);
     const sorted = [...groups.values()].sort((a, b) => (recent && newest(a.list[0], b.list[0])) || byName(a, b));
-    for (const g of [top, active, ...sorted]) { g.list = arranged(g.list, orders[g.key]); g.all = arranged((everyone.get(g.key) ?? []).sort(newest), orders[g.key]).map(markOf); }
+    for (const g of [top, active, ...sorted]) { g.list = arranged(g.list, orders[g.key]); g.all = arranged((everyone.get(g.key) ?? []).sort(newest), orders[g.key]).map(markOf); g.whole = g.list; g.tree = new Map(nested(g.list, parents, folded, current).map((x) => [x.s, x])); g.list = [...g.tree.keys()]; }
     if (active.list.length) sorted.unshift(active);
     if (top.list.length) sorted.unshift(top);
     // Only drawn again when its content changes, so an open menu does not lose what it is attached to.
-    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch, s.outside, background(s)])]), current?.id, second?.id, only, recent, archive, held && [held.key, markOf(held.s)], Object.keys(orders).length > 0]);
+    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch, s.outside, background(s), g.tree.get(s).depth, g.tree.get(s).folded, g.tree.get(s).kids.map((k) => [state(k), background(k)])])]), current?.id, second?.id, only, recent, archive, held && [held.key, markOf(held.s)], Object.keys(orders).length > 0]);
     const redraw = redrawn = () => draw(sessions, current, second);
     if (key === shown) return;
     shown = key;
@@ -140,15 +164,16 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
     node.replaceChildren(...sorted.map((g) => {
       // Pinned sessions are always visible; that is the point of them.
       const pins = g === top, lively = g === active, open = pins || archive || opened.has(g.key) !== lively, rows = open ? (pins || full.has(g.key) ? g.list : g.list.slice(0, LIMIT)) : [];
-      const worst = ['asks', 'busy', 'unread'].find((k) => g.list.some((s) => state(s) === k));
+      const worst = ['asks', 'busy', 'unread'].find((k) => g.whole.some((s) => state(s) === k));
       const head = pins ? el('div', { className: 'group' }, el('span', { className: 'name', title: 'Pinned', textContent: 'Pinned' })) : el('div', { className: 'group', ariaBusy: String(!open && worst === 'busy') },
         el('button', { className: 'name', title: lively ? 'Working, waiting for you, or used in the last 24 hours. They are in their folders too' : g.cwd, ariaExpanded: String(open), onclick: () => { toggle(g.key); redraw(); } }, el('span', { textContent: folderName(g.cwd) }), ...(placeOf(g.cwd) ? [el('small', { className: 'place', textContent: placeOf(g.cwd).name })] : []), icon(open ? 'down' : 'right')),
-        ...(open ? [] : [...behind(g.list, () => { toggle(g.key); redraw(); }), ...dot(worst)]),
+        ...(open ? [] : [...behind(g.whole, () => { toggle(g.key); redraw(); }), ...dot(worst)]),
         ...(lively ? [] : [el('button', { className: 'act', title: `New session in ${folderName(g.cwd)}`, ariaLabel: 'New session here', onclick: () => create(g.cwd) }, icon('plus'))]), ...orbit(!open && worst === 'busy'));
       const list = el('ul', {}, ...rows.map((s) => {
         const more = el('button', { className: 'act', title: 'More', ariaLabel: 'More' }, icon('more'));
         more.onclick = () => menu(more, [...(lively && !state(s) && !background(s).length ? [{ label: 'Remove from Active', hint: 'It stays in its folder, and comes back when you use it again', run: () => leave(s) }, '-'] : []), ...actions(s)]);
-        const row = el('li', { className: `${s === current ? 'current' : s === second ? 'beside' : ''}${s === held?.s && g.key === held.key ? ' held' : ''}`, ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins || lively ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), ...behind([s], () => openTasks(s)), ...dot(state(s)), ...(only !== 'all' && agentsOf(s).length < 2 ? [] : [el('small', { className: `who ${only === 'all' ? agentOf(s).id : 'shared'}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), ...(only === 'all' ? [agentOf(s).name] : []))]), more, ...orbit(state(s) === 'busy'));
+        const { depth, kids, folded: shut } = g.tree.get(s), hidden = shut ? kids : [], kid = ['asks', 'busy', 'unread'].find((k) => hidden.some((x) => state(x) === k));
+        const row = el('li', { className: `${depth ? `fork deep-${depth} ` : ''}${kids.length ? 'forked ' : ''}${s === current ? 'current' : s === second ? 'beside' : ''}${s === held?.s && g.key === held.key ? ' held' : ''}`, ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins || lively ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(kids.length ? [el('button', { className: 'forks', title: shut ? `Show ${kids.length} ${kids.length === 1 ? 'fork' : 'forks'}` : 'Hide its forks', ariaLabel: 'Forks', ariaExpanded: String(!shut), onclick: () => fold(s) }, icon(shut ? 'right' : 'down'))] : []), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), ...behind([s, ...hidden], () => openTasks(s)), ...dot(state(s) || (kid === 'busy' ? '' : kid)), ...(only !== 'all' && agentsOf(s).length < 2 ? [] : [el('small', { className: `who ${only === 'all' ? agentOf(s).id : 'shared'}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), ...(only === 'all' ? [agentOf(s).name] : []))]), more, ...orbit(state(s) === 'busy'));
         Object.assign(row, { session: s, group: g });
         const name = row.querySelector('.open');
         name.onpointerdown = (e) => drag(e, g.key, s);
@@ -167,7 +192,10 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
   }
 
   /** A conversation got another ID, for example when the other agent joined it. */
-  function renamed(from, to) { for (const list of Object.values(orders)) { const i = list.indexOf(from); if (i >= 0) list[i] = to; } localStorage.setItem('session-order', JSON.stringify(orders)); }
+  function renamed(from, to) { parents = Object.fromEntries(Object.entries(parents).map(([k, p]) => [k === from ? to : k, p === from ? to : p])); localStorage.setItem('forks', JSON.stringify(parents)); for (const list of Object.values(orders)) { const i = list.indexOf(from); if (i >= 0) list[i] = to; } localStorage.setItem('session-order', JSON.stringify(orders)); }
 
-  return { draw, moved: renamed, reveal(cwd) { if (!opened.has(cwd.toLowerCase())) toggle(cwd.toLowerCase()); } };
+  /** `child` was forked from `parent`. */
+  function forked(child, parent) { parents = { ...parents, [markOf(child)]: markOf(parent) }; folded.delete(markOf(parent)); localStorage.setItem('forks', JSON.stringify(parents)); localStorage.setItem('forks-folded', JSON.stringify([...folded])); }
+
+  return { draw, forked, moved: renamed, reveal(cwd) { if (!opened.has(cwd.toLowerCase())) toggle(cwd.toLowerCase()); } };
 }

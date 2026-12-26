@@ -120,12 +120,16 @@ a window, with its own profile. Sites other than `localhost` need your approval,
   "⋯" → **Remove from Active** takes one out until you use it again; the button next to the agent filter turns the section off.
 - Drag sessions in the sidebar to put them in your own order. New ones still appear on top. Escape puts a dragged one back.
 - Settings has 11 color themes, each with a light and a dark version and a scene that goes with it. Pick another scene, use a picture of your own, or turn it off.
+- A fork stands under the session it came from in the sidebar; the arrow folds forks away.
 - **Board** shows all sessions at a glance: which one needs you, works, waits in the background, or is finished.
 - The steps of the work stay in sight above the message box. Agents can also show you a file in the conversation, and read your terminal panel when you refer to it.
 - **More → Services** lists Docker containers and dev servers, with their logs, and starts, stops or restarts them. Agents can start them too, after asking you.
 - Markdown you paste into the message box is shown as it will look; click it to edit. `Shift+Enter` goes on with a numbered or bulleted list.
 - **Settings** has one sound for both alarms, sounds of your own, and updates of this app: it downloads the newest release from GitHub, checks it, and installs it
   once no agent works. It only looks for one when you press the button.
+- Questions of an agent come one at a time: a click on an answer goes on to the next. You can also just type your answer in the message box.
+- **Terminal:** a dot beside each PowerShell command shows whether it went well, with a menu to run it again, copy what it printed, or add it to the chat. `Ctrl+F` finds
+  text, web addresses can be clicked, and tabs are named after their command.
 - Commands in an answer have a **run** button, which opens them in a new tab of the terminal panel.
 - **Code view** (`Ctrl+E`) shows the folders of the project next to its files, for changes you make by hand. Drag the edge of the sidebar to make it wider.
 - When an answer is cut off at the model's output limit, the agent is told to go on from there. With the pause below turned on, it stops after three

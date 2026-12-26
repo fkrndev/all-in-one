@@ -125,14 +125,34 @@ impl Terminals {
     }
 }
 
+/// Run once when PowerShell starts, after the user's own profile. Windows PowerShell's default code page drops characters such as "✓", so it
+/// is set to UTF-8. The rest tells the panel where commands begin and end, with the marks other terminals use too (OSC 133): `A` a prompt,
+/// `C` a command begins, with its text in Base64, and `D` it ended, with its exit code. The user's own prompt stays as it is.
+const START: &str = r"[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false);
+$global:__aio = @{ prompt = $function:prompt; read = $null; last = -1 };
+function global:prompt {
+  $good = $global:?; $code = $global:LASTEXITCODE; $e = [char]27; $end = [char]7; $id = [int](Get-History -Count 1).Id; $out = '';
+  if ($global:__aio.last -ge 0) { $out = if ($id -eq $global:__aio.last) { $e + ']133;D' + $end } else { $e + ']133;D;' + $(if ($good) { 0 } elseif ($code) { $code } else { 1 }) + $end } };
+  $global:__aio.last = $id;
+  if (-not $good) { Write-Error 'failed' -ErrorAction Ignore };
+  $out + $e + ']133;A' + $end + (& $global:__aio.prompt)
+};
+if (-not (Test-Path Function:\PSConsoleHostReadLine)) { Import-Module PSReadLine -ErrorAction Ignore };
+if (Test-Path Function:\PSConsoleHostReadLine) {
+  $global:__aio.read = $function:PSConsoleHostReadLine;
+  function global:PSConsoleHostReadLine {
+    $line = & $global:__aio.read;
+    [Console]::Write([char]27 + ']133;C;' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$line)) + [char]7);
+    $line
+  }
+}";
+
 /// PowerShell 7 when it is installed, otherwise the one that comes with Windows.
 fn shell() -> CommandBuilder {
     if cfg!(windows) {
         let modern = std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("pwsh.exe").is_file()));
         let mut command = CommandBuilder::new(if modern { "pwsh.exe" } else { "powershell.exe" });
-        // Windows PowerShell's default code page drops characters such as "✓" and breaks UTF-8 output.
-        let utf8 = "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new($false)";
-        command.args(["-NoLogo", "-NoExit", "-Command", utf8]);
+        command.args(["-NoLogo", "-NoExit", "-Command", START]);
         command
     } else {
         CommandBuilder::new_default_prog()

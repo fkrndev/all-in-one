@@ -458,7 +458,7 @@ impl Translator {
                 input["answers"] = answers(&input, &answer["content"]);
                 json!({ "behavior": "allow", "updatedInput": input })
             }
-            _ if answer["action"] == "decline" => json!({ "behavior": "deny", "message": "The user skipped the question. Continue without it, or ask in plain text." }),
+            _ if answer["action"] == "decline" => json!({ "behavior": "deny", "message": "The user did not choose an option. If they answered in a message of their own, it follows now; otherwise go on without it, or ask in plain text." }),
             _ => json!({ "behavior": "deny", "message": "The user stopped this.", "interrupt": true }),
         })
     }

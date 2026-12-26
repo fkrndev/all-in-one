@@ -296,7 +296,7 @@ const dock = sidePanel({
 const home = await window.__TAURI__.path.homeDir();
 const shells = terminals({
   // Without a session the terminal opens at home, or in the remote folder that could not be opened.
-  panel: $('terminal'), guard, folder: () => current?.cwd ?? (placeOf(store.get('folder', null)) ? store.get('folder', null) : home), addToChat: (text) => { if (current) box.insert(text); },
+  panel: $('terminal'), guard, folder: () => current?.cwd ?? (placeOf(store.get('folder', null)) ? store.get('folder', null) : home), addToChat: (text) => { if (current) box.insert(text); }, openUrl: (url) => guard(() => invoke('open_url', { url })),
   visible: (shown) => { $('toggle-terminal').ariaPressed = String(shown); },
 });
 
@@ -1139,7 +1139,7 @@ function draw() {
   $('forward').disabled = reachable(1) < 0;
   input.disabled = !s && !starting;
   $('attach').disabled = $('dictate').disabled = !s;
-  input.placeholder = s?.busy ? 'Ctrl+Enter to queue' : 'Describe a task or ask a question';
+  input.placeholder = s && [...s.asks.values()].some((x) => x.typed) ? 'Choose above, or just type your answer' : s?.busy ? 'Ctrl+Enter to queue' : 'Describe a task or ask a question';
   $('folder-name').textContent = folder() ? folderName(folder()) : 'Choose folder';
   $('folder').title = folder() ?? '';
   $('where-name').textContent = s?.branch || s?.apart ? 'Worktree' : placeOf(folder())?.name ?? 'Local';
@@ -1348,6 +1348,7 @@ async function submit(queue = false) {
     // More messages can follow while this one waits.
     s.reading = false;
     if (!await whenReady(s, message)) return;
+    if (!queue) for (const answer of [...s.asks.values()]) answer.typed?.();
     if (queue && s.busy) s.queue.push(message); else deliver(s, message);
   } catch (error) {
     talk.note(s, String(error), 'error');
@@ -1941,12 +1942,12 @@ async function listConnectors() {
   return servers.map((c) => ({ name: c.serverId, enabled: !c.disabled, status: c.connectionStatus, source: c.sourcePath, off: c.disabledTools ?? [], detail: c.serverUrl ?? c.url ?? [c.command, ...(c.args ?? [])].filter(Boolean).join(' ') }));
 }
 
-/** "Login" becomes "Login (2)", then "Login (3)". */
+/** "Login" becomes "Login (fork)", then "Login (fork 2)". */
 function forkTitle(title) {
-  const bare = title.replace(/ \(\d+\)$/, ''), taken = new Set([...sessions.values()].map((s) => s.title));
-  let n = 2;
-  while (taken.has(`${bare} (${n})`)) n++;
-  return `${bare} (${n})`;
+  const bare = title.replace(/ \((?:\d+|fork(?: \d+)?)\)$/, ''), taken = new Set([...sessions.values()].map((s) => s.title));
+  let next = `${bare} (fork)`;
+  for (let n = 2; taken.has(next); n++) next = `${bare} (fork ${n})`;
+  return next;
 }
 
 function fork(s, stepId) {
@@ -1956,7 +1957,9 @@ function fork(s, stepId) {
     if (s.busy) throw `Wait until ${agentOf(s).name} is done.`;
     const { forkedSessionId } = await extra(s, 'revert/forkFromStep', { stepId });
     const made = session(forkedSessionId, s.cwd);
-    Object.assign(made, { title: forkTitle(s.title), updatedAt: new Date().toISOString(), folders: [...s.folders] });
+    side.forked(made, s);
+    Object.assign(made, { title: forkTitle(s.title), updatedAt: new Date().toISOString(), folders: [...s.folders], named: true });
+    invoke('rename_session', { session: made.id, title: made.title }).catch(() => {});
     await select(made);
   });
 }

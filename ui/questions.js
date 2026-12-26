@@ -44,27 +44,58 @@ export function describeAnswer(list, content) {
   }).filter(Boolean).join(' · ');
 }
 
+/** One page per question. The text for “Other” belongs to its question: `{ field, own }`. */
+export function pages(list) {
+  const own = new Map(list.filter((f) => f.name.endsWith('_other')).map((f) => [f.name.slice(0, -6), f]));
+  return list.filter((f) => !(f.name.endsWith('_other') && list.some((x) => x.name === f.name.slice(0, -6)))).map((f) => ({ field: f, own: own.get(f.name) ?? null }));
+}
+const OTHER = '__other';
+
+/** One question at a time: a click on an answer goes on to the next, and Back returns. */
 export function questionCard({ message, schema, submit, skip }) {
-  const list = fields(schema), values = new Map(), send = el('button', { type: 'submit', className: 'primary', textContent: 'Submit' });
-  const check = () => { send.disabled = !collect(list, values); };
+  const list = fields(schema), steps = pages(list), values = new Map();
+  let at = 0;
+  const next = el('button', { type: 'submit', className: 'primary' }), back = el('button', { type: 'button', textContent: 'Back', onclick: () => go(at - 1) }), count = el('small', { className: 'count' });
+  /** Whether this page may be left. */
+  const done = ({ field, own }) => collect([field], values) !== null && !(own && [values.get(field.name) ?? []].flat().includes(OTHER) && !values.get(own.name));
+  const check = () => { const last = at === steps.length - 1; next.textContent = last ? 'Submit' : 'Next'; next.disabled = last ? !steps.every(done) : Boolean(steps[at]) && !done(steps[at]); };
   const set = (f, v) => { values.set(f.name, v); check(); };
   for (const f of list) if (f.initial !== undefined) values.set(f.name, f.initial);
+  function go(to) {
+    at = Math.max(0, Math.min(steps.length - 1, to));
+    nodes.forEach((n, i) => { n.hidden = i !== at; });
+    back.hidden = at === 0;
+    count.textContent = steps.length > 1 ? `${at + 1} of ${steps.length}` : '';
+    check();
+    if (card?.isConnected) (nodes[at].querySelector(':checked') ?? nodes[at].querySelector('input'))?.focus({ preventScroll: true });
+  }
 
-  const body = (f) => {
+  const body = ({ field: f, own }) => {
     if (f.kind === 'boolean') { const c = el('input', { type: 'checkbox', checked: Boolean(f.initial) }); c.onchange = () => set(f, c.checked); return [el('label', { className: 'answer' }, c, el('span', { textContent: f.title || f.name }))]; }
     if (f.kind !== 'choice') { const c = el('input', { type: f.kind === 'number' ? 'number' : 'text', step: f.whole === false ? 'any' : '', value: f.initial ?? '', placeholder: f.required ? 'Your answer' : 'Optional', ariaLabel: f.title || f.name }); c.oninput = () => set(f, c.value.trim()); return [c]; }
-    return f.options.map((o) => {
+    const words = own && el('input', { type: 'text', className: 'own', placeholder: 'Your own answer', ariaLabel: 'Your own answer', hidden: true });
+    if (words) words.oninput = () => set(own, words.value.trim());
+    return [...f.options.map((o) => {
       const now = () => [values.get(f.name) ?? []].flat();
       const c = el('input', { type: f.multi ? 'checkbox' : 'radio', name: f.name, checked: now().includes(o.value) });
-      c.onchange = () => set(f, f.multi ? (c.checked ? [...now(), o.value] : now().filter((x) => x !== o.value)) : o.value);
-      return el('label', { className: 'answer' }, c, el('span', {}, el('b', { textContent: o.label }), ...(o.detail ? [el('small', { textContent: o.detail })] : [])));
-    });
+      const other = words && o.value === OTHER, label = el('label', { className: 'answer' }, c, el('span', {}, el('b', { textContent: o.label }), ...(o.detail && !other ? [' ', el('small', { textContent: o.detail })] : [])));
+      let pressed = false;
+      label.onpointerdown = () => { pressed = true; };
+      c.onchange = () => {
+        set(f, f.multi ? (c.checked ? [...now(), o.value] : now().filter((x) => x !== o.value)) : o.value);
+        if (words) { words.hidden = !now().includes(OTHER); if (other && c.checked) words.focus(); }
+        // The arrow keys also change the choice, and must not leave the page.
+        if (pressed && !f.multi && !other && at < steps.length - 1) { const from = at; setTimeout(() => { if (at === from) go(at + 1); }, 180); }
+        pressed = false;
+      };
+      return label;
+    }), ...(words ? [words] : [])];
   };
   const same = list.length === 1 && [list[0].title, list[0].detail].includes(message);
-  const card = el('form', { className: 'ask question' }, ...(message && !same ? [el('strong', { textContent: message })] : []), ...list.map((f) => el('fieldset', {},
-    ...(f.kind !== 'boolean' && (f.title || f.detail) ? [el('legend', {}, ...(f.title && f.detail ? [el('small', { textContent: f.title }), f.detail] : [f.title || f.detail]))] : []), ...body(f))),
-  el('div', { className: 'buttons' }, el('button', { type: 'button', textContent: 'Skip', title: 'Do not answer; tell the agent in chat instead', onclick: skip }), send));
-  card.onsubmit = (e) => { e.preventDefault(); const content = collect(list, values); if (content) submit(content, describeAnswer(list, content)); };
-  check();
+  const nodes = steps.map((step) => { const f = step.field; return el('fieldset', {}, ...(f.kind !== 'boolean' && (f.title || f.detail) ? [el('legend', { textContent: f.detail || f.title })] : []), ...body(step)); });
+  const card = el('form', { className: 'ask question' }, ...(message && !same ? [el('small', { className: 'about', textContent: message })] : []), ...nodes,
+    el('div', { className: 'buttons' }, count, el('span', { className: 'space' }), el('button', { type: 'button', className: 'quiet', textContent: 'Skip', title: 'Do not answer. You can also just type in the message box', onclick: skip }), back, next));
+  card.onsubmit = (e) => { e.preventDefault(); if (at < steps.length - 1) { if (done(steps[at])) go(at + 1); return; } const content = steps.every(done) && collect(list, values); if (content) submit(content, describeAnswer(list, content)); };
+  go(0);
   return card;
 }

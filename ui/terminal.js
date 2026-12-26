@@ -2,7 +2,8 @@
 import { Terminal } from './vendor/xterm.mjs';
 import { FitAddon } from './vendor/addon-fit.mjs';
 import { el } from './render.js';
-import { clipboard } from './ui.js';
+import { clipboard, menu } from './ui.js';
+import { elapsed } from './summary.js';
 import { icon } from './icons.js';
 
 const { invoke, Channel } = window.__TAURI__.core;
@@ -13,13 +14,30 @@ const { invoke, Channel } = window.__TAURI__.core;
  */
 const direct = (data) => data.replace(/[^\x00-\x7f]/g, (c) => { const u = c.charCodeAt(0); return `\x1b[0;0;${u};1;0;1_\x1b[0;0;${u};0;0;1_`; });
 
-export function terminals({ panel, folder, guard, addToChat, visible }) {
+/** Web addresses in a line: `{ url, from, to }`, without the punctuation of the sentence around them. */
+export function links(text) {
+  const count = (s, x) => s.split(x).length - 1;
+  return [...text.matchAll(/https?:\/\/[^\s"'<>`|]+/g)].map((m) => {
+    let url = m[0];
+    for (;;) { const last = url.at(-1), open = { ')': '(', ']': '[', '}': '{' }[last]; if (/[.,;:!?]/.test(last) || (open && count(url, last) > count(url, open))) url = url.slice(0, -1); else break; }
+    return { url, from: m.index, to: m.index + url.length };
+  });
+}
+/** Where `words` are in `lines`, without regard to case: `[line, column]`. */
+export function matches(lines, words) {
+  const out = [], find = words.toLowerCase();
+  if (find) lines.forEach((line, i) => { const text = line.toLowerCase(); for (let at = text.indexOf(find); at >= 0; at = text.indexOf(find, at + find.length)) out.push([i, at]); });
+  return out;
+}
+const decode = (data) => { try { return new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0))).trim(); } catch { return ''; } };
+
+export function terminals({ panel, folder, guard, addToChat, visible, openUrl }) {
   const tabs = el('div', { className: 'tabs', role: 'tablist' }), body = el('div', { className: 'screens' }), grip = el('div', { className: 'grip' });
   const button = (name, title, onclick) => el('button', { className: 'tool-button', title, ariaLabel: title, onclick }, icon(name));
   panel.append(grip, el('div', { className: 'terminal-bar' }, tabs,
     button('plus', 'New terminal', () => guard(() => open())), el('span', { className: 'space' }),
     el('button', { textContent: 'Add to chat', title: 'Put the selected text, or the last lines, in your message', onclick: quote }),
-    button('close', 'Hide terminal (Ctrl+`)', () => toggle(false))), body);
+    button('search', 'Find in the terminal (Ctrl+F)', () => finder(true)), button('close', 'Hide terminal (Ctrl+`)', () => toggle(false))), body);
 
   let all = [], count = 0;
   const active = new Map();
@@ -29,26 +47,29 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
 
   function theme() {
     const { color, backgroundColor } = getComputedStyle(document.body);
-    return { foreground: color, background: backgroundColor, cursor: color, cursorAccent: backgroundColor, selectionBackground: '#4a90d966' };
+    return { foreground: color, background: '#00000000', cursor: color, cursorAccent: backgroundColor, selectionBackground: '#4a90d966' };
   }
 
   async function open(command) {
     const cwd = folder();
     if (!cwd) return;
-    const term = new Terminal({ fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace', fontSize: 14, scrollback: 5000, cursorBlink: true, theme: theme(), windowsPty: { backend: 'conpty' } });
+    // Transparent, so that it is one surface with its card.
+    const term = new Terminal({ allowTransparency: true, allowProposedApi: true, fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace', fontSize: 14, scrollback: 5000, cursorBlink: true, theme: theme(), windowsPty: { backend: 'conpty' } });
     const fit = new FitAddon(), node = el('div', { className: 'screen' });
-    const t = { id: null, key: cwd.toLowerCase(), number: ++count, term, fit, node, ended: false, typed: command ? `${command}\r` : '', sending: false };
+    const t = { id: null, key: cwd.toLowerCase(), number: ++count, term, fit, node, ended: false, typed: command ? `${command}\r` : '', sending: false, commands: [], running: null, prompt: null };
     term.loadAddon(fit);
     body.append(node);
     all.push(t);
     active.set(t.key, t);
     draw();
     term.open(node);
+    follow(t);
     fit.fit();
     term.attachCustomKeyEventHandler((e) => {
       const letter = e.key.toLowerCase();
       if (!e.ctrlKey || e.altKey) return true;
       if (e.key === '`') return false;
+      if (letter === 'f') { if (e.type === 'keydown') { e.preventDefault(); e.stopPropagation(); finder(true); } return false; }
       // Pasting goes through the browser's own event; Ctrl+C only copies when text is selected.
       if (letter === 'v') return false;
       if (letter === 'c' && (e.shiftKey || term.hasSelection())) {
@@ -72,6 +93,79 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
     send(t);
     if (now() === t) term.focus();
   }
+
+  /** Follows the marks of the shell, and makes web addresses clickable. */
+  function follow(t) {
+    const { term } = t;
+    term.parser.registerOscHandler(133, (data) => {
+      const [kind, ...rest] = data.split(';'), value = rest.join(';');
+      if (kind === 'A') t.prompt = term.registerMarker(0);
+      if (kind === 'C') { const text = decode(value); if (text) { t.running = { text, at: Date.now(), prompt: t.prompt, from: term.registerMarker(0) }; draw(); } }
+      if (kind === 'D' && t.running) {
+        const c = Object.assign(t.running, { code: value === '' ? null : Number(value), to: term.registerMarker(0), took: Date.now() - t.running.at });
+        t.running = null;
+        t.commands = [...t.commands, c].slice(-200);
+        if (c.code !== null) mark(t, c);
+        draw();
+      }
+      return true;
+    });
+    term.registerLinkProvider({ provideLinks(y, give) {
+      const line = term.buffer.active.getLine(y - 1);
+      give(line ? links(line.translateToString(true)).map(({ url, from, to }) => ({ text: url, range: { start: { x: from + 1, y }, end: { x: to, y } }, activate: () => openUrl(url) })) : undefined);
+    } });
+  }
+  /** What a command printed. */
+  function printed(t, c) {
+    const buffer = t.term.buffer.normal, lines = [];
+    if (c.from.line < 0 || !c.to || c.to.line < 0) return '';
+    for (let i = c.from.line; i < c.to.line; i++) { const line = buffer.getLine(i), part = line?.translateToString(true) ?? ''; if (line?.isWrapped && lines.length) lines.push(lines.pop() + part); else lines.push(part); }
+    return lines.join('\n').trimEnd();
+  }
+  /** A dot beside the prompt: green when it went well, red when it failed. */
+  function mark(t, c) {
+    if (!c.prompt || c.prompt.line < 0) return;
+    const dot = t.term.registerDecoration({ marker: c.prompt, x: 0, width: 1 });
+    dot?.onRender((node) => {
+      if (node.dataset.ready) return;
+      node.dataset.ready = '1';
+      node.classList.add('command-mark', ...(c.code ? ['bad'] : []));
+      node.title = `${c.code ? `Failed with exit code ${c.code}` : 'Went well'} · ${elapsed(c.took)}`;
+      node.onclick = () => menu(node, [
+        { label: 'Run again', run: () => { t.typed += direct(`${c.text}\r`); send(t); t.term.focus(); } },
+        { label: 'Copy the command', run: () => clipboard().writeText(c.text) }, { label: 'Copy what it printed', run: () => clipboard().writeText(printed(t, c)) }, '-',
+        { label: 'Add to chat', run: () => addToChat(`\`\`\`\n> ${c.text}\n${printed(t, c).split('\n').slice(-80).join('\n')}\n[exit code ${c.code}]\n\`\`\`\n`) }]);
+    });
+  }
+
+  // ---- Find ----
+
+  const words = el('input', { type: 'text', placeholder: 'Find', ariaLabel: 'Find in the terminal', spellcheck: false }), found = el('small'), bar = el('div', { className: 'find-bar', hidden: true }, words, found, button('up', 'Previous (Shift+Enter)', () => seek(-1)), button('down', 'Next (Enter)', () => seek(1)), button('close', 'Close (Esc)', () => finder(false)));
+  panel.append(bar);
+  let hit = -1;
+  function finder(on) {
+    if (on && !now()) return;
+    bar.hidden = !on;
+    if (on) { bar.style.top = `${panel.querySelector('.terminal-bar').offsetHeight + 6}px`; words.value ||= now().term.getSelection().split('\n')[0].trim(); words.select(); words.focus(); hit = -1; if (words.value) seek(-1); } else { now()?.term.clearSelection(); now()?.term.focus(); }
+  }
+  /** From the end upwards at first, because the latest output matters most. */
+  function seek(step) {
+    const t = now();
+    if (!t) return;
+    const buffer = t.term.buffer.active, lines = Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i).translateToString(true)), all = matches(lines, words.value);
+    if (!all.length) { hit = -1; found.textContent = words.value ? 'None' : ''; return t.term.clearSelection(); }
+    hit = hit < 0 ? all.length - 1 : (hit + step + all.length) % all.length;
+    const [line, column] = all[hit];
+    t.term.select(column, line, words.value.length);
+    t.term.scrollToLine(Math.max(0, line - Math.floor(t.term.rows / 2)));
+    found.textContent = `${hit + 1} of ${all.length}`;
+  }
+  words.oninput = () => { hit = -1; seek(-1); };
+  words.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); seek(e.shiftKey ? -1 : 1); }
+    if (e.key === 'Escape') { e.preventDefault(); finder(false); }
+  };
 
   /** Sends what is typed one after another, so the order cannot get mixed up. */
   async function send(t) {
@@ -106,8 +200,10 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
 
   function draw() {
     const mine = here(), shown = now();
-    tabs.replaceChildren(...mine.map((t, i) => el('div', { className: `tab ${t === shown ? 'on' : ''}` },
-      el('button', { role: 'tab', ariaSelected: String(t === shown), textContent: mine.length > 1 ? `Terminal ${i + 1}` : 'Terminal', onclick: () => { active.set(t.key, t); draw(); t.term.focus(); } }),
+    if (!shown) bar.hidden = true;
+    const last = (t) => t.running ?? t.commands.at(-1);
+    tabs.replaceChildren(...mine.map((t, i) => el('div', { className: `tab ${t === shown ? 'on' : ''}` }, ...(last(t) ? [el('i', { className: `mark ${t.running ? 'busy' : last(t).code ? 'bad' : ''}` })] : []),
+      el('button', { role: 'tab', ariaSelected: String(t === shown), title: last(t)?.text ?? '', textContent: last(t)?.text.split('\n')[0].slice(0, 60) ?? (mine.length > 1 ? `Terminal ${i + 1}` : 'Terminal'), onclick: () => { active.set(t.key, t); draw(); t.term.focus(); } }),
       el('button', { className: 'x', title: 'Close terminal', ariaLabel: 'Close terminal', onclick: () => close(t) }, icon('close')))));
     for (const t of all) t.node.hidden = t !== shown;
     resize();
@@ -179,7 +275,8 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
     if (!t) return null;
     const buffer = t.term.buffer.active, lines = [];
     for (let i = 0; i < buffer.length; i++) { const line = buffer.getLine(i), part = line.translateToString(true); if (line.isWrapped && lines.length) lines.push(lines.pop() + part); else lines.push(part); }
-    return lines.join('\n').trimEnd().split('\n').slice(-count).join('\n');
+    const past = t.commands.slice(-8).map((c) => `- ${c.text.split('\n')[0].slice(0, 200)}: ${c.code === null ? 'ended' : `exit code ${c.code}`}`);
+    return `${past.length ? `Latest commands:\n${past.join('\n')}\n${t.running ? `- ${t.running.text.split('\n')[0].slice(0, 200)}: still running\n` : ''}\nScreen:\n` : ''}${lines.join('\n').trimEnd().split('\n').slice(-count).join('\n')}`;
   }
 
   return { toggle, sync, ended, run, read, recolor };
