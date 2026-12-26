@@ -59,7 +59,7 @@ export function alarm({ setting, failed, present }) {
       // While the sound was being prepared, the user may have come back.
       if (!ringing) { playing?.stop(); return; }
       // Something new starts the five minutes over.
-      if (setting('repeat') && length) invoke('start_ring', { seconds: length + 1.5 });
+      if (setting('repeat') && length) invoke('start_ring', { seconds: Math.max(length + 1.5, 4) });
     },
     /** A task is done: ring once, and do not cut off an alarm that is ringing. */
     finished(s, title, body) {

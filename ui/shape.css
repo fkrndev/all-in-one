@@ -106,3 +106,4 @@ body:is([data-side="left"], [data-side="bottom"]) #side .side-body { border-radi
 
 /* A description that must be read to the end */
 .item.whole p { display: block; -webkit-line-clamp: none; overflow: visible; white-space: normal; }
+.tune[hidden] { display: none; }

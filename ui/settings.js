@@ -17,10 +17,11 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
   };
   const option = (title, detail, key) => item(title, detail, toggle(title, () => get(key), (v) => set(key, v)));
 
-  const group = (kind, title) => el('fieldset', { className: 'tunes' }, el('legend', { textContent: title }), ...SOUNDS[kind].map((sound) => {
+  // One sound for both can be any of them, so the first list then also has those of the second.
+  const group = (kind, title) => el('fieldset', { className: 'tunes' }, el('legend', { textContent: title }), ...(kind === 'urgent' ? [...SOUNDS.urgent, ...SOUNDS.done] : SOUNDS.done).map((sound) => {
     const radio = el('input', { type: 'radio', name: kind, value: sound.id, checked: get(kind) === sound.id });
     radio.onchange = () => { set(kind, sound.id); preview(kind, sound.id); };
-    return el('label', { className: 'tune' }, radio, el('span', { className: 'about' }, el('strong', { textContent: sound.name }), el('small', {}, `${sound.about} · `, el('a', { href: sound.page, title: 'Open on Pixabay', textContent: sound.by }))),
+    return el('label', { className: `tune ${SOUNDS[kind].includes(sound) ? '' : 'extra'}` }, radio, el('span', { className: 'about' }, el('strong', { textContent: sound.name }), el('small', {}, `${sound.about} · `, el('a', { href: sound.page, title: 'Open on Pixabay', textContent: sound.by }))),
       el('button', { type: 'button', ariaLabel: `Play ${sound.name}`, onclick: (e) => { e.preventDefault(); preview(kind, sound.id); } }, icon('play'), 'Play'));
   }));
   /** The user's own sounds, under the ones that come with the app. */
@@ -121,7 +122,7 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
     return row;
   });
 
-  function sync() { urgent.disabled = done.disabled = volume.disabled = !get('sound'); done.hidden = get('same'); urgent.querySelector('legend').textContent = get('same') ? 'For both · repeats when an agent needs you, once when a task is finished' : 'When an agent needs you · repeats'; }
+  function sync() { urgent.disabled = done.disabled = volume.disabled = !get('sound'); done.hidden = get('same'); for (const x of urgent.querySelectorAll('.extra')) x.hidden = !get('same') && !x.querySelector('input').checked; urgent.querySelector('legend').textContent = get('same') ? 'For both · repeats when an agent needs you, once when a task is finished' : 'When an agent needs you · repeats'; }
   sync();
   drawOwn();
 
