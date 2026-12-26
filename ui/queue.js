@@ -25,6 +25,8 @@ export function reworded(message, text) {
   return { ...message, text, blocks: [...(text ? [{ type: 'text', text }] : []), ...message.blocks.filter((b) => b.type !== 'text')] };
 }
 
+const button = (sign, ariaLabel, title, onclick, props = {}) => el('button', { type: 'button', className: 'queue-act', ariaLabel, title, onclick, ...props }, icon(sign));
+
 /** `textOf(message)` is what its row shows; `send` and `replace` get the session and a message that already left the line, or is next. */
 export function queueView({ textOf, nameOf, send, replace, refresh, editable = () => true, edited = () => {} }) {
   let held = null;
@@ -74,7 +76,7 @@ export function queueView({ textOf, nameOf, send, replace, refresh, editable = (
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); close(true); }
     };
     row.message = message;
-    row.append(el('small', { textContent: 'Editing' }), field, el('button', { type: 'button', textContent: 'Save', title: 'Save (Enter). It keeps its place in the queue', onclick: () => close(true) }), el('button', { type: 'button', textContent: 'Cancel', title: 'Leave it as it was (Esc)', onclick: () => close(false) }));
+    row.append(el('small', { title: 'You are changing this message', ariaLabel: 'Editing' }, icon('edit')), field, button('check', 'Save', 'Save (Enter). It keeps its place in the queue', () => close(true)), button('close', 'Cancel', 'Leave it as it was (Esc)', () => close(false)));
     open.set(message, row);
     refresh();
     requestAnimationFrame(() => requestAnimationFrame(() => { grow(); field.focus(); field.setSelectionRange(field.value.length, field.value.length); }));
@@ -84,7 +86,7 @@ export function queueView({ textOf, nameOf, send, replace, refresh, editable = (
     if (open.has(message)) return open.get(message);
     const sign = [at, all.length, s.busy, message.next, message === held, nameOf(s)].join('|'), known = drawn.get(message);
     if (known?.sign === sign) return known.row;
-    const button = (textContent, title, onclick, props = {}) => el('button', { type: 'button', textContent, title, onclick, ...props }), take = () => { s.queue = s.queue.filter((x) => x !== message); };
+    const take = () => { s.queue = s.queue.filter((x) => x !== message); };
     const row = el('div', { className: `waiting ${message === held ? 'held' : ''}` });
     row.message = message;
     if (all.length > 1) {
@@ -99,11 +101,11 @@ export function queueView({ textOf, nameOf, send, replace, refresh, editable = (
       };
       row.append(grip);
     }
-    row.append(el('small', { textContent: message.next ? 'Next' : 'Queued' }), el('span', { textContent: textOf(message), title: message.text ?? '' }),
-      ...(editable(message) && !message.next ? [button('Edit', 'Change this message. It keeps its place', () => edit(s, message))] : []),
-      button('Send now', s.busy ? `Add this to what ${nameOf(s)} is doing now` : 'Send this message', () => { take(); send(s, message); }),
-      ...(s.busy ? [button(message.next ? 'Stopping…' : 'Stop and send', `Stop what ${nameOf(s)} is doing now, and start on this message. The other messages keep waiting`, () => replace(s, message), { disabled: Boolean(message.next) })] : []),
-      button('×', 'Remove from the queue', () => { take(); refresh(); }, { ariaLabel: 'Remove from the queue' }));
+    row.append(el('small', { title: message.next ? 'Sent next' : 'Waits until the work is done', ariaLabel: message.next ? 'Next' : 'Queued' }, icon(message.next ? 'play' : 'clock')), el('span', { textContent: textOf(message), title: message.text ?? '' }),
+      ...(editable(message) && !message.next ? [button('edit', 'Edit', 'Edit this message. It keeps its place', () => edit(s, message))] : []),
+      button('send', 'Send now', s.busy ? `Send now: add this to what ${nameOf(s)} is doing` : 'Send this message', () => { take(); send(s, message); }),
+      ...(s.busy ? [button('instead', message.next ? 'Stopping…' : 'Stop and send', message.next ? 'Stopping…' : `Stop and send: ends what ${nameOf(s)} is doing, and starts on this message. The other messages keep waiting`, () => replace(s, message), { disabled: Boolean(message.next) })] : []),
+      button('close', 'Remove from the queue', 'Remove from the queue', () => { take(); refresh(); }));
     if (editable(message) && !message.next) row.ondblclick = (e) => { if (!e.target.closest('button')) edit(s, message); };
     drawn.set(message, { sign, row });
     return row;

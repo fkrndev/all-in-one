@@ -27,7 +27,12 @@ export function view(list, at = 0) {
     box.classList.remove('real');
     name.textContent = [label, list.length > 1 ? `${at + 1} of ${list.length}` : ''].filter(Boolean).join(' · ');
     img.alt = label || 'Picture';
-    try { const src = await address(); if (mine === shown) img.src = src; } catch (e) { if (mine === shown) { img.removeAttribute('src'); name.textContent = String(e?.message ?? e); } }
+    try {
+      const got = await address(), { src, note } = typeof got === 'string' ? { src: got } : got;
+      if (mine !== shown) return;
+      img.src = src;
+      if (note) name.textContent = [name.textContent, note].filter(Boolean).join(' · ');
+    } catch (e) { if (mine === shown) { img.removeAttribute('src'); name.textContent = /os error [23]\b/.test(String(e)) ? 'This file no longer exists.' : String(e?.message ?? e); } }
   }
   img.onclick = (e) => { e.stopPropagation(); if (box.classList.contains('real') || img.naturalWidth > img.clientWidth + 1) box.classList.toggle('real'); };
   box.onclick = () => box.close();
@@ -41,6 +46,16 @@ export function view(list, at = 0) {
   box.showModal();
   go(at);
 }
+
+/** Pictures as they were when they appeared, because agents delete and overwrite screenshots. Kept outside the page's memory, the latest first. */
+const kept = [], ROOM = 80_000_000;
+function keep(owner, address) {
+  const [head, data] = address.split(',');
+  owner.blob = new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: head.slice(5, head.indexOf(';')) });
+  kept.unshift(owner);
+  for (let sum = 0, i = 0; i < kept.length; i++) if ((sum += kept[i].blob.size) > ROOM && i) { for (const old of kept.splice(i)) old.blob = null; }
+}
+const written = (blob) => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
 
 /** A small copy, so that a long conversation does not hold many large pictures. */
 async function shrink(address) {
@@ -61,11 +76,15 @@ export function thumbnails(load) {
   /** Loads the picture once `anchor` is in view. Looking again makes the observer report one that already is. */
   function wait(anchor, b) { due.set(anchor, [...(due.get(anchor) ?? []), b]); seen.unobserve(anchor); seen.observe(anchor); }
   function one({ image, path, name }, all) {
-    const address = async () => addressOf(image ?? await load(path)), img = el('img', { alt: name || 'Picture' }), b = el('button', { type: 'button', className: 'thumb', title: name ? `Show ${name}` : 'Show the picture', ariaLabel: name ? `Show ${name}` : 'Show the picture', hidden: true }, img);
+    const mine = { blob: null }, first = async () => addressOf(image ?? await load(path)), img = el('img', { alt: name || 'Picture' }), b = el('button', { type: 'button', className: 'thumb', title: name ? `Show ${name}` : 'Show the picture', ariaLabel: name ? `Show ${name}` : 'Show the picture', hidden: true }, img);
+    const address = async () => {
+      if (mine.blob) return written(mine.blob);
+      try { return await first(); } catch (e) { if (!img.src) throw e; return { src: img.src, note: 'only this small copy is left, because the file is gone' }; }
+    };
     b.picture = { address, name };
     // The row itself opens and closes; the picture must not do that as well.
     b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); const list = all().filter((x) => !x.hidden); view(list.map((x) => x.picture), list.indexOf(b)); };
-    b.wake = async () => { try { img.src = await shrink(await address()); b.hidden = false; b.onready?.(); } catch { b.remove(); } };
+    b.wake = async () => { try { const whole = await first(); img.src = await shrink(whole); if (path) keep(mine, whole); b.hidden = false; b.onready?.(); } catch { b.remove(); } };
     return b;
   }
   /** Fills `node` with the pictures of a step; nothing is loaded again while they stay the same. `anchor` is what the user sees of it: steps are inside a row that is usually closed. */

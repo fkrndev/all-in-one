@@ -18,7 +18,7 @@ await h.run(async () => {
   await open('session first'); await until('appears as a message from another session', `${idle} && document.querySelector('.user .from')?.textContent === 'From “session second”' && [...document.querySelectorAll('.user .text')].at(-1).textContent.trim() === 'Schema changed'`); await h.shot('sessions');
   await click('.user .from'); await until('its link opens where it came from', `${title} === 'session second'`);
   r = await agent('send', { session: other, message: 'SLOW second' }); ok('not asked again the next time', /^Sent/.test(r.text)); r = await agent('send', { session: other, message: 'third' }); ok('queued while the other one works', /^Queued/.test(r.text), r.text);
-  await open('session first'); await until('the queue looks tidy', `/Queued\\s*third/.test(${id('queue')}.innerText)`); await until('the queue is worked through', `${idle} && [...document.querySelectorAll('.user .text')].at(-1).textContent.trim() === 'third'`, 20000);
+  await open('session first'); await until('the queue looks tidy', `/third/.test(${id('queue')}.innerText) && !!${id('queue')}.querySelector('[aria-label=Queued]')`); await until('the queue is worked through', `${idle} && [...document.querySelectorAll('.user .text')].at(-1).textContent.trim() === 'third'`, 20000);
 
   await open('session second'); const task = { title: 'Fix test', why: 'Tests failed di Windows.', message: 'Fix test login' };
   r = await agent('suggest', task); await until('suggestion card', `/Suggested task\\s*Fix test\\s*Tests failed/.test(document.querySelector('.idea')?.innerText)`); await h.shot('proposal-task'); await card('Dismiss'); await until('dismissed', `!document.querySelector('.idea') && /Dismissed: Fix test/.test(${log})`);

@@ -12,5 +12,6 @@ await h.run(async () => {
   await js(`${group}.querySelector(':scope > summary .thumb').click()`); await until('large', `${viewer}?.open && ${viewer}.querySelector('img').naturalWidth === 128 && /shot\\.png · 1 of 2/.test(${viewer}.innerText)`); ok('the row stays as it was', await js(`${group}.open`)); await sleep(200); await h.shot('viewer');
   await key('ArrowRight'); await until('the next one', `/2 of 2/.test(${viewer}.innerText)`); await key('Escape'); await until('Esc closes only that', `!${viewer}`);
   await js(`${group}.querySelectorAll('.steps .thumb')[1].click()`); await until('from its own row', `${viewer}?.open`); await js(`${viewer}.querySelector('img').click()`); ok('a click on it keeps it open', await js(`!!${viewer}`)); await js(`${viewer}.querySelector('.viewer-room').click()`); await until('a click beside it closes it', `!${viewer}`);
+  rmSync(`${h.repo}\\shot.png`); await js(`${group}.querySelector(':scope > summary .thumb').click()`); await until('still there in full size after its file was deleted', `${viewer}?.open && ${viewer}.querySelector('img').naturalWidth === 128 && !/gone|os error/.test(${viewer}.innerText)`); await key('Escape');
   await js(`localStorage.removeItem('agent')`);
 });
