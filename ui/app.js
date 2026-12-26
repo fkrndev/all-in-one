@@ -31,6 +31,7 @@ import { sharedNotes, TOOLS as NOTE_TOOLS } from './shared.js';
 import { workflows } from './workflow.js';
 import { language as speaker, TOOLS as LANGUAGE_TOOLS } from './language.js';
 import { queueView, showQueue } from './queue.js';
+import { spendingPage } from './spending.js';
 import { openTurns, verdict, goOnText, stash, naps, awake as wokenOf } from './comeback.js';
 import { veiled } from './keys.js';
 import { offered, pick as pickModels, moved as movedTo } from './compare.js';
@@ -974,6 +975,10 @@ const fresh = selfUpdate({
   rest: () => [...sessions.values()].every((s) => !s.busy && !s.asks.size && !s.queue.length && ![...s.tasks.values(), ...s.agents.values()].some((t) => t.end === null)),
   leave: () => store.set('come-back', current && !current.empty ? markOf(current) : null),
 });
+const spent = spendingPage({
+  invoke, agents: [agents.claude, agents.devin, agents.codex],
+  limits: () => Object.entries(limits).filter(([, list]) => list.length).map(([key, list]) => ({ name: accounts.get(key)?.email || agents[key.split(':')[0]].name, list: list.map((x) => ({ ...x, reset: resetText(x.resets) })) })),
+});
 const serve = services({
   invoke, guard, folders: () => [...new Set([...sessions.values()].map((s) => s.cwd))].slice(0, 40),
   async allow(s, what) {
@@ -1662,6 +1667,7 @@ const extraTools = appTools({
     talk.file(s, { path, caption, image, open: () => { select(s).then(() => dock.openFile(path)); } });
     if (s === current) scroll.scrollTop = scroll.scrollHeight;
   },
+  draw(s, name, args) { talk.visual(s, name, args); if (s === current) scroll.scrollTop = scroll.scrollHeight; },
   terminal: (s, lines) => shells.read(s.cwd, lines),
   services: (s, action, name) => serve.tool(s, action, name),
 });
@@ -2488,7 +2494,7 @@ const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: openSettings }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
-  { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
+  { label: 'Usage', icon: 'chart', run: () => { scroll.replaceChildren(spent.open()); scroll.scrollTop = 0; } }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
   { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
 
 $('new').onclick = () => startIn(folder());

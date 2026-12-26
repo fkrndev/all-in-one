@@ -152,6 +152,7 @@ async function answer(text) {
       return ['Command running in background with ID: b1', { backgroundTaskId: 'b1' }];
     } });
   }
+  if (text.includes('CHART')) await use('mcp__app__show_chart', { kind: 'line', title: 'Kept chart', labels: ['a', 'b', 'c'], series: [{ name: 'x', values: [1, 4, 2] }] }, { done: () => ['The user sees it in the conversation.'] });
   for (let i = 0; text.includes('SLOW') && i < 100 && !turn.stopped; i++) { await say(`${i} `); await sleep(80); }
   if (turn.stopped) return end({ subtype: 'error_during_execution', is_error: true, errors: [] });
   await say(`**Claude echo:** ${text}${shownNote}`, 'Thinking about it.');

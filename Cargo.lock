@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "all-in-one-code"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "acp",
  "base64 0.22.1",
@@ -39,6 +39,7 @@ dependencies = [
  "portable-pty",
  "regex",
  "rusqlite",
+ "serde",
  "serde_json",
  "sha2",
  "tauri",

@@ -25,6 +25,10 @@ A few things exist for only one agent, because the other CLI does not offer them
 - **Devin only:** handing a task off to Devin Cloud, and sharing a session with your Devin team. Opening cloud sessions is not supported.
 
 - **Codex** works like the other two, through the Codex CLI and its own sign-in: models, effort, permissions, questions, subagents, plan limits, forks and handing over. It uses the copy that comes with the Codex app, or `codex` from npm. Taking back a message with Codex does not restore files, and projects in WSL or on other computers are not supported yet.
+- **Several models at once:** "+" → **Send to several models** gives one message to up to four models of any agent, each in its own worktree. The Board shows how far they are.
+- **Charts and drawings:** agents can show numbers as a chart, with a table behind it, and diagrams or mockups as a drawing. Drawings run no scripts and load nothing from the internet.
+- **More → Usage** adds up the tokens of all agents per day and model for the last 30 days, also from outside this app. It is counted on this computer from the histories the agents keep, and nothing is sent anywhere.
+- **Your own keys:** `Ctrl+/` lists all shortcuts, and most can be changed there.
 - **More than one Claude account:** the account menu at the bottom left adds one and switches between them, also in the middle of a conversation. Each has its own sign-in; conversations, skills, plugins and settings are shared. The app never switches by itself.
 - **Interrupting:** a message sent during a long command moves that command to the background, so Claude answers right away.
 - **After a restart**, agents go on with what they were doing when the app closed (Settings). `Ctrl+S` puts a draft aside, and a session's "⋯" menu can snooze it.

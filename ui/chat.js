@@ -1,4 +1,5 @@
 // Draws the conversation of one session. All functions take the session `s`, with `s.log` as its container.
+import { chart, chartOf, drawing, drawingOf } from './chart.js';
 import { el, markdown, markdownInto, diffView } from './render.js';
 import { addressOf, picturesOf, thumbnails, view } from './viewer.js';
 import { icon } from './icons.js';
@@ -19,7 +20,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
   const thumbs = thumbnails(readImage);
   function reset(s) {
     s.log ??= el('div', { className: 'log' });
-    Object.assign(s, { block: null, group: null, plan: null, status: null, tools: new Map(), asks: new Map(), marker: null, said: new WeakMap() });
+    Object.assign(s, { block: null, group: null, plan: null, status: null, tools: new Map(), asks: new Map(), visuals: new Set(), marker: null, said: new WeakMap() });
     s.log.replaceChildren();
   }
 
@@ -58,6 +59,14 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     const name = path.split(/[\\/]/).pop(), src = image && `data:${image.mimeType};base64,${image.data}`;
     split(s);
     add(s, el('figure', { className: 'shown-file' }, image ? el('button', { type: 'button', className: 'shown-picture', title: 'Open large', onclick: () => view([{ address: () => src, name }]) }, el('img', { src, alt: caption || name })) : el('button', { type: 'button', className: 'shown-card', title: path, onclick: open }, icon('file'), el('strong', { textContent: name })), el('figcaption', { textContent: caption || (image ? name : 'Click to open') })));
+  }
+  /** A chart or drawing. It comes from the tool and again from the step in the history, so each is only drawn once. */
+  function visual(s, name, args) {
+    const made = (name === 'show_chart' ? chartOf : drawingOf)(args), key = JSON.stringify(made);
+    if (typeof made === 'string' || s.visuals.has(key)) return;
+    s.visuals.add(key);
+    split(s);
+    add(s, (name === 'show_chart' ? chart : drawing)(made));
   }
   const offer = (s, text, label, run) => { split(s); add(s, el('div', { className: 'offer' }, el('span', { textContent: text }), el('button', { type: 'button', className: /^(Undo|Cancel|Stop)$/.test(label) ? 'calm' : '', textContent: label, onclick: run }))); };
 
@@ -215,6 +224,8 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     }
     for (const key of ['title', 'kind', 'status', 'content', 'locations', 'rawInput']) if (update[key] != null) t.data[key] = update[key];
     t.background ||= isBackground(update);
+    const shows = t.data.status === 'completed' && /\bshow_(?:chart|drawing)\b/.exec(t.data.title ?? '')?.[0], drawn = t.data.rawInput?.html || t.data.rawInput?.series ? t.data.rawInput : t.data.rawInput?.arguments;
+    if (shows && drawn) queueMicrotask(() => visual(s, shows, drawn));
     const { text, detail } = step(t.data);
     edit(s, () => {
       t.node.className = `tool ${t.data.status ?? 'pending'}`;
@@ -334,5 +345,5 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     s.block = null;
   }
 
-  return { reset, add, after, suggest, suggestion, secrets, note, offer, file, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
+  return { reset, add, after, suggest, suggestion, secrets, note, offer, file, visual, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
 }
