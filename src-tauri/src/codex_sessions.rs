@@ -425,6 +425,17 @@ impl Codex {
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
         let input = input(blocks);
+        if blocks.len() == 1 && blocks[0]["text"] == "/compact" && turn.is_none() {
+            if let Err(e) = server.call("thread/compact/start", json!({ "threadId": thread })).await {
+                if let Some(open) = server.state.lock().unwrap().open.get_mut(id) {
+                    open.waiting.pop();
+                }
+                return Err(explain(e));
+            }
+            drop(sending);
+            let reason = rx.await.unwrap_or_else(|_| Err(GONE.into())).map_err(explain)?;
+            return Ok(json!({ "stopReason": reason }));
+        }
         // A message during a turn becomes part of it. When the turn has just ended, it starts the next one.
         let steered = match turn {
             Some(turn) => server.call("turn/steer", json!({ "threadId": thread, "expectedTurnId": turn, "clientUserMessageId": mark, "input": input })).await.is_ok(),

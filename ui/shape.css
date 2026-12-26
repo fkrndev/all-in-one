@@ -110,3 +110,9 @@ body:is([data-side="left"], [data-side="bottom"]) #side .side-body { border-radi
 
 /* A queued message being changed */
 #queue .editing, .queue .editing { align-items: flex-end; border-color: var(--blue); } .requeue { flex: 1; min-width: 0; padding: 3px 4px; max-height: 160px; }
+
+/* The offer to summarize a long conversation */
+#heavy { display: flex; align-items: center; gap: 8px; margin: 0 6px 7px; padding: 8px 8px 8px 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); font-size: 13px; } #heavy[hidden] { display: none; } #heavy span { flex: 1; min-width: 0; } #heavy button { flex: none; padding: 4px 11px; border-radius: 9px; border: 1px solid var(--edge); }
+/* Formulas */
+.math.block { margin: 10px 0; overflow-x: auto; overflow-y: hidden; text-align: center; } .math.raw, .math.block:not(:has(math)) { font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; } .math math { font-size: 1.12em; }
+.user .text:has(.math) { padding-bottom: 5px; }

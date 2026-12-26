@@ -32,7 +32,7 @@ import { workflows } from './workflow.js';
 import { language as speaker, TOOLS as LANGUAGE_TOOLS } from './language.js';
 import { queueView, showQueue } from './queue.js';
 import { spendingPage } from './spending.js';
-import { openTurns, verdict, goOnText, stash, naps, awake as wokenOf } from './comeback.js';
+import { openTurns, verdict, goOnText, stash, naps, heavy, sized, awake as wokenOf } from './comeback.js';
 import { veiled } from './keys.js';
 import { offered, pick as pickModels, moved as movedTo } from './compare.js';
 import { updater } from './updates.js';
@@ -43,7 +43,7 @@ import { terminals } from './terminal.js';
 import { sidePanel } from './side.js';
 import { mapped as withLocalPaths, outward, pickPlace, placeKey, placeOf, remedy } from './place.js';
 import { taskView } from './taskview.js';
-import { AUTO, UNPAUSED, track, end, report, describe, resume, wakesItself } from './tasks.js';
+import { AUTO, isAuto, UNPAUSED, track, end, report, describe, resume, wakesItself } from './tasks.js';
 import { category } from './summary.js';
 import { ownerOf, trackAgent } from './subagents.js';
 import { messenger } from './messenger.js';
@@ -79,6 +79,8 @@ let prices = new Map();
 const priceOf = (s, model) => (agentOf(s) === agents.devin ? prices.get(model) : undefined);
 let current = null;
 const folder = () => current?.home ?? store.get('folder', null);
+/** Sessions without a project: each has a folder of its own in here, and in the app they belong together. */
+const loose = await invoke('loose_root'), isLoose = (cwd) => cwd.toLowerCase().startsWith(`${loose.toLowerCase()}\\`);
 /** Copies of the project made for one session: { home, root, branch } by working folder. */
 const worktrees = store.get('worktrees', {});
 const apart = (cwd) => worktrees[cwd.toLowerCase()];
@@ -127,7 +129,7 @@ const LOCAL = [
 ];
 /** Keys the user pasted: into the project's .env file, and only their names into the message. Null when they changed their mind. */
 async function keepKeys({ keys, rest }, whole) {
-  const home = folder();
+  const home = current?.home === loose ? current.cwd : folder();
   if (!home) return whole;
   const about = await invoke('env_about', { folder: home, file: '.env', names: keys.map((k) => k.name) }).catch(() => null);
   if (!about) return whole;
@@ -155,6 +157,8 @@ const box = composer({
   input, menu: $('menu'), chips: $('chips'), shown: $('shown-text'), look: $('look'), submit,
   folder: () => current?.cwd, folders: () => current?.folders ?? [], commands: () => { const mine = LOCAL; return [...mine, ...(commands.get(current?.id) ?? []).filter((c) => !mine.some((x) => x.name === c.name))]; },
   changed: refreshSend, failed: (message) => guard(() => { throw message; }), secure: keepKeys,
+  async bulky(text) { if (placeOf(folder() ?? '')?.kind === 'ssh') return null; const path = await invoke('keep_paste', { text }).catch(() => null); return path && { name: `Pasted text, ${text.split('\n').length.toLocaleString('en-US')} lines`, path }; },
+  async history() { const s = current; if (!s?.past) return []; const said = (await s.past.read(0, Infinity)).filter((u) => u.sessionUpdate === 'user_message_chunk' && u.content?.type === 'text').map((u) => u.content.text.trim()).filter((x) => x && !isAuto(x) && !x.startsWith('<handoff') && !unrelay(x)); return said.filter((x, i) => x !== said[i + 1]); },
 });
 const aside = stash({ store, box, button: $('stashed'), failed: (message) => guard(() => { throw message; }) });
 const mic = dictation({
@@ -376,7 +380,7 @@ const accountOfSession = new Map();
 function session(id, cwd) {
   let s = sessions.get(id);
   if (!s) {
-    s = { id, cwd, account: accountOfSession.get(id) ?? null, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, get home() { return apart(this.cwd)?.home ?? this.cwd; }, get branch() { return apart(this.cwd)?.branch ?? null; }, apart: false, empty: false, unread: false, queue: [], tasks: new Map(), agents: new Map(), folders: [], steps: [], side: null, capture: null, approved: null, auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null, past: null, kept: new Map(), outputs: new Set(), hidden: 0, seenAt: Date.now() };
+    s = { id, cwd, account: accountOfSession.get(id) ?? null, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, get home() { return isLoose(this.cwd) ? loose : apart(this.cwd)?.home ?? this.cwd; }, get branch() { return apart(this.cwd)?.branch ?? null; }, apart: false, empty: false, unread: false, queue: [], tasks: new Map(), agents: new Map(), folders: [], steps: [], side: null, capture: null, approved: null, auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null, past: null, kept: new Map(), outputs: new Set(), hidden: 0, seenAt: Date.now() };
     talk.reset(s);
     sessions.set(id, s);
   }
@@ -488,6 +492,8 @@ async function remove(s) {
   notes.drop(markOf(s));
   for (const room of turnsOf.drop(markOf(s))) await invoke('turn_forget', { cwd: s.cwd, session: room }).catch(() => {});
   sessions.delete(s.id);
+  // Only when nothing is in it.
+  if (isLoose(s.cwd)) invoke('loose_drop', { folder: s.cwd }).catch(() => {});
   commands.delete(s.id);
   unused.remove(s.id);
   if (s.helperOf) store.set('helpers', store.get('helpers', []).filter((id) => id !== s.id));
@@ -526,17 +532,17 @@ let starting = null;
 /** A new session in `cwd`; an empty one already open in that folder is used again. */
 function startIn(cwd, agent = chosen()) {
   if (!cwd) return pickFolder();
-  if (current?.empty && current.cwd === cwd && agentOf(current) === agent) { if (!scroll.contains(current.log)) show(current); return input.focus(); }
+  if (current?.empty && (current.cwd === cwd || (cwd === loose && current.home === loose)) && agentOf(current) === agent) { if (!scroll.contains(current.log)) show(current); return input.focus(); }
   // The message box can already be typed in while the session is being prepared.
   starting = agent;
   return guard(async () => {
     await leave();
     store.set('folder', cwd);
-    store.set('recent', [cwd, ...store.get('recent', []).filter((x) => x !== cwd)].slice(0, 8));
+    if (cwd !== loose) store.set('recent', [cwd, ...store.get('recent', []).filter((x) => x !== cwd)].slice(0, 8));
     side.reveal(cwd);
     show(null, 'Starting a session…');
     let s;
-    try { s = await create(cwd, agent); } finally { starting = null; refresh(); }
+    try { s = await create(cwd === loose ? await invoke('loose_folder') : cwd, agent); } finally { starting = null; refresh(); }
     // The user may have opened another session while this one was being made.
     if (agent === agents.devin) visit(cwd);
     if (current) await remove(s); else { show(s); if (eager) { eager = false; submit(); } }
@@ -915,7 +921,16 @@ const planner = schedule({
   failed: (task, error) => bell.needsUser({ id: 'scheduled' }, `“${task.name}” could not start`, error),
   opened: (id) => Boolean(owner(id)), open: (id) => select(owner(id)),
   async start(task) {
-    const agent = agents[task.agent], s = await create(task.cwd, agent);
+    const agent = agents[task.agent], before = task.same && task.session ? owner(task.session) : null;
+    // The session may have been deleted, archived, or taken over by another agent; then a new one takes its place.
+    if (before && !marked('archived', before) && agentOf(before) === agent) {
+      await prepare(before);
+      while (sessions.has(before.id) && (before.busy || before.queue.length)) await new Promise((r) => setTimeout(r, 1000));
+      if (/^bypass/.test(before.options.find((o) => o.id === 'mode')?.currentValue)) throw 'Its session has permissions bypassed, and scheduled tasks do not run that way. Choose another mode in that session.';
+      const turn = deliver(before, { text: task.prompt, blocks: [{ type: 'text', text: task.prompt }] }).then((end) => stepOn(before, task, end));
+      return { session: before.id, done: turn.then(({ reason, failed }) => failed ?? (reason === 'cancelled' ? 'You stopped it.' : STOP[reason] ?? null)) };
+    }
+    const s = await create(task.cwd, agent);
     try {
       const wanted = ['model', 'mode'].filter((id) => task[id]).map((id) => ({ id, currentValue: task[id] }));
       await applyOptions(s, wanted);
@@ -923,7 +938,7 @@ const planner = schedule({
       for (const { id, currentValue } of wanted) if (s.options.find((o) => o.id === id)?.currentValue !== currentValue) throw `${agent.name} no longer offers the ${id === 'mode' ? 'permission mode' : 'model'} “${currentValue}”. Edit the task to choose another.`;
       if (/^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue)) throw 'Scheduled tasks do not run with permissions bypassed.';
     } catch (error) { await remove(s).catch(() => {}); throw error; }
-    Object.assign(s, { title: `${task.name} · ${when(Date.now(), 0)}`, named: true });
+    Object.assign(s, { title: task.same ? task.name : `${task.name} · ${when(Date.now(), 0)}`, named: true });
     const turn = deliver(s, { text: task.prompt, blocks: [{ type: 'text', text: task.prompt }] }).then((end) => stepOn(s, task, end));
     return { session: s.id, done: turn.then(({ reason, failed }) => {
       // Devin only stores a session once it has a message. A title that could not be saved does not fail the task.
@@ -1022,7 +1037,7 @@ function openSettings() {
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), updates,
     theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), backdrop: () => picture.page(), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value), hearing: { local: hearsHere, use: (on) => store.set('dictation-local', on), status: () => invoke('speech_status'), download: () => invoke('speech_download'), remove: () => guard(() => invoke('speech_remove')) },
     shares, setShares: (on) => { store.set('shared-notes', on); invoke('notes_for_agents', { on }); refresh(); },
-    operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, pause: { on: () => store.get('auto-pause', false), limit: () => store.get('auto-limit', 10), who: () => store.get('auto-pause-for', 'both'), set: (name, value) => store.set({ on: 'auto-pause', limit: 'auto-limit', who: 'auto-pause-for' }[name], value) }, resumes, setResumes: (on) => store.set('resume', on), continues, setContinues: (on) => store.set('continue-after', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, pause: { on: () => store.get('auto-pause', false), limit: () => store.get('auto-limit', 10), who: () => store.get('auto-pause-for', 'both'), set: (name, value) => store.set({ on: 'auto-pause', limit: 'auto-limit', who: 'auto-pause-for' }[name], value) }, resumes, setResumes: (on) => store.set('resume', on), continues, setContinues: (on) => store.set('continue-after', on), waitsOut: () => store.get('wait-out', true), setWaitsOut: (on) => store.set('wait-out', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -1339,8 +1354,22 @@ function pull(s) {
   s.heldForEdit = Boolean(s.queue.length) && queueRows.editing(s.queue[0]);
   return s.heldForEdit ? null : s.queue.shift() ?? null;
 }
+/** Offers to summarize a long conversation nobody used for a while, before the user goes on with it. */
+function drawHeavy(s) {
+  const box = $('heavy'), size = s && !agentOf(s).extras && !s.empty && !s.busy && !s.loading && !s.outside ? store.get('sizes', {})[markOf(s)] : null, show = heavy(size) && s.light !== size.at;
+  const key = show ? `${s.id}|${size.at}` : '';
+  box.hidden = !show;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  if (!show) return box.replaceChildren();
+  const hours = Math.round((Date.now() - size.at) / 3600_000), skip = () => { s.light = size.at; refresh(); };
+  box.replaceChildren(el('span', { textContent: `This conversation is long (${Math.round(size.used / 1000)}K tokens) and was not used for ${hours < 48 ? `${Math.max(1, hours)} h` : `${Math.round(hours / 24)} days`}. A summary makes every further message smaller, but loses details.` }),
+    el('button', { type: 'button', textContent: 'Summarize first', title: `${agentOf(s).name} reads the conversation once more and goes on with a summary of it`, onclick: () => guard(async () => { settled(s); s.light = size.at; await prepare(s); deliver(s, { text: '/compact', blocks: [{ type: 'text', text: '/compact' }] }); }) }),
+    el('button', { type: 'button', textContent: 'Keep it whole', onclick: skip }));
+}
 function draw() {
   const s = current;
+  drawHeavy(s);
   keepTurns();
   drawProgress(s);
   // A session both agents worked on belongs to neither.
@@ -1624,7 +1653,7 @@ const wake = waker({
   watch,
   find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text),
   // After a restart, the conversation has to be opened first.
-  nudge: (s, text) => (s.ready ? nudge(s, text) : prepare(s).then(() => nudge(s, text)).catch((e) => bell.needsUser(s, `${s.title || 'A session'} could not continue`, String(e)))),
+  nudge: (s, text, why) => { if (why === 'limit') goOn(s); return (s.ready ? nudge(s, text) : prepare(s).then(() => { if (why === 'limit') goOn(s); return nudge(s, text); }).catch((e) => bell.needsUser(s, `${s.title || 'A session'} could not continue`, String(e)))); },
   changed: refresh, markOf, keep: { load: () => store.get('waits', []), save: (list) => { if (listed) store.set('waits', list); } },
 });
 /** Files that agents monitor, by ID: what to do with new lines. */
@@ -1879,9 +1908,14 @@ function sendNext(s) {
   return true;
 }
 
+/** When the limit that stopped this session is reset, or null when that is not known. */
+function limitOver(s) {
+  const full = (limitsFor(s) ?? []).filter((x) => x.percent >= 100 && x.resets).map((x) => x.resets), at = Math.max(s.limitedUntil ?? 0, ...full);
+  return at > Date.now() && at < Date.now() + 8 * 86_400_000 ? at : null;
+}
 async function deliver(s, message) {
   s.running++;
-  if (!message.auto) { s.cuts = 0; s.comebacks = 0; }
+  if (!message.auto) { s.cuts = 0; s.comebacks = 0; wake.forget(s); }
   if (message.auto) s.autoTurns++;
   else { goOn(s); s.hops = message.hops ?? 0; }
   if (s.empty) { s.empty = false; unused.remove(s.id); s.title ||= (message.text || 'Attachment').slice(0, 80); trail.list.splice(++trail.at, Infinity, s.id); }
@@ -1920,6 +1954,8 @@ async function deliver(s, message) {
     if (/auth login/.test(failed)) { const agent = agentOf(s); accounts.delete(agent.id); talk.offer(s, `${agent.name} needs you to sign in.`, 'Sign in', () => signIn(agent)); }
     talk.note(s, String(error), 'error');
     if (outOfQuota(failed)) {
+      const due = limitOver(s);
+      if (due && store.get('wait-out', true) && !s.helperOf) { s.resumes = due; wake.resumeAt(s, due + 60_000, message.auto ? '' : (message.text ?? '').slice(0, 4000)); }
       const other = otherThan(agentOf(s)), images = message.images?.length ? '\n[The user attached an image that could not be passed on. Ask for it if you need it.]' : '';
       talk.offer(s, `${agentOf(s).name} is out of quota.`, `Continue with ${other.name}`, () => switchAgent(s, other, message.auto ? null : (message.text || 'See the attachment.') + images));
     }
@@ -1944,6 +1980,8 @@ async function deliver(s, message) {
   const next = !failed && reason !== 'cancelled' ? pull(s) : null;
   if (next) { deliver(s, next); return { reason, failed }; }
   s.usedAt = Date.now();
+  if (s.usage?.used && !s.shrunk) store.set('sizes', sized(store.get('sizes', {}), markOf(s), { used: s.usage.used, at: s.usedAt }));
+  s.shrunk = false;
   setTimeout(() => trim(s), 600);
   s.unread = !scrollerOf(s);
   tellUser(s, reason, failed);
@@ -1955,7 +1993,7 @@ function tellUser(s, reason, failed) {
   if (s.helperOf) return;
   const name = s.title || 'Session';
   if (reason === 'cancelled') return;
-  if (failed && outOfQuota(failed)) bell.needsUser(s, `${agentOf(s).name} is out of quota`, `Open to continue with ${otherThan(agentOf(s)).name}`);
+  if (failed && outOfQuota(failed)) bell.needsUser(s, `${agentOf(s).name} is out of quota`, s.resumes > Date.now() && store.get('wait-out', true) ? `It goes on by itself when the limit ${resetText(s.resumes)}` : `Open to continue with ${otherThan(agentOf(s)).name}`);
   else if (failed) bell.needsUser(s, `${agentOf(s).name} stopped with an error`, failed);
   else if (STOP[reason]) bell.needsUser(s, name, STOP[reason]);
   else if (asksUser(s.lastText)) bell.needsUser(s, `${agentOf(s).name} is asking you`, s.lastText.trim().split(/\n\s*\n/).pop());
@@ -2395,8 +2433,10 @@ function claudeNotice(s, name, params) {
   if (name === 'context') s.usage = { used: params.used, size: s.window ?? 0 };
   if (name === 'cost') { s.window = params.window ?? s.window; if (s.usage) s.usage.size = s.window ?? 0; }
   if (name === 'mode' && s.options.find((o) => o.id === 'mode')?.currentValue !== params.mode) invoke('claude_mode_changed', { session: s.id, mode: params.mode });
+  if (name === 'rate_limit' && params.status === 'rejected' && params.resetsAt) s.limitedUntil = params.resetsAt * 1000;
   if (name === 'rate_limit') { setLimits(s, freshen(limitsFor(s), params)); const text = limitText(params); if (text && s.limit !== text) talk.note(s, text, 'error'); s.limit = text; }
   if (name === 'ask_canceled') s.asks.get(params.id)?.(null);
+  if (name === 'compacted') { const { [markOf(s)]: _, ...rest } = store.get('sizes', {}); store.set('sizes', rest); s.usage = null; s.shrunk = true; }
   if (name === 'compacted') talk.note(s, 'The conversation was summarized to free up context.');
   if (name === 'retry') talk.doing(s, `Trying again (${params.attempt} of ${params.max})`);
   if (name === 'agent_task') { const a = s.agents.get(params.agent); if (a) Object.assign(a, { taskId: params.task, background: true }); }
@@ -2526,7 +2566,7 @@ const search = () => {
 
 const folders = (anchor) => menu(anchor, [
   ...store.get('recent', []).map((x) => ({ label: folderName(x), note: placeOf(x)?.name, hint: x, icon: placeOf(x) ? 'monitor' : 'folder', checked: x === folder(), run: () => startIn(x) })),
-  ...(store.get('recent', []).length ? ['-'] : []), { label: 'Open folder…', icon: 'plus', run: pickFolder }, { label: 'Open in WSL or over SSH…', icon: 'monitor', run: pickElsewhere }]);
+  ...(store.get('recent', []).length ? ['-'] : []), { label: 'No project', icon: 'note', detail: 'For a quick question. The session gets an empty folder of its own', checked: folder() === loose, run: () => startIn(loose) }, { label: 'Open folder…', icon: 'plus', run: pickFolder }, { label: 'Open in WSL or over SSH…', icon: 'monitor', run: pickElsewhere }]);
 
 const transcript = async (s) => { while (s.hidden) await older(s); return written(s); };
 const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.switched') ? `---\n\n${n.querySelector('span').innerText}` : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');

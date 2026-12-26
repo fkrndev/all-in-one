@@ -101,6 +101,14 @@ pub async fn for_claude(app: &AppHandle, cwd: &str, caller: &str, helper: bool) 
         let environment: serde_json::Map<_, _> = environment.into_iter().map(|(name, value)| (name.to_owned(), value.into())).collect();
         servers.insert(name.to_owned(), json!({ "command": program, "args": args, "env": environment }));
     }
+    // Long pasted texts lie outside the project. The list is split at commas and spaces, so a path with one cannot be named.
+    if let Some(path) = crate::loose::pasted(app).map(|path| Place::of(cwd).inside(&path.to_string_lossy()).replace('\\', "/")).filter(|path| !path.contains([',', ' ', '(', ')'])) {
+        let path = match path.split_once(":/") {
+            Some((drive, rest)) => format!("{}/{rest}", drive.to_lowercase()),
+            None => path.trim_start_matches('/').to_owned(),
+        };
+        allowed.push(format!("Read(//{path}/**)"));
+    }
     let mut hash = DefaultHasher::new();
     // Tests and the app in use must not overwrite each other.
     (caller, std::env::current_exe().ok()).hash(&mut hash);

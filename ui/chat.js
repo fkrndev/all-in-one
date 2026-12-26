@@ -136,7 +136,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     more.onclick = () => { more.textContent = bubble.classList.toggle('full') ? 'Show less' : 'Show more'; };
     bubble.append(more, ...files.map((f) => el('span', { className: 'file', textContent: f })), ...images.map(picture));
     // The button only appears when the message really is cut off.
-    new ResizeObserver(() => { if (!bubble.classList.contains('full')) more.hidden = body.scrollHeight <= body.clientHeight + 1; bubble.classList.toggle('cut', !more.hidden); }).observe(body);
+    new ResizeObserver(() => { if (!bubble.classList.contains('full')) more.hidden = body.clientHeight < 190 || body.scrollHeight <= body.clientHeight + 1; bubble.classList.toggle('cut', !more.hidden); }).observe(body);
     const act = (name, title, run) => el('button', { type: 'button', className: 'tool-button', title, ariaLabel: title, onclick: run }, icon(name));
     const copy = act('copy', 'Copy', () => clipboard().writeText(s.said.get(bubble) ?? ''));
     const steps = el('span', { className: 'step-actions', hidden: true }, act('fork', 'Fork: continue from here in a new session', () => fork(s, bubble.dataset.step)), act('revert', 'Revert: undo this message and everything after it', () => revert(s, bubble.dataset.step, s.said.get(bubble) ?? '')));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 globalThis.window = { __TAURI__: { core: {} } };
-const { openTurns, verdict, naps, awake, goOnText } = await import('../ui/comeback.js'), { keysIn, veiled } = await import('../ui/keys.js'), { describe, isAuto } = await import('../ui/tasks.js');
+const { openTurns, verdict, naps, awake, goOnText, heavy, sized } = await import('../ui/comeback.js'), { keysIn, veiled } = await import('../ui/keys.js'), { describe, isAuto } = await import('../ui/tasks.js');
 
 const text = (t, auto) => ({ text: t, auto, blocks: [{ type: 'text', text: t }] });
 test('running turns and waiting messages are kept', () => {
@@ -35,4 +35,11 @@ test('keys are told from other text', () => {
 test('a message the agent does not have yet is kept with what it takes to send it', () => {
   const s = { id: 'a', cwd: 'D:/x', busy: true, empty: false, queue: [], asks: new Map(), unsent: 'hello' };
   assert.deepEqual(openTurns([s], (x) => x.id, () => 'devin'), [{ mark: 'a', busy: true, asks: false, chain: 0, queue: [], unsent: 'hello', cwd: 'D:/x', agent: 'devin' }]);
+});
+
+test('a summary is only offered for long conversations nobody used for a while', () => {
+  const now = 10_000_000, hour = 3600_000;
+  assert.ok(heavy({ used: 200_000, at: now - hour }, now));
+  assert.ok(!heavy({ used: 200_000, at: now - 1000 }, now) && !heavy({ used: 90_000, at: 0 }, now) && !heavy(undefined, now));
+  assert.deepEqual(sized({ a: { at: 1 }, b: { at: 2 } }, 'c', { at: 3 }, 2), { c: { at: 3 }, b: { at: 2 } });
 });

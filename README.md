@@ -25,7 +25,7 @@ A few things exist for only one agent, because the other CLI does not offer them
 - **Devin only:** handing a task off to Devin Cloud, and sharing a session with your Devin team. Opening cloud sessions is not supported.
 
 - **Codex** works like the other two, through the Codex CLI and its own sign-in: models, effort, permissions, questions, subagents, plan limits, forks and handing over. It uses the copy that comes with the Codex app, or `codex` from npm. Taking back a message with Codex does not restore files, and projects in WSL or on other computers are not supported yet.
-- **Scheduled tasks** can have up to ten further steps in the same session, and a step can wait for your "Continue". They can also start when an issue or a pull request is opened on GitHub (looked up every minute with the GitHub CLI). Only those opened by people with access to the repository count, unless you allow everybody. They never run with permissions bypassed.
+- **Scheduled tasks** can continue one session each time instead of starting a new one, and can have up to ten further steps in the same session, and a step can wait for your "Continue". They can also start when an issue or a pull request is opened on GitHub (looked up every minute with the GitHub CLI). Only those opened by people with access to the repository count, unless you allow everybody. They never run with permissions bypassed.
 - **Terminal:** the arrow beside "+" splits it, and opens PowerShell, Git Bash or the Command Prompt.
 - **Several models at once:** "+" → **Send to several models** gives one message to up to four models of any agent, each in its own worktree. The Board shows how far they are.
 - **Charts and drawings:** agents can show numbers as a chart, with a table behind it, and diagrams or mockups as a drawing. Drawings run no scripts and load nothing from the internet.
@@ -34,6 +34,11 @@ A few things exist for only one agent, because the other CLI does not offer them
 - **More than one Claude account:** the account menu at the bottom left adds one and switches between them, also in the middle of a conversation. Each has its own sign-in; conversations, skills, plugins and settings are shared. The app never switches by itself.
 - **Interrupting:** a message sent during a long command moves that command to the background, so Claude answers right away.
 - **After a restart**, agents go on with what they were doing when the app closed (Settings). `Ctrl+S` puts a draft aside, and a session's "⋯" menu can snooze it.
+- **When a limit is reached**, Claude and Codex go on by themselves once it is reset, as long as the app is open (Settings). Devin does not say when its quota comes back.
+- **Long conversations** that nobody used for an hour come with an offer to summarize them first, because going on with all of it costs more.
+- **Writing:** the up arrow in an empty box brings back earlier messages, a pasted text of more than 32,000 characters becomes a file, and queued messages can be changed.
+- **No project** in the folder menu starts a session in an empty folder of its own, for quick questions.
+- **Formulas** written as LaTeX are drawn, with [Temml](https://temml.org). Prices and shell variables stay as they are.
 - **Pasted API keys** are offered a place in `.env`, so that only their names enter the conversation. `Ctrl+Shift+V` pastes them as they are.
 
 ## Switching agents in the same session

@@ -76,6 +76,7 @@ export function describe(text) {
   if (text.startsWith(`${AUTO} The user answered your card for environment variables.`)) { const names = text.match(/^Saved: (.*)$/m)?.[1]; return names ? `${names} saved. Continuing.` : 'The environment variables were not filled in. Continuing.'; }
   if (text.startsWith(`${AUTO} ${UNWATCHED}`)) return 'A page is no longer watched. Continuing.';
   if (text.includes(CUT)) return 'The answer was cut off at the output limit. Continuing.';
+  if (text.startsWith(`${AUTO} Your usage limit is over.`)) return 'The usage limit is over. Continuing.';
   if (text.startsWith(`${AUTO} The time you set has passed.`)) return 'The wait is over. Continuing.';
   if (text.includes(STEPS)) return 'The step limit of one turn was reached. Continuing.';
   const names = [...text.matchAll(/^Command: (.*)\nShell ID: .*\nExit code: (.*)$/gm)].map((m) => `${m[1]} (exit ${m[2]})`);

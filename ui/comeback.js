@@ -25,6 +25,15 @@ export function verdict(turn, closedFor) {
 }
 export const goOnText = () => `${AUTO} ${CUT_SHORT} It is open again. Commands you had running were stopped with it, and the last one may or may not have finished. Look at the state of the files first, do not repeat what is already done, and then go on where you left off. If the work was already complete, just say so.`;
 
+// ---- Long conversations ----
+
+/** Tokens and time after which going on costs noticeably more: by then, the provider has forgotten what it had read. */
+const HEAVY = 150_000, COLD = 3600_000;
+/** Whether to offer a summary before going on. `size` is `{ used, at }`: the tokens in the conversation and when it was last used. */
+export const heavy = (size, now = Date.now()) => Boolean(size && size.used >= HEAVY && now - size.at >= COLD);
+/** The sizes of the conversations used last, with a new one. */
+export const sized = (all, mark, size, most = 200) => Object.fromEntries([[mark, size], ...Object.entries(all).filter(([key]) => key !== mark)].sort((a, b) => b[1].at - a[1].at).slice(0, most));
+
 // ---- Drafts put aside ----
 
 /** Ctrl+S puts the draft aside; in an empty box it brings the latest one back, or shows all. */

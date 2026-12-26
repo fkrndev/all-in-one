@@ -53,6 +53,7 @@ export function proposal(args, old, now) {
   if (args.agent !== undefined) { if (!agents[args.agent]) return `agent must be one of ${Object.keys(agents).join(', ')}.`; if (t.agent !== args.agent) Object.assign(t, { agent: args.agent, model: '', mode: '' }); }
   if (args.time !== undefined) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(args.time)) return 'time must be HH:MM in 24-hour form, such as 09:00.'; t.time = args.time; }
   else if (!old.id && !untimed(t.repeat)) return 'Give the time as HH:MM.';
+  if (args.same_session !== undefined) t.same = args.same_session === true;
   if (args.steps !== undefined) {
     if (!Array.isArray(args.steps) || args.steps.length > MOST_STEPS || args.steps.some((x) => typeof x?.message !== 'string' || !x.message.trim())) return `steps must be a list of at most ${MOST_STEPS} messages.`;
     t.steps = args.steps.map((x) => ({ text: x.message.trim(), wait: x.wait_for_user === true }));
@@ -102,6 +103,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
     try {
       const { session, done } = await start(task);
       log(id, at, { session });
+      if (task.same) change(id, () => ({ session }));
       error = await done;
     } catch (e) { error = String(e?.message ?? e); failed(task, error); }
     active.delete(id);
@@ -153,7 +155,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
   const select = (label, pairs, value) => el('select', { ariaLabel: label }, ...pairs.map(([v, name]) => el('option', { value: v, textContent: name, selected: v === value })));
   const field = (label, control, hint) => el('label', { className: 'form-row' }, el('span', { textContent: label }), control, ...(hint ? [el('small', { textContent: hint })] : []));
 
-  const blank = (cwd, agent = agents.devin) => ({ name: '', prompt: '', cwd, agent: agent.id, model: '', mode: '', repeat: 'daily', time: '09:00', day: 1, date: dayText(Date.now()), catchUp: true, steps: [], anyone: false });
+  const blank = (cwd, agent = agents.devin) => ({ name: '', prompt: '', cwd, agent: agent.id, model: '', mode: '', repeat: 'daily', time: '09:00', day: 1, date: dayText(Date.now()), catchUp: true, steps: [], anyone: false, same: false });
 
   /** The form; the result is the saved task, or `null`. `title` is set when an agent proposed the content. */
   async function edit(old, title = null) {
@@ -173,6 +175,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
     const repeat = select('Repeat', Object.entries(REPEAT), t.repeat), time = el('input', { type: 'time', value: t.time, required: true, ariaLabel: 'Time' }), day = select('Day', DAYS.map((d, i) => [String(i), d]), String(t.day)), date = el('input', { type: 'date', value: t.date, required: true, ariaLabel: 'Date' });
     const catchUp = el('input', { type: 'checkbox', checked: t.catchUp }), late = el('label', { className: 'check' }, catchUp, ' If the time passes while the app is closed, run it once when the app opens');
     const anyone = el('input', { type: 'checkbox', checked: t.anyone === true }), open = el('label', { className: 'check' }, anyone, ' Also when someone without access to the repository opens it. On a public one that is anybody, and what they write is read by the agent');
+    const same = el('input', { type: 'checkbox', checked: t.same === true }), onward = el('label', { className: 'check' }, same, ' Continue in the same session each time, instead of starting a new one. It then remembers earlier runs, and grows with each');
     // Further messages for the same session.
     const steps = el('div', { className: 'task-steps' }), more = el('button', { type: 'button', textContent: 'Add a step', onclick: () => { addStep(); count(); steps.lastChild.querySelector('textarea').focus(); } });
     const count = () => { more.hidden = steps.childElementCount >= MOST_STEPS; };
@@ -190,9 +193,9 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
       ...(title ? [el('p', { textContent: 'It runs on its own at that time and uses the agent’s quota. Check the message, and change anything you like.' })] : []),
       field('Name', name), field('Message', prompt), el('div', { className: 'form-row' }, el('span', { textContent: 'Then' }), steps, more), field('Project', el('span', { className: 'with-button' }, project, browse)),
       el('div', { className: 'pairs' }, field('Agent', agent), field('Model', model), field('Permissions', mode, 'If it has to ask, the alarm rings and it waits for you.')),
-      el('div', { className: 'pairs' }, field('Repeat', repeat), dayField, dateField, timeField), late, open], 'Save');
+      el('div', { className: 'pairs' }, field('Repeat', repeat), dayField, dateField, timeField), late, onward, open], 'Save');
     if (!good) return null;
-    const made = { name: name.value.trim() || 'Scheduled task', prompt: prompt.value.trim(), cwd: project.value, agent: agent.value, model: model.value, mode: mode.value, repeat: repeat.value, time: time.value || '09:00', day: Number(day.value), date: date.value, catchUp: catchUp.checked, steps: [...steps.children].map((x) => x.read()).filter((x) => x.text), anyone: anyone.checked };
+    const made = { name: name.value.trim() || 'Scheduled task', prompt: prompt.value.trim(), cwd: project.value, agent: agent.value, model: model.value, mode: mode.value, repeat: repeat.value, time: time.value || '09:00', day: Number(day.value), date: date.value, catchUp: catchUp.checked, steps: [...steps.children].map((x) => x.read()).filter((x) => x.text), anyone: anyone.checked, same: same.checked };
     // A time that already passed today does not run at once just because the task was saved now.
     return keep(t.id, made);
   }
@@ -241,7 +244,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
     const ahead = (t) => { const next = slot(t, Date.now(), 1); return next ? `\nNext run: ${when(next, Date.now())}.` : ''; };
     if (unasked(s)) {
       // The task itself keeps ordinary permissions: Bypass only applies to the conversation that asked for it.
-      const { id: old, history, on, seen, since, trouble, ...made } = wanted, saved = keep(old, { ...made, mode: made.mode || agents[made.agent].startMode });
+      const { id: old, history, on, seen, since, trouble, session, ...made } = wanted, saved = keep(old, { ...made, mode: made.mode || agents[made.agent].startMode });
       note(s, `${me.name} ${old ? 'changed the' : 'added a'} scheduled task: “${saved.name}”, ${describe(saved)}. You can change it under Scheduled.`);
       return say(`Saved, and it is active now:\n${line1(saved)}${ahead(saved)}`);
     }
@@ -259,7 +262,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
     const past = new Set([...node.querySelectorAll('details[open]')].map((d) => d.dataset.id));
     node.replaceChildren(
       el('div', { className: 'page-head' }, el('h2', { textContent: 'Scheduled' }), el('button', { className: 'primary', textContent: 'New task', onclick: () => edit() })),
-      el('p', { className: 'note', textContent: 'Each run starts a new session on its own and uses that agent’s quota. Tasks run while All in One Code is open, also when it is minimized.' }),
+      el('p', { className: 'note', textContent: 'Each run starts a new session, or continues its own one, and uses that agent’s quota. Tasks run while All in One Code is open, also when it is minimized.' }),
       ...(list.length ? [] : [el('p', { textContent: 'No scheduled tasks yet.' })]),
       ...list.map((t) => {
         const power = el('button', { className: 'switch', role: 'switch', ariaLabel: `Run ${t.name} on schedule`, ariaChecked: String(t.on), onclick: () => change(t.id, (x) => ({ on: !x.on, seen: Date.now(), since: Date.now() })) });
@@ -267,7 +270,7 @@ export function schedule({ store, start, failed, folders, pick, models, modes, o
         more.onclick = () => menu(more, [{ label: 'Edit', run: () => edit(find(t.id)) }, { label: 'Delete', danger: true, run: () => erase(t) }]);
         const next = t.on ? slot(t, now, 1) : null, busy = active.has(t.id);
         return el('div', { className: 'schedule' },
-          el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: t.name }), el('p', { title: t.cwd, textContent: [describe(t), ...(t.steps?.length ? [`${t.steps.length + 1} steps`] : []), t.cwd.split(/[\\/]/).filter(Boolean).pop(), agents[t.agent].name].join(' · ') }), el('p', { textContent: !t.on && t.repeat !== 'manual' ? 'Paused' : next ? `Next: ${when(next, now)}` : t.repeat === 'once' ? 'Done' : '' }), ...(t.trouble && t.on ? [el('p', { className: 'bad', textContent: t.trouble })] : [])),
+          el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: t.name }), el('p', { title: t.cwd, textContent: [describe(t), ...(t.steps?.length ? [`${t.steps.length + 1} steps`] : []), ...(t.same ? ['same session'] : []), t.cwd.split(/[\\/]/).filter(Boolean).pop(), agents[t.agent].name].join(' · ') }), el('p', { textContent: !t.on && t.repeat !== 'manual' ? 'Paused' : next ? `Next: ${when(next, now)}` : t.repeat === 'once' ? 'Done' : '' }), ...(t.trouble && t.on ? [el('p', { className: 'bad', textContent: t.trouble })] : [])),
             el('button', { textContent: busy ? 'Running…' : 'Run now', disabled: busy, onclick: () => run(t.id) }), ...(t.repeat === 'manual' ? [] : [power]), more),
           ...(t.history.length ? [el('details', { open: past.has(t.id) }, el('summary', {}, `Last run ${when(t.history[0].at, now)}: ${STATE[t.history[0].state].toLowerCase()}`, icon('right')),
             ...t.history.map((h) => el('div', { className: `run ${h.state}` }, el('span', { textContent: when(h.at, now) }), el('span', { className: 'state', textContent: STATE[h.state] }), el('small', { textContent: h.note ?? '', title: h.note ?? '' }), ...(h.session && opened(h.session) ? [el('button', { textContent: 'Open session', onclick: () => open(h.session) })] : []))))] : []));

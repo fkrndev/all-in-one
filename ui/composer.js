@@ -7,6 +7,8 @@ import { keysIn } from './keys.js';
 const { invoke } = window.__TAURI__.core;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const MAX_IMAGE = 10_000_000;
+/** Characters; a pasted text that is longer becomes a file. */
+export const BULKY = 32_000;
 
 /** Whether a text was written as Markdown: one clear sign, or a list of several points. */
 export function formatted(text) {
@@ -20,7 +22,7 @@ export function nextItem(line) {
   return m[5].trim() ? { add: `\n${m[1]}${m[2] ? `${Number(m[2]) + 1}${m[3]}` : m[4]} ` } : { drop: line.length };
 }
 
-export function composer({ input, menu, chips, shown: view, look, folder, folders, commands, changed, submit, failed, secure = async () => null }) {
+export function composer({ input, menu, chips, shown: view, look, folder, folders, commands, changed, submit, failed, secure = async () => null, bulky = async () => null, history = async () => [] }) {
   let attachments = [], files = [], shown = [], at = 0, active = null, turn = 0;
 
   // ---- Suggestions ----
@@ -70,6 +72,16 @@ export function composer({ input, menu, chips, shown: view, look, folder, folder
     update();
   }
 
+  let recalled = null;
+  async function recall(step) {
+    const before = input.value, all = recalled?.all ?? (await history()), at = (recalled?.at ?? 0) + step;
+    if (input.value !== before || at > all.length) return;
+    recalled = at > 0 ? { all, at, text: all[all.length - at] } : null;
+    input.value = recalled?.text ?? '';
+    input.setSelectionRange(input.value.length, input.value.length);
+    update();
+  }
+
   menu.onmousedown = (e) => e.preventDefault();
   input.addEventListener('blur', hide);
   input.addEventListener('input', () => { update(); suggest(); });
@@ -83,6 +95,8 @@ export function composer({ input, menu, chips, shown: view, look, folder, folder
       const complete = active.kind === 'command' && shown[at].insert === input.value.trim();
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !complete)) { e.preventDefault(); return choose(at); }
     }
+    // In an empty box the arrows bring back earlier messages, until one of them is changed.
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.altKey && !attachments.length && (recalled ? input.value === recalled.text : e.key === 'ArrowUp' && !input.value)) { e.preventDefault(); return recall(e.key === 'ArrowUp' ? 1 : -1); }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); hide(); submit(e.ctrlKey); }
     if (e.key === 'Enter' && e.shiftKey && input.selectionStart === input.selectionEnd) {
       const from = input.value.lastIndexOf('\n', input.selectionStart - 1) + 1, next = nextItem(input.value.slice(from, input.selectionStart));
@@ -147,6 +161,14 @@ export function composer({ input, menu, chips, shown: view, look, folder, folder
       if (put) { input.setRangeText(put, from, to, 'end'); input.focus(); update(); }
       return;
     }
+    // A long log would fill the message, so it goes along as a file.
+    if (!plainly && text.length > BULKY) {
+      e.preventDefault();
+      const [from, to] = [input.selectionStart, input.selectionEnd], kept = await bulky(text);
+      if (kept) { attachments.push(kept); drawChips(); changed(); } else input.setRangeText(text, from, to, 'end');
+      input.focus();
+      return update();
+    }
     // The browser inserts it first.
     if (text.includes('\n') && formatted(text)) setTimeout(() => { if (seen === null && formatted(input.value)) present(true); });
     const images = [...e.clipboardData.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
@@ -162,6 +184,7 @@ export function composer({ input, menu, chips, shown: view, look, folder, folder
   });
 
   function update() {
+    if (recalled && input.value !== recalled.text) recalled = null;
     // The text was changed from outside, for example sent or replaced by another session's draft.
     if (seen !== null && input.value !== seen) { seen = null; view.hidden = true; input.hidden = false; view.replaceChildren(); look.ariaPressed = 'false'; }
     look.hidden = !formatted(input.value);
