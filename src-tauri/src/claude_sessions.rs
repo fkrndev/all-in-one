@@ -521,6 +521,8 @@ async fn start(app: &AppHandle, store: &Store, id: &str, options: &Options) -> R
             Event::Permission { id, params } => events.emit("permission", json!({ "id": id, "params": params })),
             Event::Question { id, params } => events.emit("question", json!({ "id": id, "params": params })),
             Event::Notice { name, params } => events.emit("notice", json!({ "name": format!("claude/{name}"), "params": params })),
+            // Claude runs its own commands.
+            Event::Terminal { .. } => Ok(()),
             Event::Closed => events.emit("closed", &label),
         };
     };

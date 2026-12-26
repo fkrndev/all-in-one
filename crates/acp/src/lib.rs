@@ -19,6 +19,8 @@ pub enum Event {
     Permission { id: Value, params: Value },
     /// The agent asks the user something; answer with [`Client::answer_question`].
     Question { id: Value, params: Value },
+    /// The agent wants a command run (`terminal/*`); answer with [`Client::reply`].
+    Terminal { id: Value, method: String, params: Value },
     /// A notification only Devin sends, named without its `_cognition.ai/` prefix.
     Notice { name: String, params: Value },
     /// The agent process ended or closed its output.
@@ -124,6 +126,9 @@ impl Client {
             (Some(method), Some(id)) if method == "elicitation/create" => {
                 on_event(Event::Question { id, params: message["params"].take() });
             }
+            (Some(method), Some(id)) if method.starts_with("terminal/") => {
+                on_event(Event::Terminal { id, params: message["params"].take(), method });
+            }
             (Some(method), Some(id)) => self.send(json!({
                 "jsonrpc": "2.0", "id": id,
                 "error": { "code": -32601, "message": format!("{method} is not supported") }
@@ -185,6 +190,13 @@ impl Client {
         self.send(json!({ "jsonrpc": "2.0", "id": id, "result": answer }));
     }
 
+    pub fn reply(&self, id: Value, answer: Result<Value, String>) {
+        self.send(match answer {
+            Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+            Err(message) => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": message } }),
+        });
+    }
+
     /// `None` means canceled, which the agent treats as not allowed.
     pub fn answer_permission(&self, id: Value, option: Option<String>) {
         let outcome = match option {
@@ -224,9 +236,10 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Starts the CLI and does the ACP handshake.
+    /// Starts the CLI and does the ACP handshake. With `terminal`, the client runs the agent's commands.
     pub async fn start(
         mut command: Command,
+        terminal: bool,
         on_event: impl Fn(Event) + Send + 'static,
     ) -> Result<Self, String> {
         let program = command.as_std().get_program().to_string_lossy().into_owned();
@@ -249,7 +262,7 @@ impl Agent {
 
         let hello = agent.client.request("initialize", json!({
             "protocolVersion": 1,
-            "clientCapabilities": { "elicitation": { "form": {} }, "_meta": capabilities() },
+            "clientCapabilities": { "terminal": terminal, "elicitation": { "form": {} }, "_meta": capabilities() },
             "clientInfo": { "name": "all-in-one-code", "title": "All in One Code", "version": env!("CARGO_PKG_VERSION") }
         }));
         let hello = tokio::time::timeout(Duration::from_secs(30), hello)

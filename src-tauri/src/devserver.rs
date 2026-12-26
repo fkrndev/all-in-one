@@ -151,7 +151,7 @@ impl Servers {
 }
 
 /// `npm run dev` starts other processes below it, so the whole tree is stopped.
-async fn kill(pid: u32, group: Option<(Place, u32)>) {
+pub async fn kill(pid: u32, group: Option<(Place, u32)>) {
     if let Some((place, group)) = group {
         let _ = place.shell(&format!("kill -- -{group}"), &[], 10).await;
     }

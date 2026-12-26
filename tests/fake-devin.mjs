@@ -131,6 +131,22 @@ async function turn(id, whole) {
     await tool(randomUUID(), { title: 'Read gone.png', kind: 'read', locations: [{ path: `${s.cwd}\\gone.png` }] });
   }
   if (text.includes('MANY')) for (let i = 1; i <= 7; i++) await tool(randomUUID(), { title: 'Write file', kind: 'edit', content: diff(at(`file${i}.${i % 2 ? 'py' : 'md'}`), undefined, 'x\n') });
+  // Recorded from Devin 3000.18: with `clientCapabilities.terminal` the app runs the commands, and the answer leaves out what they printed.
+  if (text.includes('SHELLS')) {
+    const ask = (method, params) => new Promise((r) => { const key = randomUUID(); pending.set(key, r); send({ id: key, method: `terminal/${method}`, params: { sessionId: id, ...params } }); });
+    const step = async (command, owner, wait) => {
+      const toolCallId = randomUUID(), more = owner ? { _meta: { 'cognition.ai/subagent_context': { parentAgentId: owner } } } : {};
+      update(id, { sessionUpdate: 'tool_call', toolCallId, title: 'Ran it', kind: 'execute', rawInput: { command }, ...more });
+      const { terminalId } = await ask('create', { command, cwd: s.cwd, outputByteLimit: 120000 }), exit = ask('wait_for_exit', { terminalId });
+      if (wait) { const { exitCode } = await exit; await ask('output', { terminalId }); await ask('release', { terminalId }); update(id, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', content: [{ type: 'content', content: { type: 'text', text: `Exited with code ${exitCode}` } }], ...more }); }
+      // What is left running does not close its step.
+    };
+    await step('echo printed-here; exit 3', null, true);
+    const agentId = randomUUID().slice(0, 8), mark = (status, _meta) => update(id, { sessionUpdate: 'tool_call_update', toolCallId: agentId, status, _meta });
+    mark('in_progress', { 'cognition.ai/subagent_started': { agentId, title: 'Serve it', task: 'Start the server.', profile: 'Explore', depth: 1, isBackground: false, model: 'Free' } });
+    await step('echo up; sleep 300', agentId, false);
+    mark('completed', { 'cognition.ai/subagent_completed': { agentId, success: true, summary: 'It runs.', depth: 1 } });
+  }
   // The messages follow recordings of Devin 3000.17.16. sh1 ends by itself, sh2 runs until it is stopped, sh3 cannot be stopped.
   const again = text.includes('LOOP') || text.includes('Command: loop');
   if (text.includes('BACKGROUND') || again) for (const [shell, command, ms] of again ? [[randomUUID().slice(0, 6), 'loop', 100]] : [['sh1', 'npm run build', 2500], ['sh2', 'npm run dev -- --port 5173 --host 127.0.0.1', 0], ...(text.includes('STUBBORN') ? [['sh3', 'stubborn', 0]] : [])]) {

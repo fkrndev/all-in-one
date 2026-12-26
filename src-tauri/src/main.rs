@@ -29,6 +29,7 @@ mod relay;
 mod rules;
 mod search;
 mod servers;
+mod shells;
 mod snapshot;
 mod team;
 mod terminal;
@@ -97,9 +98,15 @@ impl Devin {
             command
         };
         // `in-process`: Devin stops together with the app, and leaves no daemon behind.
-        let agent = Agent::start(command, move |event| {
+        let shells = app.state::<shells::Shells>().inner().clone();
+        // Elsewhere, for example in WSL, Devin runs its commands itself.
+        let terminal = !place.remote() && shells::bash().is_some();
+        let line = Arc::new(std::sync::OnceLock::<Client>::new());
+        let own_line = line.clone();
+        let agent = Agent::start(command, terminal, move |event| {
             let _ = match event {
                 Event::Update(mut params) => {
+                    let more = if terminal { shells.complete(&mut params) } else { Vec::new() };
                     let mut captures = captures.lock().unwrap();
                     match params["sessionId"].as_str().and_then(|id| captures.get_mut(id)) {
                         Some(history) if is_conversation(&params) => {
@@ -109,7 +116,7 @@ impl Devin {
                             }
                             Ok(())
                         }
-                        _ => app.emit("update", params),
+                        _ => app.emit("update", params).and_then(|()| more.into_iter().try_for_each(|more| app.emit("update", more))),
                     }
                 }
                 Event::Permission { id, params } => app.emit("permission", json!({ "id": id, "params": params })),
@@ -117,11 +124,23 @@ impl Devin {
                 // Only what the interface uses; the rest is frequent and of no use here.
                 Event::Notice { name, params } if name.starts_with("mcp/") || name.starts_with("revert/") => app.emit("notice", json!({ "name": name, "params": params })),
                 Event::Notice { .. } => Ok(()),
-                Event::Closed => app.emit("closed", json!({ "devin": label })),
+                Event::Terminal { id, method, params } => {
+                    if let Some(client) = own_line.get() {
+                        shells.answer(&app, client.clone(), id, &method, params);
+                    }
+                    Ok(())
+                }
+                Event::Closed => {
+                    if terminal {
+                        shells.stop_all();
+                    }
+                    app.emit("closed", json!({ "devin": label }))
+                }
             };
         })
         .await?;
         let client = agent.client.clone();
+        let _ = line.set(client.clone());
         agents.insert(key, Arc::new(agent));
         Ok(client)
     }
@@ -425,7 +444,10 @@ async fn set_connector(name: String, enabled: bool) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn kill_task(app: AppHandle, devin: State<'_, Devin>, session: String, task: String) -> Answer {
+async fn kill_task(app: AppHandle, devin: State<'_, Devin>, shells: State<'_, shells::Shells>, session: String, task: String) -> Answer {
+    if shells.stop(&task).await {
+        return Ok(Value::Null);
+    }
     devin.request(&app, "_cognition.ai/terminal/killBackgroundShell", json!({ "sessionId": session, "shellId": task })).await
 }
 
@@ -556,6 +578,7 @@ fn main() {
         .manage(Sessions::default())
         .manage(Combined::default())
         .manage(terminal::Terminals::default())
+        .manage(shells::Shells::default())
         .manage(notify::Alarm::default())
         .manage(dictation::Dictation::default())
         .manage(dictation::Call::default())
