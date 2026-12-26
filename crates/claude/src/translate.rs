@@ -4,6 +4,7 @@
 use acp::Event;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 /// Tool output longer than this is cut, because the interface only needs the end of it.
 const MAX_OUTPUT: usize = 60_000;
@@ -33,6 +34,12 @@ pub struct Translator {
     message: String,
     /// `tool_use` blocks not finished yet: name and input.
     tools: HashMap<String, (String, Value, Option<String>)>,
+    /// The unfinished ones of the main conversation in order: ID, the message they came in, and since when.
+    order: Vec<(String, String, Instant)>,
+    /// The message being written right now; more tool calls can still follow in it.
+    writing: Option<String>,
+    /// How many messages the main agent has started. One more means it has read what was sent before.
+    pub started: u64,
     /// Those whose command the user changed.
     edited: HashSet<String>,
     /// Background tasks: task ID to the ID of its `tool_use`, whether it is a subagent, and the subagent that started it.
@@ -96,6 +103,29 @@ impl Translator {
         out
     }
 
+    pub fn busy(&self) -> bool {
+        self.running
+    }
+
+    /// Commands and subagents the main agent waits for, which could go on in the background so that it can read a message.
+    /// One that later calls of the same message wait for has to finish first, because those would start too early.
+    pub fn movable(&self, after: Duration) -> Vec<String> {
+        if !self.asks.is_empty() {
+            return Vec::new();
+        }
+        let ready = |(at, (id, message, since)): (usize, &(String, String, Instant))| {
+            let (name, input, _) = self.tools.get(id)?;
+            let fits = (is_agent(name) || matches!(name.as_str(), "Bash" | "PowerShell"))
+                && input["run_in_background"] != true
+                && since.elapsed() >= after
+                && self.writing.as_ref() != Some(message)
+                && !self.order[at + 1..].iter().any(|(_, other, _)| other == message)
+                && !self.tasks.values().any(|(tool, ..)| tool == id);
+            fits.then(|| id.clone())
+        };
+        self.order.iter().enumerate().filter_map(ready).collect()
+    }
+
     /// Claude can start a turn by itself, for example when a background task ends.
     fn begin(&mut self, out: &mut Vec<Out>) {
         if !self.running {
@@ -112,8 +142,11 @@ impl Translator {
         match event["type"].as_str().unwrap_or_default() {
             "message_start" => {
                 self.message = event["message"]["id"].as_str().unwrap_or_default().to_owned();
+                self.writing = Some(self.message.clone());
+                self.started += 1;
                 self.begin(out);
             }
+            "message_stop" => self.writing = None,
             "content_block_delta" => {
                 let delta = &event["delta"];
                 let (kind, text) = match delta["type"].as_str() {
@@ -142,6 +175,9 @@ impl Translator {
                 Some("text") => ("agent_message_chunk", &block["text"]),
                 Some("thinking") => ("agent_thought_chunk", &block["thinking"]),
                 Some("tool_use") => {
+                    if let Some(id) = block["id"].as_str().filter(|_| parent.is_none()) {
+                        self.order.push((id.to_owned(), message["message"]["id"].as_str().unwrap_or_default().to_owned(), Instant::now()));
+                    }
                     self.tool(block, parent.as_deref(), out);
                     continue;
                 }
@@ -239,6 +275,7 @@ impl Translator {
         let extra = &message["tool_use_result"];
         for block in message["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
             let Some(id) = block["tool_use_id"].as_str() else { continue };
+            self.order.retain(|(open, ..)| open != id);
             let Some((name, input, _)) = self.tools.remove(id) else { continue };
             let failed = block["is_error"] == true;
             if self.edited.remove(id) {
@@ -367,6 +404,8 @@ impl Translator {
         let window = message["modelUsage"].as_object().into_iter().flatten().filter_map(|(_, m)| m["contextWindow"].as_u64()).max();
         out.push(self.notice("cost", json!({ "total": message["total_cost_usd"], "window": window })));
         self.running = false;
+        self.order.clear();
+        self.writing = None;
         self.streamed.clear();
         let stopped = std::mem::take(&mut self.interrupted);
         out.push(Out::Record(json!({ "sessionUpdate": "turn_end", "leaf": self.leaf })));

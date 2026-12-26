@@ -321,3 +321,51 @@ fn steps_from_the_app_are_a_plan() {
     assert_eq!(shown, [json!({ "sessionUpdate": "plan", "entries": [{ "content": "Read", "status": "completed" }, { "content": "Write", "status": "in_progress" }], "intro": "I fix it." })]);
     assert!(updates(&t.feed(result_of("t1", "Shown.", json!({})))).is_empty());
 }
+
+/// A tool call of the main agent, in the message `message`.
+fn call(message: &str, id: &str, name: &str, input: Value) -> Value {
+    json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "id": message, "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } })
+}
+
+#[test]
+fn only_the_last_long_step_of_a_message_can_move_to_the_background() {
+    use std::time::Duration;
+    let now = Duration::ZERO;
+    let mut t = Translator::new("s");
+    t.feed(json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_start", "message": { "id": "m1" } } }));
+    t.feed(call("m1", "a", "Bash", json!({ "command": "one" })));
+    assert!(t.movable(now).is_empty(), "more calls can still follow");
+    t.feed(call("m1", "b", "Bash", json!({ "command": "two" })));
+    t.feed(json!({ "type": "stream_event", "parent_tool_use_id": null, "event": { "type": "message_stop" } }));
+    assert_eq!(t.movable(now), ["b"], "the second one waits for the first");
+    assert!(t.movable(Duration::from_secs(3)).is_empty(), "a short command finishes by itself");
+    t.feed(call("m2", "c", "Read", json!({ "file_path": "x" })));
+    t.feed(call("m3", "d", "Bash", json!({ "command": "three", "run_in_background": true })));
+    assert_eq!(t.movable(now), ["b"]);
+    t.feed(json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "b", "content": "ok" }] } }));
+    assert_eq!(t.movable(now), ["a"]);
+    t.feed(json!({ "type": "result", "subtype": "success" }));
+    assert!(t.movable(now).is_empty() && !t.busy());
+}
+
+#[tokio::test]
+async fn a_message_during_a_long_command_moves_it_to_the_background() {
+    let (client, mut fake) = connect();
+    let first = tokio::spawn({ let client = client.clone(); async move { client.prompt("m1", "run it".into()).await } });
+    fake.read().await;
+    fake.write(call("x", "t1", "Bash", json!({ "command": "sleep 60" }))).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let second = tokio::spawn({ let client = client.clone(); async move { client.prompt("m2", "and this?".into()).await } });
+    assert_eq!(fake.read().await["message"]["content"], "and this?");
+    // The time in the translator is the real one, so this waits for real.
+    std::thread::sleep(std::time::Duration::from_millis(3100));
+    // Not registered yet the first time, so it is asked again.
+    for moved in [false, true] {
+        let ask = fake.read().await;
+        assert_eq!((&ask["request"]["subtype"], &ask["request"]["tool_use_id"]), (&json!("background_tasks"), &json!("t1")));
+        fake.write(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": ask["request_id"], "response": { "backgrounded": moved } } })).await;
+    }
+    fake.write(json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t1", "content": "moved" }] }, "tool_use_result": { "backgroundTaskId": "b1" } })).await;
+    fake.write(json!({ "type": "result", "subtype": "success" })).await;
+    assert_eq!((first.await.unwrap(), second.await.unwrap()), (Ok("end_turn".into()), Ok("end_turn".into())));
+}

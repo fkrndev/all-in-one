@@ -78,6 +78,7 @@ impl Options {
         ]
         .map(OsString::from)
         .to_vec();
+        args.extend(["--append-system-prompt".into(), MOVED.into()]);
         let mut pair = |flag: &str, value: &str| args.extend([flag.into(), value.into()]);
         match &self.from {
             Some(from) => pair("--resume", from),
@@ -121,6 +122,10 @@ pub struct Client {
     state: Arc<Mutex<State>>,
 }
 
+/// Short commands finish by themselves before a waiting message moves them to the background.
+const GRACE: Duration = Duration::from_secs(3);
+/// Claude Code words every such move as the user's.
+const MOVED: &str = "\"Manually backgrounded by user\" means that the app moved the command to the background so that you can read a new message. The user did not ask for that. Answer the message, then go on; the result still arrives.";
 const GONE: &str = "Claude stopped before answering";
 
 impl Client {
@@ -236,10 +241,38 @@ impl Client {
             if state.closed {
                 return Err(GONE.into());
             }
+            if !state.turns.is_empty() || state.translator.busy() {
+                // A turn that has yet to begin starts one message without having read this one.
+                tokio::spawn(self.clone().make_way(state.translator.started + u64::from(!state.translator.busy())));
+            }
             state.turns.push(tx);
         }
         self.send(json!({ "type": "user", "uuid": id, "session_id": "", "parent_tool_use_id": null, "message": { "role": "user", "content": content } }));
         rx.await.unwrap_or_else(|_| Err(GONE.into()))
+    }
+
+    /// Claude reads a message sent while it works only after the current step. So a long command or subagent
+    /// it waits for goes on in the background. `started` tells whether the message was read in the meantime.
+    async fn make_way(self, started: u64) {
+        let mut tries: HashMap<String, u32> = HashMap::new();
+        loop {
+            let ready = {
+                let state = self.state.lock().unwrap();
+                if state.closed || state.translator.interrupted || state.turns.is_empty() || state.translator.started > started {
+                    return;
+                }
+                state.translator.movable(GRACE)
+            };
+            for tool in ready {
+                let tries = tries.entry(tool.clone()).or_default();
+                *tries += 1;
+                // It answers `backgrounded: false` until it has registered the command, so it is asked again.
+                if *tries <= 15 {
+                    let _ = tokio::time::timeout(Duration::from_secs(5), self.control(json!({ "subtype": "background_tasks", "tool_use_id": tool }))).await;
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
     }
 
     pub async fn interrupt(&self) -> Result<(), String> {
