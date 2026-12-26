@@ -29,6 +29,8 @@ pub struct Options {
     pub mode: Option<String>,
     /// Use the user's subscription sign-in, not an API key that may be in the environment.
     pub own_login: bool,
+    /// The configuration folder of another account than the usual one.
+    pub config: Option<PathBuf>,
     /// Branch off from this session; `id` becomes the ID of the branch.
     pub from: Option<String>,
     /// Continue only up to this message; what came after it is forgotten.
@@ -326,6 +328,9 @@ impl Claude {
             .kill_on_drop(true);
         for name in unwanted(options.own_login) {
             command.env_remove(name);
+        }
+        if let Some(folder) = options.config.as_ref().filter(|_| options.remote.is_none()) {
+            command.env("CLAUDE_CONFIG_DIR", folder);
         }
         // Keeps the content of files before they change, so that one message can be undone along with its changes.
         command.env(CHECKPOINTING.0, CHECKPOINTING.1);

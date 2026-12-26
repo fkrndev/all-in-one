@@ -89,18 +89,22 @@ const chosen = () => agents[store.get('agent', 'devin')] ?? agents.devin;
 let codeMap = { on: true, status: 'missing' }, paintCodeMap = () => {};
 /** The limits of each agent's plan, the same for all of its sessions. */
 const limits = { claude: [], codex: [] };
+/** Claude can have more than one account; `null` is the usual one. Everything known about one is kept under this name. */
+const accountKey = (agent, account) => (account ? `${agent.id}:${account}` : agent.id);
+const limitsKey = (s) => accountKey(agentOf(s), s.account);
+const limitsFor = (s) => (agentOf(s).extras ? null : limits[limitsKey(s)] ??= []);
 let warned = null;
 /** Devin only shows its remaining quota in its own terminal and on its website. */
 function plan(s) {
-  const mine = s && limits[agentOf(s).id];
+  const mine = s && limitsFor(s);
   if (mine) return { limits: mine.map((x) => ({ ...x, reset: resetText(x.resets) })), link: mine.length ? null : { text: `Plan limits appear after ${agentOf(s).name} answers.`, label: '', url: '' } };
   return { limits: [], link: { text: 'Devin shows your remaining quota on its website:', label: 'open usage', url: 'https://app.devin.ai/settings/usage' } };
 }
 /** Warns once per period before the quota really runs out. */
-function setLimits(s, next, agent = agentOf(s)) {
-  limits[agent.id] = next;
-  const tight = next.find((x) => x.percent >= 90 && x.percent < 100), key = tight && `${agent.id}|${tight.name}|${tight.resets}`;
-  if (tight && s && !s.helperOf && warned !== key) { warned = key; talk.offer(s, `${agent.name} has used ${tight.percent}% of its ${tight.name}. It ${resetText(tight.resets)}.`, `Switch to ${otherThan(agent).name}`, () => switchAgent(s, otherThan(agent))); }
+function setLimits(s, next, key = limitsKey(s), agent = agentOf(s)) {
+  limits[key] = next;
+  const tight = next.find((x) => x.percent >= 90 && x.percent < 100), about = tight && `${key}|${tight.name}|${tight.resets}`;
+  if (tight && s && !s.helperOf && warned !== about) { warned = about; talk.offer(s, `${agent.name} has used ${tight.percent}% of its ${tight.name}. It ${resetText(tight.resets)}.`, `Switch to ${otherThan(agent).name}`, () => switchAgent(s, otherThan(agent))); }
   refresh();
 }
 let focused = true;
@@ -333,10 +337,12 @@ const shells = terminals({
 
 // ---- Sessions ----
 
+/** Which Claude account a session uses; known before the session itself is. */
+const accountOfSession = new Map();
 function session(id, cwd) {
   let s = sessions.get(id);
   if (!s) {
-    s = { id, cwd, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, get home() { return apart(this.cwd)?.home ?? this.cwd; }, get branch() { return apart(this.cwd)?.branch ?? null; }, apart: false, empty: false, unread: false, queue: [], tasks: new Map(), agents: new Map(), folders: [], steps: [], side: null, capture: null, approved: null, auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null, past: null, kept: new Map(), outputs: new Set(), hidden: 0, seenAt: Date.now() };
+    s = { id, cwd, account: accountOfSession.get(id) ?? null, title: '', updatedAt: null, ready: false, loading: null, running: 0, lastText: '', get busy() { return this.running > 0; }, get home() { return apart(this.cwd)?.home ?? this.cwd; }, get branch() { return apart(this.cwd)?.branch ?? null; }, apart: false, empty: false, unread: false, queue: [], tasks: new Map(), agents: new Map(), folders: [], steps: [], side: null, capture: null, approved: null, auto: false, autoTurns: 0, finished: [], timer: null, options: [], usage: null, past: null, kept: new Map(), outputs: new Set(), hidden: 0, seenAt: Date.now() };
     talk.reset(s);
     sessions.set(id, s);
   }
@@ -381,7 +387,9 @@ async function loadList() {
   store.set('helpers', []);
   // A failure of one agent must not hide the sessions of the other.
   const claude = invoke('list_claude_sessions').then((list) => {
-    for (const info of list) if (!inside.has(info.sessionId)) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
+    for (const info of list) if (!inside.has(info.sessionId)) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [], account: info.account ?? null });
+    // Those that continue in a combined session.
+    for (const info of list) if (inside.has(info.sessionId) && sessions.has(info.sessionId)) sessions.get(info.sessionId).account = info.account ?? null;
     refresh();
   });
   const codex = invoke('list_codex_sessions').then((list) => {
@@ -518,6 +526,7 @@ function prepare(s) {
 
 /** Puts the agent session that is now active into the combined session. */
 function adopt(s, { link, session: id, configOptions }) {
+  s.account = accountOfSession.get(id) ?? null;
   turnsOf.move(markOf(s), link.id);
   notes.move(markOf(s), link.id);
   side.moved(markOf(s), link.id);
@@ -796,7 +805,7 @@ async function select(s, remember = true) {
   show(s);
   if (!s.ready || s.folded) await guard(() => prepare(s), () => select(s));
   setTimeout(release, 3000);
-  if (s.ready && limits[agentOf(s).id]?.length === 0) invoke('claude_control', { session: s.id, request: { subtype: 'get_usage' } }).then((r) => setLimits(null, limitsOf(r), agentOf(s))).catch(() => {});
+  if (s.ready && limitsFor(s)?.length === 0) invoke('claude_control', { session: s.id, request: { subtype: 'get_usage' } }).then((r) => setLimits(null, limitsOf(r), limitsKey(s), agentOf(s))).catch(() => {});
   scroll.scrollTop = scroll.scrollHeight;
   refresh();
 }
@@ -1123,19 +1132,25 @@ async function guard(action, retry) {
 /** The agent's account in use, read from its own CLI. */
 const accounts = new Map();
 let shownAccount = null;
-const readAccount = (agent) => (agent === agents.devin
+const readAccount = (agent, account = null) => (agent === agents.devin
   ? invoke('devin_info', { kind: 'account' }).then((text) => { const x = parseAccount(text); return { ...x, signedIn: Boolean(x.name || x.email), name: x.name || 'Not signed in' }; })
-  : invoke(`${agent.id}_account`).then(accountOf));
-function loadAccount(agent) {
-  if (accounts.has(agent.id)) return;
-  accounts.set(agent.id, { name: agent.name, plan: '', email: '' });
-  readAccount(agent).catch(() => ({ name: 'Not signed in', plan: '', email: '' })).then((x) => { accounts.set(agent.id, x); shownAccount = null; refresh(); });
+  : invoke(`${agent.id}_account`, { account }).then(accountOf));
+/** The added Claude accounts, by ID, and the one in use: that of the open session, or the one new sessions get. */
+let added = [];
+const accountNow = (agent) => (agent !== agents.claude ? null : current && agentOf(current) === agent ? current.account ?? null : store.get('claude-account', null));
+function loadAccount(agent, account = null) {
+  const key = accountKey(agent, account);
+  if (accounts.has(key)) return;
+  accounts.set(key, { name: agent.name, plan: '', email: '' });
+  readAccount(agent, account).catch(() => ({ name: 'Not signed in', plan: '', email: '' })).then((x) => { accounts.set(key, x); shownAccount = null; refresh(); });
 }
 function drawAccount(agent) {
   // Both are read, because the account menu offers to switch accounts for each agent.
   // Asking Codex starts it, so that waits until it is used or the menu opens.
   for (const a of Object.values(agents)) if (a !== agents.codex || a === agent) loadAccount(a);
-  const x = accounts.get(agent.id), key = JSON.stringify([agent.id, x]);
+  const now = accountNow(agent);
+  if (now) loadAccount(agent, now);
+  const x = accounts.get(accountKey(agent, now)), key = JSON.stringify([agent.id, x]);
   if (key === shownAccount) return;
   shownAccount = key;
   $('avatar').textContent = (x.name || agent.name)[0].toUpperCase();
@@ -1168,7 +1183,7 @@ const updates = updater({
 });
 /** Runs the CLI's official sign-in in the terminal panel, then waits until the account can be read. */
 let signing = 0;
-async function signIn(agent) {
+async function signIn(agent, account = null) {
   if (placeOf(current?.cwd)) {
     // The account of another computer cannot be read from here, so the user says when it is done.
     const s = current;
@@ -1176,26 +1191,69 @@ async function signIn(agent) {
     return talk.offer(s, `Sign in to ${agent.name} on ${placeOf(s.cwd).name} in the terminal below.`, 'I signed in', () => guard(async () => { await invoke('restart_agent', { agent: agent.id }); talk.note(s, 'You can continue.'); }));
   }
   if ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) return guard(() => { throw `Wait until ${agent.name} is done.`; });
-  const mine = ++signing, before = JSON.stringify(await readAccount(agent).catch(() => null));
-  await shells.run(await invoke('sign_in_command', { agent: agent.id }));
+  const mine = ++signing, before = JSON.stringify(await readAccount(agent, account).catch(() => null));
+  await shells.run(await invoke('sign_in_command', { agent: agent.id, account }));
   for (let i = 0; i < 100 && mine === signing; i++) {
     await new Promise((r) => setTimeout(r, 3000));
-    const x = await readAccount(agent).catch(() => null);
+    const x = await readAccount(agent, account).catch(() => null);
     if (!x?.signedIn || x.key || JSON.stringify(x) === before) continue;
     // Right after signing in, the CLI sometimes does not know the email and plan yet.
     if (!x.email && i < 95) { i = Math.max(i, 90); continue; }
-    accounts.set(agent.id, x);
+    accounts.set(accountKey(agent, account), x);
     shownAccount = null;
     await invoke('restart_agent', { agent: agent.id });
+    if (account) await useAccount(account);
     if (current && agentOf(current) === agent) talk.note(current, `Signed in to ${agent.name}. You can continue.`);
     return refresh();
   }
 }
+/** Another Claude account for the open conversation and for new ones. Other sessions keep theirs. */
+function useAccount(account) {
+  const s = current && agentOf(current) === agents.claude && !current.outside ? current : null;
+  return guard(async () => {
+    if (s?.busy || s?.loading) throw 'Wait until Claude is done, or stop it first.';
+    if (s && placeOf(s.cwd)) throw `On ${placeOf(s.cwd).name}, Claude uses the account that is signed in there.`;
+    await invoke('use_claude_account', { account, session: s?.id ?? null });
+    store.set('claude-account', account);
+    if (s) {
+      s.account = account;
+      if (!s.empty) talk.note(s, `Goes on with ${accounts.get(accountKey(agents.claude, account))?.email || 'the other Claude account'}.`);
+    }
+    refresh();
+  });
+}
+async function addAccount() { await guard(async () => { const id = await invoke('add_claude_account'); added = [...added, id]; await signIn(agents.claude, id); }); }
+async function removeAccount(account) {
+  if ([...sessions.values()].some((s) => s.busy && s.account === account)) return guard(() => { throw 'Wait until Claude is done with this account.'; });
+  const x = accounts.get(accountKey(agents.claude, account));
+  if (!await confirmAction('Remove this Claude account?', `${x?.email || 'It'} is signed out in this app. Its conversations stay and go on with your usual account. The account itself is not touched, and you can add it again.`, 'Remove')) return;
+  signing++;
+  guard(async () => {
+    await invoke('remove_claude_account', { account });
+    added = added.filter((id) => id !== account);
+    accounts.delete(accountKey(agents.claude, account));
+    if (store.get('claude-account', null) === account) store.set('claude-account', null);
+    for (const s of sessions.values()) if (s.account === account) s.account = null;
+    refresh();
+  });
+}
+/** Claude's part of the account menu: which one to use, and what can be done with it. */
+function claudeAccounts() {
+  const now = accountNow(agents.claude), known = [null, ...added].map((id) => ({ id, x: accounts.get(accountKey(agents.claude, id)) })), mine = known.find((a) => a.id === now)?.x;
+  return [
+    ...known.map(({ id, x }) => ({ label: x?.signedIn ? x.name : x?.name === 'Claude' ? 'Checking…' : 'Not signed in', note: x?.plan ?? '', checked: id === now, hint: x?.signedIn ? 'For this conversation and new ones' : 'Opens the official sign-in in your browser', run: () => (x?.signedIn ? useAccount(id) : signIn(agents.claude, id)) })), '-',
+    { label: 'Add another account…', hint: 'Opens the official sign-in in your browser. Conversations, skills and settings are shared', run: addAccount },
+    { label: mine?.key ? 'Sign in with a subscription…' : 'Sign in again as someone else…', hint: 'Replaces the account that is checked above', run: () => signIn(agents.claude, now) },
+    ...(now ? [{ label: 'Remove this account…', danger: true, run: () => removeAccount(now) }] : mine?.signedIn && !mine.key ? [{ label: 'Sign out', danger: true, run: () => signOut(agents.claude) }] : []),
+  ];
+}
 $('account').onclick = () => {
   loadAccount(agents.codex);
+  for (const id of added) loadAccount(agents.claude, id);
   menu($('account'), [{ label: 'Settings', icon: 'gear', run: openSettings },
     '-', ...Object.values(agents).map((agent) => {
-      const x = accounts.get(agent.id);
+      const x = accounts.get(accountKey(agent, accountNow(agent)));
+      if (agent === agents.claude && (x?.signedIn || added.length)) return { label: agent.name, detail: x?.signedIn ? [x.name, x.plan].filter(Boolean).join(' · ') : 'Not signed in', note: current && agentOf(current) === agent ? 'In use' : '', sub: claudeAccounts };
       if (!x?.signedIn) return { label: agent.name, detail: x?.name === agent.name ? 'Checking…' : 'Not signed in', note: 'Sign in…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) };
       return { label: agent.name, detail: [x.name, x.plan].filter(Boolean).join(' · '), hint: x.email === x.name ? '' : x.email, note: current && agentOf(current) === agent ? 'In use' : '', sub: () => [
         { label: x.key ? 'Sign in with a subscription…' : 'Switch account…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) },
@@ -2022,7 +2080,7 @@ async function report1(s, name) {
   const get = (subtype) => invoke('claude_control', { session: s.id, request: { subtype } });
   if (name === '/context') return { text: '', meta: { 'cognition.ai/contextUsage': contextOf(await get('get_context_usage')) } };
   const usage = await get('get_usage');
-  setLimits(null, limitsOf(usage), agentOf(s));
+  setLimits(null, limitsOf(usage), limitsKey(s), agentOf(s));
   return { text: '', meta: { 'cognition.ai/sessionStats': { requests: sessionOf(usage) } } };
 }
 
@@ -2259,10 +2317,11 @@ function claudeNotice(s, name, params) {
     if (!params.running) aloneEnd(s);
   }
   if (name === 'suggestion') { s.hint = params.text ?? null; if (!s.busy) showHint(s); return; }
+  if (name === 'account') s.account = params.account ?? null;
   if (name === 'context') s.usage = { used: params.used, size: s.window ?? 0 };
   if (name === 'cost') { s.window = params.window ?? s.window; if (s.usage) s.usage.size = s.window ?? 0; }
   if (name === 'mode' && s.options.find((o) => o.id === 'mode')?.currentValue !== params.mode) invoke('claude_mode_changed', { session: s.id, mode: params.mode });
-  if (name === 'rate_limit') { setLimits(s, freshen(limits.claude, params)); const text = limitText(params); if (text && s.limit !== text) talk.note(s, text, 'error'); s.limit = text; }
+  if (name === 'rate_limit') { setLimits(s, freshen(limitsFor(s), params)); const text = limitText(params); if (text && s.limit !== text) talk.note(s, text, 'error'); s.limit = text; }
   if (name === 'ask_canceled') s.asks.get(params.id)?.(null);
   if (name === 'compacted') talk.note(s, 'The conversation was summarized to free up context.');
   if (name === 'retry') talk.doing(s, `Trying again (${params.attempt} of ${params.max})`);
@@ -2272,6 +2331,7 @@ function claudeNotice(s, name, params) {
 
 await listen('notice', ({ payload: { name, params } }) => {
   if (name === 'codex/limits') { const rate = params.rateLimits; if (rate?.limitId && rate.limitId !== 'codex') return; const s = [current, second, ...sessions.values()].find((x) => x && agentOf(x) === agents.codex); if (s) setLimits(s, codexLimits(rate, limits.codex)); return; }
+  if (name === 'claude/account') accountOfSession.set(params.sessionId, params.account);
   if (name.startsWith('claude/')) { const s = sessions.get(params.sessionId); if (s) claudeNotice(s, name.slice(7), params); return; }
   if (name === 'revert/stepsUpdated') {
     const s = sessions.get(params.sessionId);
@@ -2445,7 +2505,7 @@ $('share').onclick = () => {
       if (await confirmAction('Share this session?', 'Devin uploads the conversation and people in your Devin team can open it.', 'Share')) deliver(s, { text: '/share', blocks: [{ type: 'text', text: '/share' }] });
     } }])]);
 };
-usageCard({ ring: $('usage'), open: () => dock.open('usage'), read: () => ({ ...plan(current), title: ['Plan usage limits', accounts.get(agentOf(current).id)?.plan].filter(Boolean).join(' · '), used: current?.usage?.size ? current.usage : null }) });
+usageCard({ ring: $('usage'), open: () => dock.open('usage'), read: () => ({ ...plan(current), title: ['Plan usage limits', accounts.get(accountKey(agentOf(current), accountNow(agentOf(current))))?.plan].filter(Boolean).join(' · '), used: current?.usage?.size ? current.usage : null }) });
 $('attach').onclick = () => menu($('attach'), [
   { label: 'Add files or photos', icon: 'plus', run: async () => box.addPaths(await invoke('pick_files')) },
   { label: 'Mention a file', icon: 'note', run: () => box.start('@') },
@@ -2525,6 +2585,9 @@ window.addEventListener('focus', () => { stage.doc = document; });
 focused = await appWindow.isFocused();
 // Before the first session is made, so that it already comes with them.
 showMovement();
+added = await invoke('list_claude_accounts').catch(() => []);
+if (!added.includes(store.get('claude-account', null))) store.set('claude-account', null);
+await invoke('use_claude_account', { account: store.get('claude-account', null), session: null }).catch(() => {});
 if (folder()) { starting = chosen(); show(null, 'Starting a session…'); input.focus(); }
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 await tellPreview();

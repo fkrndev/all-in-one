@@ -3,6 +3,7 @@
 
 use acp::Event;
 use claude::store::Store;
+use crate::accounts;
 use crate::place::Place;
 use claude::{Claude, Options};
 use serde_json::{Value, json};
@@ -36,7 +37,9 @@ pub struct Sessions {
     /// Ask Claude to guess the next message after each answer.
     pub suggest: AtomicBool,
     /// Whether the user is signed in with a subscription. Remembered, so the CLI is not asked for every session.
-    own_login: Mutex<Option<bool>>,
+    own_login: Mutex<HashMap<Option<String>, bool>>,
+    /// The added account new sessions use; none is the usual one.
+    account: std::sync::Mutex<Option<String>>,
 }
 
 impl Sessions {
@@ -54,29 +57,58 @@ impl Sessions {
     }
 
     /// The account according to the CLI. A subscription comes first; an API key in the environment is only used without one.
-    pub async fn account(&self) -> Result<Value, String> {
+    pub async fn account(&self, app: &AppHandle, account: Option<&str>) -> Result<Value, String> {
+        let folder = accounts::folder(app, account)?;
+        let folder = folder.as_deref();
         let status = |own_login| async move {
-            let text = crate::run_clean(program(), &["auth", "status"], 30, &claude::unwanted(own_login)).await?;
+            let text = crate::run_with(program(), &["auth", "status"], 30, &claude::unwanted(own_login), folder).await?;
             serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())
         };
         let own = status(true).await;
         let signed_in = own.as_ref().is_ok_and(|account| account["loggedIn"] == true);
-        *self.own_login.lock().await = Some(signed_in);
-        let has_key = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|key| !key.is_empty());
+        self.own_login.lock().await.insert(account.map(str::to_owned), signed_in);
+        // An added account never falls back to a key: that would be billed without the user expecting it.
+        let has_key = account.is_none() && std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|key| !key.is_empty());
         let mut account = if signed_in || !has_key { own? } else { status(false).await? };
         account["hasKey"] = has_key.into();
         Ok(account)
     }
 
-    async fn uses_own_login(&self) -> bool {
-        let known = *self.own_login.lock().await;
+    async fn uses_own_login(&self, app: &AppHandle, account: Option<&str>) -> bool {
+        if account.is_some() {
+            return true;
+        }
+        let known = self.own_login.lock().await.get(&None).copied();
         match known {
             Some(known) => known,
             None => {
-                let _ = self.account().await;
-                self.own_login.lock().await.unwrap_or(false)
+                let _ = self.account(app, None).await;
+                self.own_login.lock().await.get(&None).copied().unwrap_or(false)
             }
         }
+    }
+
+    pub fn use_account(&self, account: Option<String>) {
+        *self.account.lock().unwrap() = account;
+    }
+
+    /// This conversation goes on with another account, from the next message on.
+    pub async fn set_account(&self, app: &AppHandle, id: &str, account: Option<&str>) -> Result<(), String> {
+        accounts::folder(app, account)?;
+        self.change(app, id, |about| about["account"] = account.into())?;
+        self.close(id).await;
+        self.ensure(app, id).await.map(drop)
+    }
+
+    /// Every conversation of this account goes back to the usual one.
+    pub async fn leave_account(&self, app: &AppHandle, account: &str) -> Result<(), String> {
+        self.account.lock().unwrap().take_if(|now| now == account);
+        for about in self.store(app)?.list().iter().filter(|about| about["account"] == account) {
+            let id = about["id"].as_str().unwrap_or_default();
+            self.close(id).await;
+            self.change(app, id, |about| about["account"] = Value::Null)?;
+        }
+        Ok(())
     }
 
     async fn live(&self, id: &str) -> Option<Arc<Claude>> {
@@ -85,9 +117,11 @@ impl Sessions {
 
     /// The live process of this session; started again when there is none or it has stopped.
     async fn ensure(&self, app: &AppHandle, id: &str) -> Result<Arc<Claude>, String> {
-        let place = Place::of(self.store(app)?.about(id)?["cwd"].as_str().unwrap_or_default());
+        let known = self.store(app)?.about(id)?;
+        let place = Place::of(known["cwd"].as_str().unwrap_or_default());
+        let account = known["account"].as_str().filter(|_| !place.remote());
         // The sign-in of this computer says nothing about another one.
-        let own_login = place.remote() || self.uses_own_login().await;
+        let own_login = place.remote() || self.uses_own_login(app, account).await;
         let mut running = self.running.lock().await;
         if let Some(claude) = running.get(id).filter(|c| !c.client.is_closed()) {
             return Ok(claude.clone());
@@ -106,9 +140,13 @@ impl Sessions {
             effort: choice("effort"),
             mode: choice("mode"),
             own_login,
+            config: accounts::folder(app, account)?,
             remote: None,
             extra: crate::servers::for_claude(app, about["cwd"].as_str().unwrap_or_default(), &format!("{PREFIX}{id}"), about["helper"] == true).await,
         };
+        if let Some(folder) = &options.config {
+            accounts::prepare(app, folder)?;
+        }
         if place.remote() {
             let program = std::env::var("AIO_REMOTE_CLAUDE").unwrap_or_else(|_| "claude".into());
             place.needs(&program, "Claude Code").await?;
@@ -138,6 +176,7 @@ impl Sessions {
         let claude = Arc::new(claude);
         running.insert(id.to_owned(), claude.clone());
         drop(running);
+        let _ = app.emit("notice", json!({ "name": "claude/account", "params": { "sessionId": format!("{PREFIX}{id}"), "account": account } }));
         let _ = app.emit("update", json!({ "sessionId": format!("{PREFIX}{id}"), "update": claude::translate::commands(&claude.hello["commands"]) }));
         Ok(claude)
     }
@@ -158,7 +197,7 @@ impl Sessions {
         let shown = used.iter().map(|about| {
             json!({
                 "sessionId": format!("{PREFIX}{}", about["id"].as_str().unwrap_or_default()),
-                "cwd": about["cwd"], "title": about["title"], "updatedAt": about["updatedAt"], "additionalDirectories": about["folders"],
+                "cwd": about["cwd"], "title": about["title"], "updatedAt": about["updatedAt"], "additionalDirectories": about["folders"], "account": about["account"],
             })
         });
         Ok(shown.collect())
@@ -200,7 +239,7 @@ impl Sessions {
     pub async fn create(&self, app: &AppHandle, cwd: &str, title: &str, folders: Vec<String>, helper: bool) -> Answer {
         let id = uuid::Uuid::new_v4().to_string();
         self.made.lock().unwrap().insert(id.clone());
-        let about = json!({ "cwd": cwd, "title": title, "folders": folders, "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false, "helper": helper, "own": true });
+        let about = json!({ "cwd": cwd, "title": title, "folders": folders, "model": DEFAULT, "effort": DEFAULT, "mode": DEFAULT, "started": false, "helper": helper, "own": true, "account": *self.account.lock().unwrap() });
         self.store(app)?.describe(&id, about.clone())?;
         match self.ensure(app, &id).await {
             Ok(claude) => Ok(json!({ "sessionId": format!("{PREFIX}{id}"), "configOptions": options(&about, &claude.hello) })),
@@ -450,7 +489,7 @@ impl Sessions {
 
     pub async fn close_all(&self) {
         // The account may just have changed.
-        *self.own_login.lock().await = None;
+        self.own_login.lock().await.clear();
         let all: Vec<_> = self.running.lock().await.drain().map(|(_, claude)| claude).collect();
         for claude in &all {
             claude.hang_up();

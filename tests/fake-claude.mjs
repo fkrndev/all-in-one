@@ -22,6 +22,15 @@ const file = process.env.FAKE_CLAUDE_STATE ?? `${tmpdir()}/fake-claude.json`, kn
 const versionFile = `${file}.version`, version = existsSync(versionFile) ? readFileSync(versionFile, 'utf8') : '2.1.300';
 if (args[0] === '--version') { console.log(`${version} (Claude Code)`); process.exit(); }
 if (args[0] === 'update') { console.log(`Current version: ${version}\nClaude Code is up to date (${version})`); process.exit(); }
+// Every added account has a folder, and with it a sign-in of its own.
+const place = /claude-accounts[\\/]([\w-]+)$/.exec(process.env.CLAUDE_CONFIG_DIR ?? '')?.[1];
+if (args[0] === 'auth' && place) {
+  const mine = `${file}.${place}`;
+  if (args[1] === 'login') { writeFileSync(mine, 'second@example.com'); console.log('Login successful.'); }
+  else if (args[1] === 'logout') rmSync(mine, { force: true });
+  else console.log(JSON.stringify(existsSync(mine) ? { loggedIn: true, authMethod: 'claude.ai', email: readFileSync(mine, 'utf8'), subscriptionType: 'max' } : { loggedIn: false, authMethod: 'none' }));
+  process.exit();
+}
 if (args[0] === 'auth') {
   if (args[1] === 'logout') { known.account = null; writeFileSync(file, JSON.stringify(known)); }
   else if (args[1] === 'login') { known.account = 'added@example.com'; writeFileSync(file, JSON.stringify(known)); console.log('Login successful.'); }
@@ -40,7 +49,7 @@ const config = option('--mcp-config') ? JSON.parse(readFileSync(option('--mcp-co
 // Like the real one: the conversation's memory is cut at `--resume-session-at`, and files are backed up per message.
 const past = known[option('--resume')] ?? {}, cut = (past.turns ?? []).findIndex((x) => x.leaf === option('--resume-session-at'));
 const memory = { turns: (past.turns ?? []).slice(0, option('--resume-session-at') ? cut + 1 : undefined), backups: past.backups ?? {} };
-const state = { map: Object.keys(config).join(), allowed: (option('--allowedTools') ?? '').split(',').filter(Boolean).length, key: Boolean(process.env.ANTHROPIC_API_KEY), model: option('--model') ?? 'default', effort: option('--effort') ?? 'default', mode: option('--permission-mode') ?? 'default', cost: 0, folders: args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : [])) };
+const state = { account: place ? 'second' : 'usual', map: Object.keys(config).join(), allowed: (option('--allowedTools') ?? '').split(',').filter(Boolean).length, key: Boolean(process.env.ANTHROPIC_API_KEY), model: option('--model') ?? 'default', effort: option('--effort') ?? 'default', mode: option('--permission-mode') ?? 'default', cost: 0, folders: args.flatMap((a, i) => (a === '--add-dir' ? [args[i + 1]] : [])) };
 const servers = [{ name: 'example_server', status: 'connected', config: { type: 'stdio', command: 'cmd', args: ['/c', 'x'] }, tools: [{ name: 'read_all', description: 'Reads everything' }] }, { name: 'needs_login', status: 'needs-auth', config: { type: 'http', url: 'https://example.com/mcp' } }];
 
 let leaf = null, message = null;

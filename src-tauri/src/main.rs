@@ -1,6 +1,7 @@
 // Also for trial builds, so no terminal window opens alongside.
 #![windows_subsystem = "windows"]
 
+mod accounts;
 mod agenda;
 mod claude_sessions;
 mod code_map;
@@ -319,7 +320,7 @@ fn session_home(devin: State<'_, Devin>, session: String, cwd: String) {
 
 /// The agent's official sign-in command, for the user to run in the terminal panel. This app takes no part in signing in.
 #[tauri::command]
-fn sign_in_command(agent: String, cwd: Option<String>) -> String {
+fn sign_in_command(app: AppHandle, agent: String, cwd: Option<String>, account: Option<String>) -> String {
     // The terminal panel already runs in that place.
     if cwd.is_some_and(|cwd| Place::of(cwd).remote()) {
         return format!("{} auth login", if agent == "claude" { "claude" } else { "devin" });
@@ -328,7 +329,12 @@ fn sign_in_command(agent: String, cwd: Option<String>) -> String {
         return codex_sessions::program().map_or_else(|| "npm install -g @openai/codex; codex login".into(), |program| format!("& '{}' login", program.display().to_string().replace('\'', "''")));
     }
     let program = if agent == "claude" { claude_sessions::program() } else { program() };
-    format!("& '{}' auth login", program.display().to_string().replace('\'', "''"))
+    let quoted = |path: &std::path::Path| path.display().to_string().replace('\'', "''");
+    // The setting must not stay behind in the user's terminal.
+    if let Ok(Some(folder)) = accounts::folder(&app, account.as_deref()) {
+        return format!("$env:CLAUDE_CONFIG_DIR='{}'; try {{ & '{}' auth login }} finally {{ Remove-Item Env:CLAUDE_CONFIG_DIR }}", quoted(&folder), quoted(&program));
+    }
+    format!("& '{}' auth login", quoted(&program))
 }
 
 /// The installed CLI version, for example "3000.17.16".
@@ -370,8 +376,19 @@ async fn restart_agent(devin: State<'_, Devin>, claude: State<'_, Sessions>, cod
 
 /// The Claude account according to its own CLI; never contains a token.
 #[tauri::command]
-async fn claude_account(claude: State<'_, Sessions>) -> Answer {
-    claude.account().await
+async fn claude_account(app: AppHandle, claude: State<'_, Sessions>, account: Option<String>) -> Answer {
+    claude.account(&app, account.as_deref()).await
+}
+
+/// The account for new sessions, and for `session` when it is given.
+#[tauri::command]
+async fn use_claude_account(app: AppHandle, claude: State<'_, Sessions>, account: Option<String>, session: Option<String>) -> Result<(), String> {
+    accounts::folder(&app, account.as_deref())?;
+    claude.use_account(account.clone());
+    match session.as_deref().and_then(own) {
+        Some(id) => claude.set_account(&app, id, account.as_deref()).await,
+        None => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -435,7 +452,15 @@ async fn run(program: PathBuf, args: &[&str], seconds: u64) -> Result<String, St
 
 /// Like `run`, without the environment variables named in `without`.
 async fn run_clean(program: PathBuf, args: &[&str], seconds: u64, without: &[String]) -> Result<String, String> {
+    run_with(program, args, seconds, without, None).await
+}
+
+/// `config` is the folder of another Claude account.
+async fn run_with(program: PathBuf, args: &[&str], seconds: u64, without: &[String], config: Option<&std::path::Path>) -> Result<String, String> {
     let mut command = tokio::process::Command::new(program);
+    if let Some(folder) = config {
+        command.env("CLAUDE_CONFIG_DIR", folder);
+    }
     without.iter().for_each(|name| {
         command.env_remove(name);
     });
@@ -670,7 +695,7 @@ fn main() {
             search::search_sessions, initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_comments, git::pr_auto_merge, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             snapshot::turn_start, snapshot::turn_end, snapshot::turn_swap, snapshot::turn_forget, combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, notebook::notes_for_agents, notebook::shared_notes, notebook::add_note, notebook::remove_note, notebook::restore_note, notebook::open_shared_notes, computer::computer_for_agents, computer::computer_about, computer::computer_use, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::microphone_blocked, dictation::open_microphone_settings, dictation::stop_dictation, list_claude_sessions, list_codex_sessions, codex_account, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, updates::update_agent, watch::watch_api, extras::own_sounds, extras::add_sound, extras::read_sound, extras::remove_sound, extras::containers, extras::container_do, extras::container_log, extras::app_newest, extras::app_download, extras::app_install, watch::unwatch_page, follow::follow_target, follow::follow_file, follow::unfollow_file, lsp::lsp_about, lsp::lsp_ask, env_file::env_about, env_file::env_save, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
+            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, notebook::notes_for_agents, notebook::shared_notes, notebook::add_note, notebook::remove_note, notebook::restore_note, notebook::open_shared_notes, computer::computer_for_agents, computer::computer_about, computer::computer_use, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::microphone_blocked, dictation::open_microphone_settings, dictation::stop_dictation, list_claude_sessions, list_codex_sessions, codex_account, use_claude_account, accounts::list_claude_accounts, accounts::add_claude_account, accounts::remove_claude_account, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, updates::update_agent, watch::watch_api, extras::own_sounds, extras::add_sound, extras::read_sound, extras::remove_sound, extras::containers, extras::container_do, extras::container_log, extras::app_newest, extras::app_download, extras::app_install, watch::unwatch_page, follow::follow_target, follow::follow_file, follow::unfollow_file, lsp::lsp_about, lsp::lsp_ask, env_file::env_about, env_file::env_save, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::list_folder, workspace::make_entry, workspace::rename_entry, workspace::changes, workspace::file_versions, workspace::compare, workspace::compare_choices, workspace::read_image, workspace::read_text, workspace::save_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, plugins::list_plugins, plugins::preview_plugin, plugins::change_plugin, connectors::add_connector, connectors::remove_connector, connectors::sign_in_connector, kill_task,
