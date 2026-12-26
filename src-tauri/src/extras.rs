@@ -15,11 +15,13 @@ Use services to see and restart the Docker containers and dev servers the projec
 /// Only for Claude: Devin has a list of its own.
 const STEPS: &str = " For work of three or more steps, call set_steps at the start with all steps, and again whenever one is done: the user follows your progress there. Exactly one step is in_progress while you work.";
 
+/// What to say about the code map of this project, if it has one.
+pub const MAP: &str = "AIO_RELAY_MAP";
 /// Set for sessions of Devin.
 pub const FOR: &str = "AIO_RELAY_FOR";
 
 pub fn guide(devin: bool) -> String {
-    format!("{GUIDE}{}", if devin { "" } else { STEPS })
+    format!("{GUIDE}{}{}", if devin { "" } else { STEPS }, std::env::var(MAP).unwrap_or_default())
 }
 
 pub fn tools() -> Value {

@@ -5,6 +5,7 @@
 
 use crate::download::{self, Archive};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +38,60 @@ enum Status {
 pub struct CodeMap {
     on: AtomicBool,
     status: Mutex<Status>,
+    /// Projects indexed since the app started; from then on the map follows their changes by itself.
+    prepared: Mutex<HashSet<PathBuf>>,
+}
+
+/// Below this, reading the files is just as quick; above it, indexing takes too long to do unasked.
+const WORTH: std::ops::RangeInclusive<usize> = 40..=30_000;
+const CODE: [&str; 33] = [
+    "js", "mjs", "cjs", "jsx", "ts", "tsx", "vue", "svelte", "py", "rs", "go", "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "rb", "php", "lua", "luau", "scala", "dart", "ex", "exs", "sh", "ps1", "sql", "zig", "m",
+];
+
+fn worth(files: &str) -> bool {
+    WORTH.contains(&files.lines().filter(|line| Path::new(line).extension().is_some_and(|x| CODE.contains(&x.to_string_lossy().to_lowercase().as_str()))).count())
+}
+
+/// How the map names a project, where that is certain: `D:\work\shop` becomes `D-work-shop`.
+fn project(root: &str) -> Option<String> {
+    let plain = root.chars().all(|c| c.is_ascii_alphanumeric() || "-_./\\:".contains(c));
+    plain.then(|| root.split(['/', '\\', ':']).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("-"))
+}
+
+/// Indexes the Git project around `cwd` in the background if a map helps there, and gives what agents are told about it.
+pub async fn prepare(app: &AppHandle, cwd: &str) -> Option<String> {
+    let (program, environment) = ready(app)?;
+    let git = |args: &'static [&'static str]| {
+        let mut all = vec!["-C", cwd];
+        all.extend(args);
+        async move { crate::run("git".into(), &all, 5).await.ok() }
+    };
+    let root = git(&["rev-parse", "--show-toplevel"]).await?;
+    if !worth(&git(&["ls-files", "--full-name", ":/"]).await?) {
+        return None;
+    }
+    if app.state::<CodeMap>().prepared.lock().unwrap().insert(PathBuf::from(&root)) {
+        let (app, root) = (app.clone(), root.clone());
+        tauri::async_runtime::spawn(async move {
+            let about = json!({ "repo_path": root, "mode": "moderate" }).to_string();
+            if let Err(e) = call(&program, &environment, &["cli", "--quiet", "index_repository", &about], 900).await {
+                eprintln!("code map: {root}: {e}");
+                // The next session may try again.
+                app.state::<CodeMap>().prepared.lock().unwrap().remove(Path::new(&root));
+            }
+        });
+    }
+    Some(guide(project(&root).as_deref()))
+}
+
+/// Only what helped in tests with real agents: an overview came quicker, while lists of callers were partly wrong and cost more.
+fn guide(project: Option<&str>) -> String {
+    let name = project.map_or_else(|| "list_projects gives its name".to_owned(), |name| format!("project \"{name}\""));
+    format!(
+        " This project has a code map: an index of its functions, already made and kept up to date (server code-map, {name}). \
+Start with its get_architecture when you do not know the project yet or are asked how it fits together, and use search_graph to find functions when you do not know their name. \
+Its lists of callers from trace_path can miss some and mix up functions with the same name, so check them with a text search before you rely on them. When you know the name, search the files directly."
+    )
 }
 
 fn data(app: &AppHandle) -> Result<PathBuf, String> {
@@ -124,11 +179,15 @@ async fn install(app: &AppHandle) -> Result<(), String> {
 }
 
 async fn configure(program: &Path, environment: &[(&str, String)], name: &str, value: &str) -> Result<(), String> {
+    call(program, environment, &["config", "set", name, value], 30).await
+}
+
+async fn call(program: &Path, environment: &[(&str, String)], args: &[&str], seconds: u64) -> Result<(), String> {
     let mut command = tokio::process::Command::new(program);
-    command.args(["config", "set", name, value]).envs(environment.iter().map(|(name, value)| (name, value))).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    command.args(args).envs(environment.iter().map(|(name, value)| (name, value))).stdin(std::process::Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let output = tokio::time::timeout(std::time::Duration::from_secs(30), command.output()).await.map_err(|_| "took too long".to_owned())?.map_err(|e| e.to_string())?;
+    let output = tokio::time::timeout(std::time::Duration::from_secs(seconds), command.output()).await.map_err(|_| "took too long".to_owned())?.map_err(|e| e.to_string())?;
     if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()) }
 }
 
@@ -140,5 +199,15 @@ mod tests {
     fn the_download_matches_its_version_and_deleting_is_never_harmless() {
         assert!(ARCHIVE.url.contains(&format!("/v{VERSION}/")) && ARCHIVE.url.ends_with(ARCHIVE.name));
         assert!(!HARMLESS.contains(&"delete_project"));
+    }
+
+    #[test]
+    fn only_projects_of_some_size_get_a_map() {
+        let files = |n: usize, end: &str| (0..n).map(|i| format!("src/a{i}.{end}\n")).collect::<String>();
+        assert!(worth(&files(40, "ts")) && worth(&files(500, "RS")));
+        assert!(!worth(&files(39, "ts")) && !worth(&files(900, "png")) && !worth(&files(30_001, "js")));
+        assert_eq!(project("D:/project/duet").as_deref(), Some("D-project-duet"));
+        assert_eq!(project("D:/my project/x"), None);
+        assert!(guide(Some("D-x")).contains("project \"D-x\"") && guide(None).contains("list_projects"));
     }
 }

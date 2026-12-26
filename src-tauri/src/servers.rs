@@ -34,10 +34,16 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     let wake = team.filter(|other| *other == "claude").map(|_| wake::SERVER);
     // Claude Code has its own tools for language servers. They run next to the project, so not for one on another computer.
     let language = wake.filter(|_| !place.remote()).map(|_| lsp::SERVER);
+    let mut map = if place.remote() || extra.is_none() { None } else { code_map::prepare(app, cwd).await };
     for kind in page.into_iter().chain(agenda).chain(env).chain(extra).chain(notes).chain(crossing).chain(computer).chain(wake).chain(language).chain(team.filter(|_| app.state::<Team>().on())) {
         if let Some((program, args, mut environment)) = app.state::<Relay>().entry(app, kind, cwd, caller).await {
-            if kind == extras::SERVER && wake.is_some() {
-                environment.push((extras::FOR, "devin".into()));
+            if kind == extras::SERVER {
+                if wake.is_some() {
+                    environment.push((extras::FOR, "devin".into()));
+                }
+                if let Some(about) = map.take() {
+                    environment.push((extras::MAP, about));
+                }
             }
             out.push((kind, program, args, environment));
         }

@@ -201,7 +201,8 @@ This needs [Node.js](https://nodejs.org). The app downloads Anthropic's [Agent S
 ## Code map
 
 Every session comes with [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) (MIT), so agents can look things up in an index of your
-project instead of reading file after file. The agent decides when to use it, and the index is only built then.
+project instead of reading file after file. The app makes the index in the background when you open a session in a Git project with at least 40 code files,
+and tells agents what it is good for: an overview of a project they do not know. Its lists of callers were partly wrong in our tests, so agents are told to check those.
 
 - On by default; the switch is in **Settings → Code map**.
 - It is downloaded once from its GitHub releases (47 MB, 352 MB on disk) and checked against the checksum in `src-tauri/src/code_map.rs`. Its own installer is
