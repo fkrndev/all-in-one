@@ -1058,7 +1058,7 @@ let turnsKept = null, turnsTaken = false;
 /** Notes which turns run, so that they can go on when the app closes in the middle of them. */
 function keepTurns() {
   if (!turnsTaken) return;
-  const now = JSON.stringify(openTurns([...sessions.values()], markOf));
+  const now = JSON.stringify(openTurns([...sessions.values()], markOf, (s) => agentOf(s).id));
   if (now !== turnsKept) localStorage.setItem('open-turns', turnsKept = now);
 }
 setInterval(() => { if (turnsTaken) store.set('alive', Date.now()); }, 30_000);
@@ -1067,17 +1067,19 @@ async function takeTurns() {
   // Until each is taken up again, it stays in the list: the app may close once more.
   const left = new Set(list.map((x) => x.mark));
   for (const turn of list) {
-    const s = by.get(turn.mark), what = verdict(turn, closedFor);
+    let s = by.get(turn.mark);
+    const what = verdict(turn, closedFor);
     left.delete(turn.mark);
-    if (!s || marked('archived', s)) continue;
+    if ((!s && !(turn.unsent && agents[turn.agent])) || (s && marked('archived', s))) continue;
     try {
+      s ??= await create(turn.cwd, agents[turn.agent]);
       await prepare(s);
       s.queue.push(...turn.queue.map((text) => ({ text, blocks: [{ type: 'text', text }] })));
-      const text = goOnText(), go = () => { s.comebacks = turn.chain + 1; deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); };
+      const text = turn.unsent ?? goOnText(), go = () => { deliver(s, { text, auto: !turn.unsent, blocks: [{ type: 'text', text }] }); s.comebacks = turn.chain + 1; };
       if (what === 'go' && continues()) go();
       else if (turn.busy) { s.unread = s !== current; talk.offer(s, `The app was closed while ${agentOf(s).name} was ${turn.asks ? 'waiting for your answer' : 'working'}.`, 'Continue', go); }
     } catch (error) { bell.needsUser(s, `${s.title || 'A session'} could not continue`, String(error)); }
-    store.set('open-turns', [...list.filter((x) => left.has(x.mark)), ...openTurns([...sessions.values()], markOf)]);
+    store.set('open-turns', [...list.filter((x) => left.has(x.mark)), ...openTurns([...sessions.values()], markOf, (s) => agentOf(s).id)]);
     refresh();
   }
   turnsTaken = true;
@@ -1328,7 +1330,15 @@ function refresh() {
   requestAnimationFrame(() => { planned = false; draw(); });
 }
 
-const queueRows = queueView({ textOf: (message) => unrelay(message.text)?.text ?? (message.text || 'Attachment'), nameOf: (s) => agentOf(s).name, send: (s, message) => guard(async () => { if (await whenReady(s, message)) deliver(s, message); refresh(); }), replace: (s, message) => guard(() => replaceWork(s, message)), refresh });
+const queueRows = queueView({ textOf: (message) => unrelay(message.text)?.text ?? (message.text || 'Attachment'), nameOf: (s) => agentOf(s).name, send: (s, message) => guard(async () => { if (await whenReady(s, message)) deliver(s, message); refresh(); }), replace: (s, message) => guard(() => replaceWork(s, message)), refresh,
+  // Only the user's own words: not what the app or another session sent.
+  editable: (message) => !message.auto && !unrelay(message.text ?? ''),
+  edited(s) { if (!s.heldForEdit || s.busy || !sessions.has(s.id)) return; const next = pull(s); if (next) deliver(s, next); } });
+/** Takes the first message out of the line. One the user is just changing holds the line until that is done. */
+function pull(s) {
+  s.heldForEdit = Boolean(s.queue.length) && queueRows.editing(s.queue[0]);
+  return s.heldForEdit ? null : s.queue.shift() ?? null;
+}
 function draw() {
   const s = current;
   keepTurns();
@@ -1751,7 +1761,8 @@ function aloneEnd(s, quiet = false) {
   talk.finish(s);
   s.unread = !scrollerOf(s);
   if (s === current) { changes.soon(); dock.reload(); }
-  if (s.queue.length && !quiet) deliver(s, s.queue.shift()); else if (!quiet) tellUser(s, 'end_turn', null);
+  const next = quiet ? null : pull(s);
+  if (next) deliver(s, next); else if (!quiet) tellUser(s, 'end_turn', null);
   refresh();
 }
 /** Devin does not announce the start and end of a turn it begins itself, so both are recognized by its activity. */
@@ -1891,11 +1902,14 @@ async function deliver(s, message) {
   s.hint = null;
   try {
     // A message sent right after the first one must not overtake it while the files are being recorded.
+    if (!message.auto && message.blocks.every((b) => b.type === 'text')) { s.unsent = message.text; keepTurns(); }
     if (s.running === 1) { s.opening = openTurn(s).then(() => { s.openedAt = Date.now(); }); await s.opening; }
     // Two calls to the app at the same moment can arrive in either order.
     else { await s.opening; if (Date.now() - s.openedAt < 150) await new Promise((r) => setTimeout(r, 150)); }
     // Devin merges a message sent while it works into the running turn.
     const answer = invoke('prompt', { session: s.id, blocks: message.blocks, side: false, link: s.link?.id ?? null });
+    // A moment later the agent has it.
+    setTimeout(() => { s.unsent = null; keepTurns(); }, 300);
     // Stopped while the project was being recorded: the message still reaches the agent, which then stops.
     if (s.halt) setTimeout(() => invoke('cancel', { session: s.id }).catch(() => {}), 150);
     reason = (await answer).stopReason;
@@ -1927,7 +1941,8 @@ async function deliver(s, message) {
   if (!failed && sendNext(s)) return { reason, failed };
   for (const x of s.queue) delete x.next;
   // The queue is held when this turn was stopped or failed, so the user decides.
-  if (s.queue.length && !failed && reason !== 'cancelled') { deliver(s, s.queue.shift()); return { reason, failed }; }
+  const next = !failed && reason !== 'cancelled' ? pull(s) : null;
+  if (next) { deliver(s, next); return { reason, failed }; }
   s.usedAt = Date.now();
   setTimeout(() => trim(s), 600);
   s.unread = !scrollerOf(s);

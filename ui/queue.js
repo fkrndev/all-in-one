@@ -1,4 +1,4 @@
-// Messages waiting in line: dragged into another order, sent into the running work, sent instead of it, or removed.
+// Messages waiting in line: changed, dragged into another order, sent into the running work, sent instead of it, or removed.
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { carry } from './carry.js';
@@ -14,14 +14,22 @@ export function moved(list, item, to) {
 /** Puts the rows in `node`. While nothing changed they are left alone, and otherwise the focus stays with its message. */
 export function showQueue(node, rows) {
   if (rows.length === node.childNodes.length && rows.every((row, i) => row === node.childNodes[i])) return;
-  const focused = node.ownerDocument.activeElement?.closest?.('.mover'), message = focused && node.contains(focused) ? focused.parentNode.message : null;
+  const writing = node.ownerDocument.activeElement, focused = writing?.closest?.('.mover'), message = focused && node.contains(focused) ? focused.parentNode.message : null;
   node.replaceChildren(...rows);
+  if (writing?.matches?.('.requeue') && node.contains(writing)) writing.focus();
   if (message) rows.find((row) => row.message === message)?.querySelector('.mover')?.focus();
 }
 
+/** The message with other words. Pictures and files that came with it stay. */
+export function reworded(message, text) {
+  return { ...message, text, blocks: [...(text ? [{ type: 'text', text }] : []), ...message.blocks.filter((b) => b.type !== 'text')] };
+}
+
 /** `textOf(message)` is what its row shows; `send` and `replace` get the session and a message that already left the line, or is next. */
-export function queueView({ textOf, nameOf, send, replace, refresh }) {
+export function queueView({ textOf, nameOf, send, replace, refresh, editable = () => true, edited = () => {} }) {
   let held = null;
+  /** Messages being changed, with their rows. They are not sent until that is done. */
+  const open = new Map();
   const drawn = new WeakMap();
   const place = (s, message, to) => {
     const next = moved(s.queue, message, to);
@@ -46,7 +54,34 @@ export function queueView({ textOf, nameOf, send, replace, refresh }) {
     });
   }
 
-  return (s) => (s?.queue ?? []).map((message, at, all) => {
+  function edit(s, message) {
+    if (open.has(message) || !s.queue.includes(message)) return;
+    const field = el('textarea', { className: 'requeue', value: message.text, rows: 1, ariaLabel: 'Change the queued message' }), row = el('div', { className: 'waiting editing' });
+    const grow = () => { field.style.height = 'auto'; field.style.height = `${Math.min(field.scrollHeight + 2, 160)}px`; };
+    const close = (save) => {
+      if (!open.delete(message)) return;
+      const text = field.value.trim(), next = save ? reworded(message, text) : message;
+      s.queue = s.queue.flatMap((x) => (x !== message ? [x] : next.blocks.length ? [next] : []));
+      refresh();
+      edited(s);
+    };
+    field.oninput = grow;
+    // Neither may reach the rest of the app: there, Escape stops the agent.
+    field.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.isComposing) return;
+      if (e.key === 'Escape') { e.preventDefault(); close(false); }
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); close(true); }
+    };
+    row.message = message;
+    row.append(el('small', { textContent: 'Editing' }), field, el('button', { type: 'button', textContent: 'Save', title: 'Save (Enter). It keeps its place in the queue', onclick: () => close(true) }), el('button', { type: 'button', textContent: 'Cancel', title: 'Leave it as it was (Esc)', onclick: () => close(false) }));
+    open.set(message, row);
+    refresh();
+    requestAnimationFrame(() => requestAnimationFrame(() => { grow(); field.focus(); field.setSelectionRange(field.value.length, field.value.length); }));
+  }
+
+  const rows = (s) => (s?.queue ?? []).map((message, at, all) => {
+    if (open.has(message)) return open.get(message);
     const sign = [at, all.length, s.busy, message.next, message === held, nameOf(s)].join('|'), known = drawn.get(message);
     if (known?.sign === sign) return known.row;
     const button = (textContent, title, onclick, props = {}) => el('button', { type: 'button', textContent, title, onclick, ...props }), take = () => { s.queue = s.queue.filter((x) => x !== message); };
@@ -65,10 +100,13 @@ export function queueView({ textOf, nameOf, send, replace, refresh }) {
       row.append(grip);
     }
     row.append(el('small', { textContent: message.next ? 'Next' : 'Queued' }), el('span', { textContent: textOf(message), title: message.text ?? '' }),
+      ...(editable(message) && !message.next ? [button('Edit', 'Change this message. It keeps its place', () => edit(s, message))] : []),
       button('Send now', s.busy ? `Add this to what ${nameOf(s)} is doing now` : 'Send this message', () => { take(); send(s, message); }),
       ...(s.busy ? [button(message.next ? 'Stopping…' : 'Stop and send', `Stop what ${nameOf(s)} is doing now, and start on this message. The other messages keep waiting`, () => replace(s, message), { disabled: Boolean(message.next) })] : []),
       button('×', 'Remove from the queue', () => { take(); refresh(); }, { ariaLabel: 'Remove from the queue' }));
+    if (editable(message) && !message.next) row.ondblclick = (e) => { if (!e.target.closest('button')) edit(s, message); };
     drawn.set(message, { sign, row });
     return row;
   });
+  return Object.assign(rows, { editing: (message) => open.has(message) });
 }

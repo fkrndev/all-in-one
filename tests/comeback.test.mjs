@@ -31,3 +31,8 @@ test('keys are told from other text', () => {
   for (const plain of ['const token = getToken();', 'API_KEY=your-api-key-here', 'PASSWORD: process.env.PASSWORD', `VITE_API_KEY=${git}`, `see ${git} in the log`, 'a\nb', 'https://example.com/?key=1']) assert.deepEqual(keysIn(plain), { keys: [], rest: plain });
   assert.ok(!veiled(git).includes(git.slice(6, -3)));
 });
+
+test('a message the agent does not have yet is kept with what it takes to send it', () => {
+  const s = { id: 'a', cwd: 'D:/x', busy: true, empty: false, queue: [], asks: new Map(), unsent: 'hello' };
+  assert.deepEqual(openTurns([s], (x) => x.id, () => 'devin'), [{ mark: 'a', busy: true, asks: false, chain: 0, queue: [], unsent: 'hello', cwd: 'D:/x', agent: 'devin' }]);
+});

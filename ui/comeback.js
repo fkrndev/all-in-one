@@ -9,11 +9,13 @@ export const CUT_SHORT = 'The app was closed while you were working.';
 const MOST = 3, FRESH = 12 * 3600_000;
 
 /** The turns that run right now, as they are kept: whether one waits for the user, and the messages that wait in line. */
-export function openTurns(sessions, markOf) {
+export function openTurns(sessions, markOf, agentOf = () => null) {
   return sessions.filter((s) => !s.helperOf && !s.empty && (s.busy || s.queue.length)).map((s) => ({
     mark: markOf(s), busy: s.busy, asks: s.asks.size > 0, chain: s.comebacks ?? 0,
     // Pictures are too large to keep.
     queue: s.queue.filter((m) => !m.auto && m.blocks.every((b) => b.type === 'text')).map((m) => m.text).slice(0, 20),
+    // A message on its way that the agent does not have yet. The agent may not even know the session then, so what it takes to make one goes along.
+    ...(s.unsent ? { unsent: s.unsent, cwd: s.cwd, agent: agentOf(s) } : {}),
   }));
 }
 /** What to do with a kept turn: `go` on by itself, `ask` the user first, or only put the `queue` back. */

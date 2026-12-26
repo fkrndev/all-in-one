@@ -20,5 +20,11 @@ await h.run(async () => {
     await queue('SLOW four'); await press('SLOW four', 'Stop and send'); await until('the work is stopped, and the message sent', `${order} === 'two,three' && ${sent} === 'SLOW work,SLOW four' && ${id('send')}.dataset.stops === 'true'`, 6000); ok('the stopped work says so', await js(`/Stopped\\./.test(${id('scroll')}.innerText)`));
     await until('then the rest in the new order', `${idle} && ${sent} === 'SLOW work,SLOW four,two,three'`, 25000); ok('nothing is left', await js(`${id('queue')}.hidden`));
   }
+  // Changing one that waits; the one being changed is not sent meanwhile.
+  const field = `document.querySelector('#queue .requeue')`, write = (t) => js(`(() => { const f = ${field}; f.value = ${JSON.stringify(t)}; f.dispatchEvent(new Event('input')); f.focus(); })()`);
+  await js(`document.getElementById('new').click()`); await until('new session again', `${ready} && ${id('title')}.textContent === 'New session'`); await type('SLOW edit'); await key('Enter'); await until('works again', `${id('send')}.dataset.stops === 'true'`); for (const text of ['kiwi', 'mango']) await queue(text);
+  await press('mango', 'Edit'); await until('can be changed', `document.activeElement === ${field} && ${field}.value === 'mango'`); await h.shot('queue-edit'); await write('no'); await key('Escape'); await until('Escape leaves it, and the agent goes on', `!${field} && ${order} === 'kiwi,mango' && ${id('send')}.dataset.stops === 'true'`);
+  await press('mango', 'Edit'); await until('open again', `document.activeElement === ${field}`); await write('ripe mango'); await key('Enter'); await until('changed in its place', `!${field} && ${order} === 'kiwi,ripe mango'`);
+  await press('kiwi', 'Edit'); await until('the first one', `document.activeElement === ${field}`); await until('the work ends', idle, 20000); await sleep(600); ok('nothing is sent while it is being changed', await js(`${sent} === 'SLOW edit' && !!${field}`)); await write('green kiwi'); await key('Enter'); await until('then both go, as they are now', `${idle} && ${sent} === 'SLOW edit,green kiwi,ripe mango' && ${id('queue')}.hidden`, 15000);
   await js(`localStorage.removeItem('agent')`);
 });

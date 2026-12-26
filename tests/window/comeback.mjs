@@ -29,11 +29,15 @@ await h.run(async () => {
   await h.until('back when its time comes', `/sleepy one/.test(${titles}) && !/Snoozed/.test(${id('sessions')}.innerText)`, 25000);
 
   // Restart
-  await h.js(`${id('new')}.click()`); await sleep(500); await h.until('a new one', ready); await h.type('SLOW work'); await h.key('Enter'); await h.until('works', `${kept}.some((x) => x.busy)`); await h.type('and then this'); await h.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', modifiers: 2, windowsVirtualKeyCode: 13 }); await h.until('one waits', `${kept}.some((x) => x.queue[0] === 'and then this')`);
-  await h.close(); await sleep(1500); const again = await launch(process.argv[2], h.repo, h.dir); Object.assign(h, again);
+  await h.js(`${id('new')}.click()`); await sleep(500); await h.until('a new one', ready); await h.type('SLOW work'); await h.key('Enter'); await h.until('works', `${kept}.some((x) => x.busy)`); await h.until('the agent has it', `!${kept}.some((x) => x.unsent)`); await h.type('and then this'); await h.cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', modifiers: 2, windowsVirtualKeyCode: 13 }); await h.until('one waits', `${kept}.some((x) => x.queue[0] === 'and then this')`);
+  await h.close(); await sleep(1500); let again = await launch(process.argv[2], h.repo, h.dir); process.on('exit', () => { try { process.kill(again.pid); } catch { /* closed already */ } });
   await again.until('goes on by itself', `[...document.querySelectorAll('#sessions li')].some((x) => /SLOW work/.test(x.innerText)) && (${kept}.some((x) => x.chain === 1) || document.querySelectorAll('#sessions .dot.unread').length > 0)`, 40000);
   await again.js(`[...document.querySelectorAll('#sessions li')].find((x) => /SLOW work/.test(x.innerText)).querySelector('.open').click()`); await again.until('says so, then sends what waited', `/The app was closed\\. Continuing/.test(${log}) && /Echo: and then this/.test(${log}) && ${idle}`, 40000); await again.shot('comeback');
   ok('nothing is left to go on with', await again.js(`${kept}.length === 0`)); await again.js(`localStorage.removeItem('agent')`);
+  // Closed before the agent has the message: neither it nor the new session may get lost.
+  await again.js(`localStorage.setItem('agent', '"devin"'); ${id('new')}.click()`); await again.until('one more', `${ready} && ${id('title')}.textContent === 'New session'`); await again.js(`(() => { const i = ${input}; i.value = 'SLOW early'; i.dispatchEvent(new Event('input')); ${id('send')}.click(); })()`);
+  await again.until('on its way', `${kept}.some((x) => x.unsent === 'SLOW early')`, 5000); const lost = await again.js(`JSON.stringify(${kept}.map((x) => ({ ...x, mark: 'never-stored' })))`); await again.close(); await sleep(1500); again = await launch(process.argv[2], h.repo, h.dir);
+  await again.until('open once more', ready, 30000); console.log('     kept:', lost); await again.until('it is sent now', `[...document.querySelectorAll('#sessions li')].some((x) => /SLOW early/.test(x.innerText))`, 30000); await again.js(`localStorage.removeItem('agent')`);
   // The first window is gone, so the usual cleaning up does not apply.
   const bad = again.errors; await again.close(); console.log('error console:', bad); process.exit(bad.length);
 });
