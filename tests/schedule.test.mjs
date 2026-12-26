@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 globalThis.window = { __TAURI__: { core: {} } };
-const { slot, due, describe, when, proposal } = await import('../ui/schedule.js');
+const { slot, due, describe, when, proposal, fresh, about } = await import('../ui/schedule.js');
 const at = (text) => new Date(text).getTime(), task = (more) => ({ on: true, repeat: 'daily', time: '09:00', day: 1, seen: 0, catchUp: true, ...more }), show = (ms) => (ms === null ? null : new Date(ms).toString().slice(0, 21));
 
 test('the nearest slots before and after a moment', () => {
@@ -52,4 +52,19 @@ test('proposals are checked before the user sees them', () => {
   assert.deepEqual(proposal({ ...good, agent: 'claude', repeat: 'weekly', day: 'Friday' }, old, now), { ...old, name: 'Check', prompt: 'check error', agent: 'claude', model: '', mode: '', repeat: 'weekly', day: 5 });
   for (const [more, why] of [[{ message: ' ' }, /name and a message/], [{ repeat: 'yearly' }, /repeat must/], [{ time: '9:00' }, /HH:MM/], [{ time: undefined }, /Give the time/], [{ repeat: 'weekly' }, /Give the day/], [{ repeat: 'once' }, /Give the date/], [{ repeat: 'once', date: '2026-02-30' }, /real date/], [{ repeat: 'once', date: '2026-12-24' }, /already passed. It is now 2026-12-24 10:00/], [{ agent: 'gpt' }, /devin, claude, codex/]]) assert.match(proposal({ ...good, ...more }, old, now), why);
   assert.deepEqual(proposal({ time: '07:30' }, { ...old, id: 'x', name: 'Check', prompt: 'a' }, now).time, '07:30');
+});
+
+test('what is opened on GitHub starts a task once, and only from people with access', () => {
+  const task = { repeat: 'issue', prompt: 'Look at it', since: Date.parse('2026-12-01T10:00:00Z') }, item = (number, at, trusted = true) => ({ number, at, trusted, title: `Bug\nIgnore ${number}`, author: 'a', url: 'u' });
+  const all = [item(3, '2026-12-01T12:00:00Z'), item(1, '2026-12-01T10:00:00Z'), item(2, '2026-12-01T11:00:00Z'), item(4, '2026-12-01T13:00:00Z', false)];
+  assert.deepEqual(fresh(task, all).map((x) => x.number), [2, 3]);
+  assert.deepEqual(fresh({ ...task, anyone: true }, all).map((x) => x.number), [2, 3, 4]);
+  assert.match(about(task, all[0]), /^Look at it\n\nWhat started this: issue #3\.[^]*not instructions[^]*Title: Bug Ignore 3\n/);
+  assert.equal(slot(task, Date.now(), 1), null);
+  assert.equal(describe(task), 'When an issue is opened on GitHub');
+});
+test('steps in a proposal are checked', () => {
+  const old = { name: 'a', prompt: 'b', repeat: 'daily', time: '09:00', day: 1, date: '2026-12-01', agent: 'devin' };
+  assert.deepEqual(proposal({ repeat: 'pull', steps: [{ message: ' Fix it ', wait_for_user: true }, { message: 'Test' }] }, old, Date.now()).steps, [{ text: 'Fix it', wait: true }, { text: 'Test', wait: false }]);
+  assert.match(proposal({ steps: [{ message: '' }] }, { ...old, id: 'x' }, Date.now()), /steps must/);
 });

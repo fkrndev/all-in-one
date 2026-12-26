@@ -13,7 +13,8 @@ if (args[0] === 'pr' && args[1] === 'view') {
 else if (args[0] === 'repo') console.log('{"squashMergeAllowed":false,"mergeCommitAllowed":true}');
 else if (args[0] === 'api') {
   const path = args[1];
-  if (path === 'user') console.log('{"login":"me"}');
+  if (path.includes('/issues?state=open')) console.log(existsSync(`${file}.issues`) ? readFileSync(`${file}.issues`, 'utf8') : '[]');
+  else if (path === 'user') console.log('{"login":"me"}');
   else if (path.endsWith('/permission')) console.log(JSON.stringify({ permission: path.includes('/alex/') ? 'write' : 'read' }));
   else console.log(JSON.stringify(path.includes('/pulls/7/comments') ? read().comments ?? [] : []));
 } else process.exit(2);

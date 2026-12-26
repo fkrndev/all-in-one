@@ -25,6 +25,8 @@ A few things exist for only one agent, because the other CLI does not offer them
 - **Devin only:** handing a task off to Devin Cloud, and sharing a session with your Devin team. Opening cloud sessions is not supported.
 
 - **Codex** works like the other two, through the Codex CLI and its own sign-in: models, effort, permissions, questions, subagents, plan limits, forks and handing over. It uses the copy that comes with the Codex app, or `codex` from npm. Taking back a message with Codex does not restore files, and projects in WSL or on other computers are not supported yet.
+- **Scheduled tasks** can have up to ten further steps in the same session, and a step can wait for your "Continue". They can also start when an issue or a pull request is opened on GitHub (looked up every minute with the GitHub CLI). Only those opened by people with access to the repository count, unless you allow everybody. They never run with permissions bypassed.
+- **Terminal:** the arrow beside "+" splits it, and opens PowerShell, Git Bash or the Command Prompt.
 - **Several models at once:** "+" → **Send to several models** gives one message to up to four models of any agent, each in its own worktree. The Board shows how far they are.
 - **Charts and drawings:** agents can show numbers as a chart, with a table behind it, and diagrams or mockups as a drawing. Drawings run no scripts and load nothing from the internet.
 - **More → Usage** adds up the tokens of all agents per day and model for the last 30 days, also from outside this app. It is counted on this computer from the histories the agents keep, and nothing is sent anywhere.

@@ -148,10 +148,48 @@ if (Test-Path Function:\PSConsoleHostReadLine) {
 }";
 
 /// PowerShell 7 when it is installed, otherwise the one that comes with Windows.
-fn shell() -> CommandBuilder {
+/// The same marks for bash, through variables it reads by itself. The user's own prompt stays as it is.
+const BASH: [(&str, &str); 2] = [
+    ("PROMPT_COMMAND", r#"__aio=$?; printf '\033]133;D;%s\007\033]133;A\007' "$__aio""#),
+    ("PS0", r#"$(printf '\033]133;C;%s\007' "$(HISTTIMEFORMAT= history 1 | sed 's/^ *[0-9]* *//' | base64 -w0)")"#),
+];
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// The shells of this computer: `[id, name]`, the usual one first.
+#[tauri::command(async)]
+pub fn terminal_shells() -> Vec<(&'static str, &'static str)> {
+    if !cfg!(windows) {
+        return vec![("", "Shell")];
+    }
+    let mut all = Vec::new();
+    if on_path("pwsh.exe") {
+        all.push(("pwsh", "PowerShell 7"));
+    }
+    all.push(("powershell", "Windows PowerShell"));
+    if crate::shells::bash().is_some() {
+        all.push(("bash", "Git Bash"));
+    }
+    all.push(("cmd", "Command Prompt"));
+    all
+}
+
+fn shell(kind: &str) -> CommandBuilder {
     if cfg!(windows) {
-        let modern = std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("pwsh.exe").is_file()));
-        let mut command = CommandBuilder::new(if modern { "pwsh.exe" } else { "powershell.exe" });
+        if let Some(bash) = crate::shells::bash().filter(|_| kind == "bash") {
+            let mut command = CommandBuilder::new(bash);
+            command.args(["--login", "-i"]);
+            BASH.iter().for_each(|(name, value)| command.env(name, value));
+            // Otherwise its profile goes to the home folder.
+            command.env("CHERE_INVOKING", "1");
+            return command;
+        }
+        if kind == "cmd" {
+            return CommandBuilder::new("cmd.exe");
+        }
+        let mut command = CommandBuilder::new(if kind != "powershell" && on_path("pwsh.exe") { "pwsh.exe" } else { "powershell.exe" });
         command.args(["-NoLogo", "-NoExit", "-Command", START]);
         command
     } else {
@@ -160,7 +198,7 @@ fn shell() -> CommandBuilder {
 }
 
 #[tauri::command(async)]
-pub fn open_terminal(app: AppHandle, terminals: State<'_, Terminals>, cwd: String, cols: u16, rows: u16, output: Channel<InvokeResponseBody>) -> Result<u32, String> {
+pub fn open_terminal(app: AppHandle, terminals: State<'_, Terminals>, cwd: String, cols: u16, rows: u16, shell_kind: Option<String>, output: Channel<InvokeResponseBody>) -> Result<u32, String> {
     let on_data = move |bytes| { let _ = output.send(InvokeResponseBody::Raw(bytes)); };
     let on_exit = move |id, code| { let _ = app.emit("terminal-exit", (id, code)); };
     let place = Place::of(&cwd);
@@ -170,7 +208,7 @@ pub fn open_terminal(app: AppHandle, terminals: State<'_, Terminals>, cwd: Strin
         command.args(args);
         return terminals.start(command, &std::env::temp_dir(), (cols, rows), on_data, on_exit);
     }
-    terminals.start(shell(), Path::new(&cwd), (cols, rows), on_data, on_exit)
+    terminals.start(shell(shell_kind.as_deref().unwrap_or_default()), Path::new(&cwd), (cols, rows), on_data, on_exit)
 }
 
 #[tauri::command(async)]

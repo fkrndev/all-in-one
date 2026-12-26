@@ -34,8 +34,14 @@ const decode = (data) => { try { return new TextDecoder().decode(Uint8Array.from
 export function terminals({ panel, folder, guard, addToChat, visible, openUrl }) {
   const tabs = el('div', { className: 'tabs', role: 'tablist' }), body = el('div', { className: 'screens' }), grip = el('div', { className: 'grip' });
   const button = (name, title, onclick) => el('button', { className: 'tool-button', title, ariaLabel: title, onclick }, icon(name));
+  /** Which shell new terminals use, and one beside the other. */
+  const choose = button('down', 'Choose a shell, or split', () => guard(async () => {
+    const known = await invoke('terminal_shells'), usual = known.some(([id]) => id === localStorage.getItem('shell')) ? localStorage.getItem('shell') : known[0][0];
+    menu(choose, [{ label: 'Split', detail: 'A second terminal beside this one', run: () => guard(split) }, '-',
+      ...known.map(([id, name]) => ({ label: name, checked: id === usual, hint: 'Opens it, and uses it for new terminals', run: () => { localStorage.setItem('shell', id); guard(() => open()); } }))]);
+  }));
   panel.append(grip, el('div', { className: 'terminal-bar' }, tabs,
-    button('plus', 'New terminal', () => guard(() => open())), el('span', { className: 'space' }),
+    button('plus', 'New terminal', () => guard(() => open())), choose, el('span', { className: 'space' }),
     el('button', { textContent: 'Add to chat', title: 'Put the selected text, or the last lines, in your message', onclick: quote }),
     button('search', 'Find in the terminal (Ctrl+F)', () => finder(true)), button('close', 'Hide terminal (Ctrl+`)', () => toggle(false))), body);
 
@@ -44,13 +50,22 @@ export function terminals({ panel, folder, guard, addToChat, visible, openUrl })
   const key = () => folder()?.toLowerCase();
   const here = () => all.filter((t) => t.key === key());
   const now = () => active.get(key());
+  /** Two terminals next to each other, as long as one of them is in front. */
+  let pairs = [];
+  const seen = () => { const t = now(); return pairs.find((p) => p.includes(t)) ?? (t ? [t] : []); };
+  async function split() {
+    const left = now();
+    if (!left) return open();
+    pairs = pairs.filter((p) => !p.includes(left));
+    await open(undefined, left);
+  }
 
   function theme() {
     const { color, backgroundColor } = getComputedStyle(document.body);
     return { foreground: color, background: '#00000000', cursor: color, cursorAccent: backgroundColor, selectionBackground: '#4a90d966' };
   }
 
-  async function open(command) {
+  async function open(command, beside = null) {
     const cwd = folder();
     if (!cwd) return;
     // Transparent, so that it is one surface with its card.
@@ -59,10 +74,13 @@ export function terminals({ panel, folder, guard, addToChat, visible, openUrl })
     const t = { id: null, key: cwd.toLowerCase(), number: ++count, term, fit, node, ended: false, typed: command ? `${command}\r` : '', sending: false, commands: [], running: null, prompt: null };
     term.loadAddon(fit);
     body.append(node);
+    if (beside) pairs.push([beside, t]);
     all.push(t);
     active.set(t.key, t);
     draw();
     term.open(node);
+    // The one the user is in is the one that search and “Add to chat” mean.
+    node.addEventListener('focusin', () => { if (active.get(t.key) !== t && all.includes(t)) { active.set(t.key, t); draw(); } });
     follow(t);
     fit.fit();
     term.attachCustomKeyEventHandler((e) => {
@@ -86,7 +104,7 @@ export function terminals({ panel, folder, guard, addToChat, visible, openUrl })
       term.write(bytes, () => { if (t.id !== null) invoke('terminal_drawn', { id: t.id, bytes: bytes.length }); });
     };
     try {
-      t.id = await invoke('open_terminal', { cwd, cols: term.cols, rows: term.rows, output });
+      t.id = await invoke('open_terminal', { cwd, cols: term.cols, rows: term.rows, shellKind: localStorage.getItem('shell'), output });
     } catch (error) { close(t); throw error; }
     if (!all.includes(t)) return invoke('close_terminal', { id: t.id });
     fit.fit();
@@ -182,10 +200,12 @@ export function terminals({ panel, folder, guard, addToChat, visible, openUrl })
   function close(t) {
     if (!all.includes(t)) return;
     if (t.id !== null && !t.ended) invoke('close_terminal', { id: t.id });
+    const other = pairs.find((p) => p.includes(t))?.find((x) => x !== t);
+    pairs = pairs.filter((p) => !p.includes(t));
     all = all.filter((x) => x !== t);
     t.term.dispose();
     t.node.remove();
-    if (active.get(t.key) === t) active.set(t.key, all.findLast((x) => x.key === t.key));
+    if (active.get(t.key) === t) active.set(t.key, other ?? all.findLast((x) => x.key === t.key));
     if (t.key === key() && !here().length) toggle(false);
     draw();
   }
@@ -205,7 +225,8 @@ export function terminals({ panel, folder, guard, addToChat, visible, openUrl })
     tabs.replaceChildren(...mine.map((t, i) => el('div', { className: `tab ${t === shown ? 'on' : ''}` }, ...(last(t) ? [el('i', { className: `mark ${t.running ? 'busy' : last(t).code ? 'bad' : ''}` })] : []),
       el('button', { role: 'tab', ariaSelected: String(t === shown), title: last(t)?.text ?? '', textContent: last(t)?.text.split('\n')[0].slice(0, 60) ?? (mine.length > 1 ? `Terminal ${i + 1}` : 'Terminal'), onclick: () => { active.set(t.key, t); draw(); t.term.focus(); } }),
       el('button', { className: 'x', title: 'Close terminal', ariaLabel: 'Close terminal', onclick: () => close(t) }, icon('close')))));
-    for (const t of all) t.node.hidden = t !== shown;
+    const pair = seen();
+    for (const t of all) { t.node.hidden = !pair.includes(t); t.node.classList.toggle('left', pair.length > 1 && t === pair[0]); t.node.classList.toggle('right', pair.length > 1 && t === pair[1]); t.node.classList.toggle('in-use', pair.length > 1 && t === shown); }
     resize();
   }
 
@@ -213,7 +234,7 @@ export function terminals({ panel, folder, guard, addToChat, visible, openUrl })
   function resize() {
     if (planned) return;
     planned = true;
-    requestAnimationFrame(() => { planned = false; const t = now(); if (t && !panel.hidden && t.node.clientHeight > 20) t.fit.fit(); });
+    requestAnimationFrame(() => { planned = false; if (!panel.hidden) for (const t of seen()) if (t.node.clientHeight > 20) t.fit.fit(); });
   }
   new ResizeObserver(resize).observe(body);
   const recolor = () => { for (const t of all) t.term.options.theme = theme(); };

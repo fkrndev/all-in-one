@@ -907,6 +907,7 @@ const planner = schedule({
   ask: (s, text) => bell.needsUser(s, text, s.title), answered: (s) => { if (!s.asks.size) bell.answered(s); }, folders: () => [...new Set([folder(), ...store.get('recent', [])].filter(Boolean))], pick: () => invoke('pick_folder'),
   models: (agent) => (store.get('offers', {})[agent.id]?.model ?? []).map(([value, name]) => { const free = agent === agents.devin ? prices.get(value)?.free : undefined; return [value, free === undefined ? name : `${name} · ${free ? 'Free' : agent.paidBadge}`]; }),
   modes: (agent) => { const known = store.get('offers', {})[agent.id]?.mode ?? []; return known.length ? known : [[agent.startMode, 'Default']]; },
+  newest: (task) => invoke('newest_items', { cwd: task.cwd, kind: task.repeat }),
   failed: (task, error) => bell.needsUser({ id: 'scheduled' }, `“${task.name}” could not start`, error),
   opened: (id) => Boolean(owner(id)), open: (id) => select(owner(id)),
   async start(task) {
@@ -919,7 +920,7 @@ const planner = schedule({
       if (/^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue)) throw 'Scheduled tasks do not run with permissions bypassed.';
     } catch (error) { await remove(s).catch(() => {}); throw error; }
     Object.assign(s, { title: `${task.name} · ${when(Date.now(), 0)}`, named: true });
-    const turn = deliver(s, { text: task.prompt, blocks: [{ type: 'text', text: task.prompt }] });
+    const turn = deliver(s, { text: task.prompt, blocks: [{ type: 'text', text: task.prompt }] }).then((end) => stepOn(s, task, end));
     return { session: s.id, done: turn.then(({ reason, failed }) => {
       // Devin only stores a session once it has a message. A title that could not be saved does not fail the task.
       if (!s.link) invoke('rename_session', { session: s.id, title: s.title }).catch(() => {});
@@ -927,6 +928,25 @@ const planner = schedule({
     }) };
   },
 });
+/** The further steps of a scheduled task, as long as each one ends well. */
+async function stepOn(s, task, end) {
+  const steps = task.steps ?? [], good = () => !end.failed && !['cancelled', 'refusal'].includes(end.reason);
+  for (const [i, step] of steps.entries()) {
+    if (!good()) break;
+    if (step.wait) {
+      const words = step.text.replace(/\s+/g, ' ').slice(0, 120);
+      bell.needsUser(s, `“${task.name}” waits for you`, `Next step: ${words}`);
+      // The session may be deleted while it waits.
+      const yes = await new Promise((r) => { const gone = setInterval(() => { if (!sessions.has(s.id)) { clearInterval(gone); r(false); } }, 4000); talk.offer(s, `Step ${i + 2} of ${steps.length + 1}: ${words}`, 'Continue', () => { clearInterval(gone); r(true); }); });
+      if (!yes) return { reason: 'cancelled', failed: null };
+    }
+    // What the user or the agent started in between comes first.
+    while (sessions.has(s.id) && (s.busy || s.queue.length)) await new Promise((r) => setTimeout(r, 500));
+    if (!sessions.has(s.id)) return { reason: 'cancelled', failed: null };
+    end = await deliver(s, { text: step.text, blocks: [{ type: 'text', text: step.text }] });
+  }
+  return end;
+}
 /** The session that holds this agent ID, even when its agent has changed since. */
 const owner = (id) => sessions.get(id) ?? [...sessions.values()].find((s) => Object.values(s.link?.parts ?? {}).includes(id));
 function openScheduled() { scroll.replaceChildren(planner.node); planner.show(); scroll.scrollTop = 0; }

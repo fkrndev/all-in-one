@@ -187,6 +187,20 @@ pub async fn pr_view(cwd: PathBuf, number: Option<u64>) -> Result<Value, String>
     }
 }
 
+/// The latest issues or pull requests of the project on GitHub: `{ number, title, url, author, at, trusted }`, the oldest first.
+#[tauri::command]
+pub async fn newest_items(cwd: PathBuf, kind: String) -> Result<Vec<Value>, String> {
+    let text = tool("gh", &cwd, &["api", "repos/{owner}/{repo}/issues?state=open&sort=created&direction=desc&per_page=30"], None, 40).await?;
+    let all: Vec<Value> = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    // GitHub lists pull requests among the issues.
+    let mut found: Vec<_> = all.iter().filter(|x| x["pull_request"].is_object() == (kind == "pull")).map(|x| {
+        let trusted = matches!(x["author_association"].as_str(), Some("OWNER" | "MEMBER" | "COLLABORATOR"));
+        json!({ "number": x["number"], "title": x["title"], "url": x["html_url"], "author": x["user"]["login"], "at": x["created_at"], "trusted": trusted })
+    }).collect();
+    found.reverse();
+    Ok(found)
+}
+
 fn summary(mut pr: Value) -> Value {
     let checks: Vec<_> = pr["statusCheckRollup"].take().as_array().into_iter().flatten().map(|check| {
         // Two shapes: GitHub Actions results, and statuses from other services.
