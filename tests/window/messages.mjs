@@ -34,6 +34,6 @@ await h.run(async () => {
   await right(`document.querySelector('[data-chapter="The reason"]')`); await until('its menu', `!!${menu}`); await h.item('Unpin chapter'); await until('unpinned', `${pinned}.split('|').length === 1 && !/The reason/.test(${pinned})`);
 
   await js(`document.querySelector('#scroll .foot [title^="Ask about this"]').click()`); await until('the side chat knows the answer', `${tab} === 'Side chat' && /Message from Claude/.test(document.querySelector('.side-about').innerText)`); await js(`document.querySelector('#side .side-form textarea').value = 'what is this?'; document.querySelector('#side .side-form').requestSubmit()`); await until('asked with the quote', `/what is this\\?/.test(document.querySelector('#side .side-log').innerText) && !!document.querySelector('#side .side-log blockquote') && document.querySelector('.side-about').hidden`); await h.shot('side-about'); await click('#toggle-side');
-  await right(`${answers}.at(-1)`); await until('menu for forking', `/Fork from here/.test(${menu})`); await h.item('Fork from here'); await until('a new session', `/\\(2\\)$/.test(${id('title')}.textContent)`, 10000);
+  await right(`${answers}.at(-1)`); await until('menu for forking', `/Fork from here/.test(${menu})`); await h.item('Fork from here'); await until('a new session', `/\\(fork\\)$/.test(${id('title')}.textContent)`, 10000);
   await js(`['panel', 'chapters', 'agent'].forEach((k) => localStorage.removeItem(k))`);
 });

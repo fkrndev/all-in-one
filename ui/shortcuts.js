@@ -18,6 +18,7 @@ export function shortcuts(list) {
     // Inside the terminal, other keys belong to its program, including Esc and Ctrl+D.
     if (!found || (e.target.closest?.('.screens') && !found.anywhere) || (e.repeat && !found.repeats)) return;
     if (doc.querySelector('dialog[open]') && !found.anywhere) return;
+    if (found.when && !found.when(e)) return;
     e.preventDefault();
     found.run(e);
   });

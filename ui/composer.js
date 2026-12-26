@@ -2,6 +2,7 @@
 import { el, markdown } from './render.js';
 import { trigger, rank, mention, mentions, fileUri } from './match.js';
 import { inward } from './place.js';
+import { keysIn } from './keys.js';
 
 const { invoke } = window.__TAURI__.core;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
@@ -19,7 +20,7 @@ export function nextItem(line) {
   return m[5].trim() ? { add: `\n${m[1]}${m[2] ? `${Number(m[2]) + 1}${m[3]}` : m[4]} ` } : { drop: line.length };
 }
 
-export function composer({ input, menu, chips, shown: view, look, folder, folders, commands, changed, submit, failed }) {
+export function composer({ input, menu, chips, shown: view, look, folder, folders, commands, changed, submit, failed, secure = async () => null }) {
   let attachments = [], files = [], shown = [], at = 0, active = null, turn = 0;
 
   // ---- Suggestions ----
@@ -134,8 +135,18 @@ export function composer({ input, menu, chips, shown: view, look, folder, folder
     changed();
   }
 
+  let plainly = false;
+  input.addEventListener('keydown', (e) => { plainly = e.ctrlKey && e.shiftKey && e.code === 'KeyV'; });
   input.addEventListener('paste', async (e) => {
     const text = e.clipboardData.getData('text/plain');
+    // Keys do not belong in a conversation. Ctrl+Shift+V pastes them as they are.
+    const found = plainly ? { keys: [] } : keysIn(text);
+    if (found.keys.length) {
+      e.preventDefault();
+      const [from, to] = [input.selectionStart, input.selectionEnd], put = await secure(found, text);
+      if (put) { input.setRangeText(put, from, to, 'end'); input.focus(); update(); }
+      return;
+    }
     // The browser inserts it first.
     if (text.includes('\n') && formatted(text)) setTimeout(() => { if (seen === null && formatted(input.value)) present(true); });
     const images = [...e.clipboardData.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
@@ -196,6 +207,9 @@ export function composer({ input, menu, chips, shown: view, look, folder, folder
         ],
       };
     },
+    /** What is written now, to put it aside. */
+    draft: () => ({ text: input.value, attachments: [...attachments] }),
+    restore(draft) { if (seen !== null) present(false); input.value = draft.text; attachments = [...draft.attachments]; drawChips(); hide(); update(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); },
     clear() { input.value = ''; attachments = []; drawChips(); hide(); update(); },
   };
 }

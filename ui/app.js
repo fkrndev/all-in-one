@@ -1,6 +1,6 @@
 import { el } from './render.js';
 import { icon } from './icons.js';
-import { menu, askText, confirmAction, clipboard, stage } from './ui.js';
+import { menu, askText, confirmAction, clipboard, dialog, stage } from './ui.js';
 import { sidebar, folderName, markOf } from './sidebar.js';
 import { split } from './split.js';
 import { KINDS, markIn, merge, past } from './past.js';
@@ -31,6 +31,8 @@ import { sharedNotes, TOOLS as NOTE_TOOLS } from './shared.js';
 import { workflows } from './workflow.js';
 import { language as speaker, TOOLS as LANGUAGE_TOOLS } from './language.js';
 import { queueView, showQueue } from './queue.js';
+import { openTurns, verdict, goOnText, stash, naps, awake as wokenOf } from './comeback.js';
+import { veiled } from './keys.js';
 import { updater } from './updates.js';
 import { shortcuts } from './shortcuts.js';
 import { page } from './pages.js';
@@ -113,11 +115,38 @@ const LOCAL = [
   { name: 'revert', description: 'Undo a message, its file changes and everything after it' }, { name: 'usage', description: 'Show context and token usage' },
   { name: 'code-review', description: 'Have an agent look for problems in your changes' }, { name: 'add-dir', description: 'Let the agent work in another folder too' },
 ];
+/** Keys the user pasted: into the project's .env file, and only their names into the message. Null when they changed their mind. */
+async function keepKeys({ keys, rest }, whole) {
+  const home = folder();
+  if (!home) return whole;
+  const about = await invoke('env_about', { folder: home, file: '.env', names: keys.map((k) => k.name) }).catch(() => null);
+  if (!about) return whole;
+  const fields = keys.map((k) => el('input', { value: k.name, ariaLabel: `Name for ${veiled(k.value)}`, spellcheck: false, autocomplete: 'off' }));
+  const answer = await dialog((form, done) => {
+    const wrong = el('p', { className: 'bad', role: 'alert', hidden: true });
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const names = fields.map((f) => f.value.trim());
+      wrong.hidden = false;
+      if (names.some((n) => !/^[A-Za-z_]\w*$/.test(n)) || new Set(names).size < names.length) { wrong.textContent = 'Give every key a name of its own, with letters, digits and _.'; return; }
+      try {
+        await invoke('env_save', { folder: home, file: '.env', values: Object.fromEntries(names.map((n, i) => [n, keys[i].value])), ignore: !about.ignored && !about.tracked });
+        done([rest, `${names.map((n) => `\`${n}\``).join(', ')} ${names.length === 1 ? 'is' : 'are'} set in \`.env\`.`].filter(Boolean).join('\n\n'));
+      } catch (error) { wrong.textContent = String(error); }
+    };
+    form.append(el('strong', { textContent: keys.length === 1 ? 'Keep this key out of the chat?' : `Keep these ${keys.length} keys out of the chat?` }),
+      el('p', { textContent: `${keys.length === 1 ? 'It goes' : 'They go'} into the .env file of ${folderName(home)}. The agent only gets to know the ${keys.length === 1 ? 'name' : 'names'}.${about.tracked ? ' Careful: this .env file is part of the Git repository.' : ''}` }),
+      ...keys.map((k, i) => el('div', { className: 'pasted-key' }, fields[i], el('code', { textContent: veiled(k.value) }), ...(about.set.includes(k.name) ? [el('small', { textContent: 'replaces the old one' })] : []))), wrong,
+      el('div', { className: 'buttons' }, el('button', { type: 'button', textContent: 'Cancel', onclick: () => done(null) }), el('button', { type: 'button', textContent: 'Paste into the chat', onclick: () => done(whole) }), el('button', { type: 'submit', className: 'primary', textContent: 'Save to .env' })));
+  });
+  return answer;
+}
 const box = composer({
   input, menu: $('menu'), chips: $('chips'), shown: $('shown-text'), look: $('look'), submit,
   folder: () => current?.cwd, folders: () => current?.folders ?? [], commands: () => { const mine = LOCAL; return [...mine, ...(commands.get(current?.id) ?? []).filter((c) => !mine.some((x) => x.name === c.name))]; },
-  changed: refreshSend, failed: (message) => guard(() => { throw message; }),
+  changed: refreshSend, failed: (message) => guard(() => { throw message; }), secure: keepKeys,
 });
+const aside = stash({ store, box, button: $('stashed'), failed: (message) => guard(() => { throw message; }) });
 const mic = dictation({
   button: $('dictate'), box: $('box'), canvas: $('wave'), input, updated: () => box.update(), language, failed: (message) => guard(() => { throw message; }, () => mic.toggle()), blocked: openMicrophone,
   async agreed() {
@@ -127,7 +156,7 @@ const mic = dictation({
     return Boolean(yes);
   },
 });
-const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, beside: (s) => openBeside(s), create: startIn, actions: (s) => actions(s), marked: (name) => new Set(store.get(name, [])),
+const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, beside: (s) => openBeside(s), create: startIn, actions: (s) => actions(s), marked: (name) => new Set(store.get(name, [])), naps: () => store.get('snoozed', {}),
   background: (s) => behind(s),
   openTasks: (s) => guard(async () => { await select(s); taskPage.select(null); dock.open('tasks'); }),
 });
@@ -920,7 +949,7 @@ function openSettings() {
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), updates,
     theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), backdrop: () => picture.page(), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
     shares, setShares: (on) => { store.set('shared-notes', on); invoke('notes_for_agents', { on }); refresh(); },
-    operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, pause: { on: () => store.get('auto-pause', false), limit: () => store.get('auto-limit', 10), who: () => store.get('auto-pause-for', 'both'), set: (name, value) => store.set({ on: 'auto-pause', limit: 'auto-limit', who: 'auto-pause-for' }[name], value) }, resumes, setResumes: (on) => store.set('resume', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
+    operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, pause: { on: () => store.get('auto-pause', false), limit: () => store.get('auto-limit', 10), who: () => store.get('auto-pause-for', 'both'), set: (name, value) => store.set({ on: 'auto-pause', limit: 'auto-limit', who: 'auto-pause-for' }[name], value) }, resumes, setResumes: (on) => store.set('resume', on), continues, setContinues: (on) => store.set('continue-after', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
   }));
   scroll.scrollTop = 0;
 }
@@ -930,6 +959,56 @@ const marked = (name, s) => store.get(name, []).includes(markOf(s));
 function setMark(name, s, on) {
   const rest = store.get(name, []).filter((id) => id !== markOf(s));
   store.set(name, on ? [...rest, markOf(s)] : rest);
+}
+/** Out of the sidebar until `until`; `undefined` wakes it. It wakes early when it needs the user. */
+function snooze(s, until) {
+  const { [markOf(s)]: _, ...rest } = store.get('snoozed', {});
+  store.set('snoozed', until === undefined ? rest : { ...rest, [markOf(s)]: until });
+  refresh();
+  if (until !== undefined && s === current) startIn(s.home);
+}
+function wakeUp() {
+  const kept = store.get('snoozed', {});
+  if (!Object.keys(kept).length) return;
+  const by = new Map([...sessions.values()].map((s) => [markOf(s), s])), { over, rest } = wokenOf(kept, (mark) => { const s = by.get(mark); return Boolean(s && (s.asks.size || s.unread)); });
+  if (!over.length) return;
+  store.set('snoozed', rest);
+  for (const mark of over) { const s = by.get(mark); if (s && !s.unread && !s.asks.size) { s.unread = true; bell.finished?.(s, `${s.title || 'A session'} is back`, 'You snoozed it until now.'); } }
+  refresh();
+}
+setInterval(wakeUp, 20_000);
+
+// ---- Going on after a restart ----
+
+const continues = () => store.get('continue-after', true);
+let turnsKept = null, turnsTaken = false;
+/** Notes which turns run, so that they can go on when the app closes in the middle of them. */
+function keepTurns() {
+  if (!turnsTaken) return;
+  const now = JSON.stringify(openTurns([...sessions.values()], markOf));
+  if (now !== turnsKept) localStorage.setItem('open-turns', turnsKept = now);
+}
+setInterval(() => { if (turnsTaken) store.set('alive', Date.now()); }, 30_000);
+async function takeTurns() {
+  const list = store.get('open-turns', []), closedFor = Date.now() - store.get('alive', Date.now()), by = new Map([...sessions.values()].map((s) => [markOf(s), s]));
+  // Until each is taken up again, it stays in the list: the app may close once more.
+  const left = new Set(list.map((x) => x.mark));
+  for (const turn of list) {
+    const s = by.get(turn.mark), what = verdict(turn, closedFor);
+    left.delete(turn.mark);
+    if (!s || marked('archived', s)) continue;
+    try {
+      await prepare(s);
+      s.queue.push(...turn.queue.map((text) => ({ text, blocks: [{ type: 'text', text }] })));
+      const text = goOnText(), go = () => { s.comebacks = turn.chain + 1; deliver(s, { text, auto: true, blocks: [{ type: 'text', text }] }); };
+      if (what === 'go' && continues()) go();
+      else if (turn.busy) { s.unread = s !== current; talk.offer(s, `The app was closed while ${agentOf(s).name} was ${turn.asks ? 'waiting for your answer' : 'working'}.`, 'Continue', go); }
+    } catch (error) { bell.needsUser(s, `${s.title || 'A session'} could not continue`, String(error)); }
+    store.set('open-turns', [...list.filter((x) => left.has(x.mark)), ...openTurns([...sessions.values()], markOf)]);
+    refresh();
+  }
+  turnsTaken = true;
+  refresh();
 }
 function archive(s, on) {
   guard(async () => {
@@ -947,6 +1026,7 @@ function actions(s) {
   return [
     ...(s === second ? [{ label: 'Close side by side', run: closeBeside }] : s === current || s.empty ? [] : [{ label: 'Open side by side', key: 'Ctrl+click', run: () => openBeside(s) }]),
     { label: pin ? 'Unpin' : 'Pin', run: () => { setMark('pinned', s, !pin); refresh(); } },
+    ...(s.empty ? [] : [markOf(s) in store.get('snoozed', {}) ? { label: 'Wake up', run: () => snooze(s, undefined) } : { label: 'Snooze', sub: () => naps().map(([label, until]) => ({ label, run: () => snooze(s, until) })) }]),
     // The original belongs to Claude Desktop or the terminal, so deleting it has a warning of its own.
     ...(s.outside ? [] : [{ label: 'Rename', run: () => rename(s) }]),
     ...(s.outside || s.empty || s.link ? [] : [{ label: 'Duplicate', hint: 'Continue in a copy of this conversation. This one stays as it is', run: () => guard(async () => { await prepare(s); for (let i = 0; i < 30 && !s.steps.length; i++) await new Promise((r) => setTimeout(r, 100)); await fork(s, s.steps.at(-1)?.stepId); }) }]),
@@ -1127,6 +1207,7 @@ function refresh() {
 const queueRows = queueView({ textOf: (message) => unrelay(message.text)?.text ?? (message.text || 'Attachment'), nameOf: (s) => agentOf(s).name, send: (s, message) => guard(async () => { if (await whenReady(s, message)) deliver(s, message); refresh(); }), replace: (s, message) => guard(() => replaceWork(s, message)), refresh });
 function draw() {
   const s = current;
+  keepTurns();
   drawProgress(s);
   // A session both agents worked on belongs to neither.
   for (const x of [s, second]) if (x?.log) x.log.dataset.agent = x.link ? 'both' : agentOf(x).id;
@@ -1664,7 +1745,7 @@ function sendNext(s) {
 
 async function deliver(s, message) {
   s.running++;
-  if (!message.auto) s.cuts = 0;
+  if (!message.auto) { s.cuts = 0; s.comebacks = 0; }
   if (message.auto) s.autoTurns++;
   else { goOn(s); s.hops = message.hops ?? 0; }
   if (s.empty) { s.empty = false; unused.remove(s.id); s.title ||= (message.text || 'Attachment').slice(0, 80); trail.list.splice(++trail.at, Infinity, s.id); }
@@ -2389,6 +2470,7 @@ const keysOf = shortcuts([
   { group: 'Messages', keys: ['Enter'], label: 'Send, also while the agent is working' }, { group: 'Messages', keys: ['Ctrl+Enter'], label: 'Queue until the agent is done' }, { group: 'Messages', keys: ['Shift+Enter'], label: 'New line' },
   { group: 'Messages', keys: ['Escape'], label: 'Stop the agent' },
   { group: 'Messages', keys: ['Ctrl+M'], label: 'Dictate', run: () => mic.toggle() },
+  { group: 'Messages', keys: ['Ctrl+S'], label: 'Put the draft aside, or bring it back', when: () => $('composer').contains(document.activeElement), run: () => aside.toggle() },
   { group: 'Messages', keys: ['Ctrl+;'], label: 'Side chat', run: () => showTab('side') },
   { group: 'Messages', keys: ['Ctrl+Shift+M'], label: 'Permission mode', run: () => $('mode').querySelector('button')?.click() },
   { group: 'Messages', keys: ['Ctrl+Shift+I'], label: 'Model', run: () => $('options').querySelector('.model')?.click() },
@@ -2445,7 +2527,7 @@ panel(store.get('panel', 'environment'));
 env.loadConnectors().then(() => env.draw(current));
 Object.values(agents).forEach(readVersion);
 invoke('devin_info', { kind: 'models' }).then((text) => { prices = parseModels(text); refresh(); }).catch(() => {});
-guard(loadList).then(() => { if (listed) wake.restore((mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark); if (s) s.auto = true; return s; }); const back = store.get('come-back', null), s = back && [...sessions.values()].find((x) => markOf(x) === back); if (back) store.set('come-back', null); if (s) return select(s); }).then(refresh).then(loadOutside).finally(planner.begin);
+guard(loadList).then(() => { if (listed) wake.restore((mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark); if (s) s.auto = true; return s; }); const back = store.get('come-back', null), s = back && [...sessions.values()].find((x) => markOf(x) === back); if (back) store.set('come-back', null); if (s) return select(s); }).then(() => { if (listed) takeTurns(); }).then(refresh).then(loadOutside).finally(planner.begin);
 const first = (await invoke('initial_folder')) ?? folder();
 if (first) startIn(first);
 else { starting = null; show(null, 'Choose a project folder to start.'); }

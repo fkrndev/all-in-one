@@ -66,6 +66,7 @@ export const resume = (times, why = 'max_tokens') => `${AUTO} ${why === 'max_tok
 /** A short line for the conversation, from the same message. */
 export function describe(text) {
   if (text.startsWith(`${AUTO} ${UNPAUSED}`)) return 'Going on.';
+  if (text.startsWith(`${AUTO} The app was closed while you were working.`)) return 'The app was closed. Continuing where it stopped.';
   if (text.startsWith(`${AUTO} ${CHANGED}`)) return `${text.match(/^Page: https?:\/\/([^/\s]+)/m)?.[1] ?? 'The page'} changed. Continuing.`;
   if (text.startsWith(`${AUTO} ${MOVED}`)) return `${text.match(/^API: https?:\/\/([^/\s]+)/m)?.[1] ?? 'The API'} has a new answer. Continuing.`;
   if (text.startsWith(`${AUTO} New lines in a file you monitor.`)) return `New lines in ${text.match(/^File: (.*)$/m)?.[1] ?? 'a file'}. Continuing.`;

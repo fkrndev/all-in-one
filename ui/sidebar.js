@@ -10,7 +10,7 @@ import { carry } from './carry.js';
 const LIMIT = 10;
 export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
-const PINNED = '*pinned', ACTIVE = '*active', DAY = 86_400_000;
+const PINNED = '*pinned', ACTIVE = '*active', ASLEEP = '*asleep', DAY = 86_400_000;
 /** Pins and the archive belong to the conversation, even when its agent changes. */
 export const markOf = (s) => s.link?.id ?? s.id;
 
@@ -47,7 +47,7 @@ export function isActive(s, state, left = {}, now = Date.now()) {
   return Boolean(s.updatedAt) && now - Date.parse(s.updatedAt) < DAY && !(left[markOf(s)] >= s.updatedAt);
 }
 
-export function sidebar({ node, filter, select, beside, create, actions, marked, background = () => [], openTasks }) {
+export function sidebar({ node, filter, select, beside, create, actions, marked, background = () => [], openTasks, naps = () => ({}) }) {
   const opened = new Set(JSON.parse(localStorage.getItem('opened') ?? '[]')), full = new Set();
   let shown = '', only = localStorage.getItem('only') ?? 'all', last = '';
   let recent = localStorage.getItem('folders-by') === 'recent', archive = false;
@@ -132,9 +132,10 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
     const now = current && !current.empty ? current.id : '';
     if (now && now !== last && only !== 'all' && !agentsOf(current).some((a) => a.id === only)) { only = 'all'; localStorage.setItem('only', only); }
     last = now;
-    const pinned = marked('pinned'), archived = marked('archived'), groups = new Map(), top = { key: PINNED, cwd: 'Pinned', list: [] }, active = { key: ACTIVE, cwd: 'Active', list: [] }, everyone = new Map();
+    const pinned = marked('pinned'), archived = marked('archived'), asleep = naps(), sleeping = { key: ASLEEP, cwd: 'Snoozed', list: [] }, groups = new Map(), top = { key: PINNED, cwd: 'Pinned', list: [] }, active = { key: ACTIVE, cwd: 'Active', list: [] }, everyone = new Map();
     for (const s of sessions) {
       if (s.empty || archived.has(markOf(s)) !== archive) continue;
+      if (!archive && markOf(s) in asleep) { if (only === 'all' || agentsOf(s).some((a) => a.id === only)) sleeping.list.push(s); continue; }
       const home = !archive && pinned.has(markOf(s)) ? PINNED : s.home.toLowerCase();
       everyone.set(home, [...(everyone.get(home) ?? []), s]);
       if ((only !== 'all' && !agentsOf(s).some((a) => a.id === only))) continue;
@@ -147,12 +148,13 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
       groups.get(key).list.push(s);
     }
     const newest = (a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''), byName = (a, b) => folderName(a.cwd).localeCompare(folderName(b.cwd), undefined, { sensitivity: 'base' });
-    for (const g of [top, active, ...groups.values()]) g.list.sort(newest);
+    for (const g of [top, active, sleeping, ...groups.values()]) g.list.sort(newest);
     everyone.set(ACTIVE, [...active.list]);
     const sorted = [...groups.values()].sort((a, b) => (recent && newest(a.list[0], b.list[0])) || byName(a, b));
-    for (const g of [top, active, ...sorted]) { g.list = arranged(g.list, orders[g.key]); g.all = arranged((everyone.get(g.key) ?? []).sort(newest), orders[g.key]).map(markOf); g.whole = g.list; g.tree = new Map(nested(g.list, parents, folded, current).map((x) => [x.s, x])); g.list = [...g.tree.keys()]; }
+    for (const g of [top, active, sleeping, ...sorted]) { g.list = arranged(g.list, orders[g.key]); g.all = arranged((everyone.get(g.key) ?? []).sort(newest), orders[g.key]).map(markOf); g.whole = g.list; g.tree = new Map(nested(g.list, parents, folded, current).map((x) => [x.s, x])); g.list = [...g.tree.keys()]; }
     if (active.list.length) sorted.unshift(active);
     if (top.list.length) sorted.unshift(top);
+    if (sleeping.list.length) sorted.push(sleeping);
     // Only drawn again when its content changes, so an open menu does not lose what it is attached to.
     const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch, s.outside, background(s), g.tree.get(s).depth, g.tree.get(s).folded, g.tree.get(s).kids.map((k) => [state(k), background(k)])])]), current?.id, second?.id, only, recent, archive, held && [held.key, markOf(held.s)], Object.keys(orders).length > 0]);
     const redraw = redrawn = () => draw(sessions, current, second);
@@ -166,9 +168,9 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
       const pins = g === top, lively = g === active, open = pins || archive || opened.has(g.key) !== lively, rows = open ? (pins || full.has(g.key) ? g.list : g.list.slice(0, LIMIT)) : [];
       const worst = ['asks', 'busy', 'unread'].find((k) => g.whole.some((s) => state(s) === k));
       const head = pins ? el('div', { className: 'group' }, el('span', { className: 'name', title: 'Pinned', textContent: 'Pinned' })) : el('div', { className: 'group', ariaBusy: String(!open && worst === 'busy') },
-        el('button', { className: 'name', title: lively ? 'Working, waiting for you, or used in the last 24 hours. They are in their folders too' : g.cwd, ariaExpanded: String(open), onclick: () => { toggle(g.key); redraw(); } }, el('span', { textContent: folderName(g.cwd) }), ...(placeOf(g.cwd) ? [el('small', { className: 'place', textContent: placeOf(g.cwd).name })] : []), icon(open ? 'down' : 'right')),
+        el('button', { className: 'name', title: lively ? 'Working, waiting for you, or used in the last 24 hours. They are in their folders too' : g === sleeping ? 'Out of sight until their time comes, or until they need you' : g.cwd, ariaExpanded: String(open), onclick: () => { toggle(g.key); redraw(); } }, el('span', { textContent: folderName(g.cwd) }), ...(placeOf(g.cwd) ? [el('small', { className: 'place', textContent: placeOf(g.cwd).name })] : []), icon(open ? 'down' : 'right')),
         ...(open ? [] : [...behind(g.whole, () => { toggle(g.key); redraw(); }), ...dot(worst)]),
-        ...(lively ? [] : [el('button', { className: 'act', title: `New session in ${folderName(g.cwd)}`, ariaLabel: 'New session here', onclick: () => create(g.cwd) }, icon('plus'))]), ...orbit(!open && worst === 'busy'));
+        ...(lively || g === sleeping ? [] : [el('button', { className: 'act', title: `New session in ${folderName(g.cwd)}`, ariaLabel: 'New session here', onclick: () => create(g.cwd) }, icon('plus'))]), ...orbit(!open && worst === 'busy'));
       const list = el('ul', {}, ...rows.map((s) => {
         const more = el('button', { className: 'act', title: 'More', ariaLabel: 'More' }, icon('more'));
         more.onclick = () => menu(more, [...(lively && !state(s) && !background(s).length ? [{ label: 'Remove from Active', hint: 'It stays in its folder, and comes back when you use it again', run: () => leave(s) }, '-'] : []), ...actions(s)]);

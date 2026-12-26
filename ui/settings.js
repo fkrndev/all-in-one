@@ -8,7 +8,7 @@ import { LOOKS } from './themes.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, same: false, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
+export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -117,6 +117,7 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
     el('h3', { textContent: 'General' }),
     item('Keep showing movement while an agent works', 'Only matters when animations are off in Windows. The light around working sessions and the waiting signs then still move, so you can see that something is happening.', toggle('Keep showing movement while an agent works', moves, setMoves)),
     pauseItem,
+    item('Continue after a restart', 'When the app closes while an agent works, for example because of an update, a crash or a power cut, the agent goes on as soon as the app is open again. Whoever was waiting for your answer waits for you.', toggle('Continue after a restart', continues, setContinues)),
     item('Continue answers that were cut off', 'When an answer hits the output limit, the agent is told to go on from there with shorter reasoning. ', toggle('Continue answers that were cut off', resumes, setResumes)),
     outsideItem,
     item('Suggest the next message', 'Claude guesses what you might ask next and shows it below its answer. Click it to put it in the message box. Applies to sessions you open from now on.', toggle('Suggest the next message', suggestions, setSuggestions)),
