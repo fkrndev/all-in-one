@@ -15,7 +15,7 @@ export function alarm({ setting, failed, present }) {
   const waiting = new Set();
 
   /** Plays one sound, replacing the one that is playing. The result is its length in seconds. */
-  async function sing(kind, id = setting(kind)) {
+  async function sing(kind, id = setting(setting('same') ? 'urgent' : kind)) {
     sound ??= new AudioContext();
     playing?.stop();
     playing = null;

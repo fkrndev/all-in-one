@@ -131,6 +131,7 @@ async function answer(text) {
     }
     result(id, [{ type: 'text', text: '[Subagent hand-back] internal note\n  **2 files** found.' }], { status: 'completed', content: [{ type: 'text', text: '**2 files** found.' }] });
   }
+  if (text.includes('STEPS')) await use('mcp__app__set_steps', { intro: 'I fix the kiwi.', steps: [{ text: 'Read it', status: 'completed' }, { text: 'Write it', status: 'in_progress' }, { text: 'Test it', status: 'pending' }] });
   if (text.includes('BACKGROUND')) {
     await use('Bash', { command: 'npm run build', run_in_background: true }, { done: (_, id) => {
       setTimeout(async () => {

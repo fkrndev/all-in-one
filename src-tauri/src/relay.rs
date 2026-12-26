@@ -1,7 +1,7 @@
 //! Built-in MCP servers: agents run this very program with `--mcp`, and it passes every tool request
 //! on to the app. The interface does the work, because the sessions, the permissions and the browser are there.
 
-use crate::{agenda, computer, crossing, devserver, env_file, lsp, notebook, preview, team, wake};
+use crate::{agenda, computer, crossing, devserver, env_file, extras, lsp, notebook, preview, team, wake};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -116,6 +116,7 @@ fn tools(kind: &str) -> Value {
         wake::SERVER => wake::tools(),
         lsp::SERVER => lsp::tools(),
         env_file::SERVER => env_file::tools(),
+        extras::SERVER => extras::tools(),
         notebook::SERVER => notebook::tools(),
         _ => team::tools(kind),
     }
@@ -172,11 +173,14 @@ fn respond(kind: &str, message: &Value, ask: &dyn Fn(&Value, &Value) -> Result<V
                 wake::SERVER => wake::GUIDE.to_owned(),
                 lsp::SERVER => lsp::GUIDE.to_owned(),
                 env_file::SERVER => env_file::GUIDE.to_owned(),
+                extras::SERVER => extras::guide(std::env::var_os(extras::FOR).is_some()),
                 // Read again for every session, so that each one begins with what the others found out.
                 notebook::SERVER => notebook::guide(std::path::Path::new(&std::env::var_os("AIO_RELAY_NOTES").unwrap_or_default())),
                 _ => team::guide(kind),
             },
         }),
+        // Devin has a list of steps of its own.
+        "tools/list" if std::env::var_os(extras::FOR).is_some() => json!({ "tools": tools(kind).as_array().into_iter().flatten().filter(|t| t["name"] != "set_steps").collect::<Vec<_>>() }),
         "tools/list" => json!({ "tools": tools(kind) }),
         "tools/call" => ask(&params["name"], &params["arguments"]).unwrap_or_else(|e| failure(&e)),
         "ping" => json!({}),
@@ -192,7 +196,7 @@ mod tests {
     #[test]
     fn every_server_speaks_mcp() {
         let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("dead".to_owned()) };
-        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("wake", 9), ("language", 5), ("forms", 2), ("notes", 3), ("devin", 3), ("claude", 3)] {
+        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("wake", 9), ("language", 5), ("forms", 2), ("app", 4), ("notes", 3), ("devin", 3), ("claude", 3)] {
             let say = |message: Value| respond(kind, &message, &ask);
             let hello = say(json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
             assert_eq!((&hello["result"]["protocolVersion"], &hello["result"]["serverInfo"]["name"]), (&json!("2025-03-26"), &json!(kind)));

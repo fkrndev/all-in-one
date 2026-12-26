@@ -1,5 +1,5 @@
 // The message box: suggestions for `/` commands and `@` files, and attachments.
-import { el } from './render.js';
+import { el, markdown } from './render.js';
 import { trigger, rank, mention, mentions, fileUri } from './match.js';
 import { inward } from './place.js';
 
@@ -7,7 +7,19 @@ const { invoke } = window.__TAURI__.core;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const MAX_IMAGE = 10_000_000;
 
-export function composer({ input, menu, chips, folder, folders, commands, changed, submit, failed }) {
+/** Whether a text was written as Markdown: one clear sign, or a list of several points. */
+export function formatted(text) {
+  if (/^#{1,6}\s+\S|^```|^\|.+\|\s*$|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\n]+\)/m.test(text)) return true;
+  return (text.match(/^\s*(?:[-*]|\d+[.)])\s+\S/gm) ?? []).length > 1;
+}
+/** What Shift+Enter does at the end of a list item: `add` the next mark, or `drop` one that stayed empty. Null when it is no list. */
+export function nextItem(line) {
+  const m = line.match(/^(\s*)(?:(\d{1,4})([.)])|([-*]))\s(.*)$/);
+  if (!m) return null;
+  return m[5].trim() ? { add: `\n${m[1]}${m[2] ? `${Number(m[2]) + 1}${m[3]}` : m[4]} ` } : { drop: line.length };
+}
+
+export function composer({ input, menu, chips, shown: view, look, folder, folders, commands, changed, submit, failed }) {
   let attachments = [], files = [], shown = [], at = 0, active = null, turn = 0;
 
   // ---- Suggestions ----
@@ -71,7 +83,36 @@ export function composer({ input, menu, chips, folder, folders, commands, change
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !complete)) { e.preventDefault(); return choose(at); }
     }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); hide(); submit(e.ctrlKey); }
+    if (e.key === 'Enter' && e.shiftKey && input.selectionStart === input.selectionEnd) {
+      const from = input.value.lastIndexOf('\n', input.selectionStart - 1) + 1, next = nextItem(input.value.slice(from, input.selectionStart));
+      if (!next) return;
+      e.preventDefault();
+      // This way Ctrl+Z still works.
+      if (next.add) document.execCommand('insertText', false, next.add);
+      else { input.setSelectionRange(from, input.selectionStart); document.execCommand('delete'); }
+    }
   });
+
+  // ---- How it will look ----
+
+  let seen = null;
+  function present(on) {
+    seen = on ? input.value : null;
+    view.hidden = !on;
+    input.hidden = on;
+    look.ariaPressed = String(on);
+    look.title = look.ariaLabel = on ? 'Edit the text' : 'Show how it will look';
+    if (on) { view.replaceChildren(...markdown(input.value)); view.scrollTop = 0; view.focus(); } else { view.replaceChildren(); input.focus(); update(); }
+  }
+  look.onclick = () => present(seen === null);
+  // A click goes on editing, unless text was selected or a link was meant.
+  view.onclick = (e) => { if (!e.target.closest('a, button') && !String(view.ownerDocument.getSelection())) present(false); };
+  view.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && e.target === view) { e.preventDefault(); return submit(e.ctrlKey); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return present(false); }
+    // Typing goes on at the end.
+    if ((e.key.length === 1 || e.key === 'Backspace') && !e.ctrlKey && !e.altKey && !e.metaKey) { present(false); input.setSelectionRange(input.value.length, input.value.length); }
+  };
 
   // ---- Attachments ----
 
@@ -94,6 +135,9 @@ export function composer({ input, menu, chips, folder, folders, commands, change
   }
 
   input.addEventListener('paste', async (e) => {
+    const text = e.clipboardData.getData('text/plain');
+    // The browser inserts it first.
+    if (text.includes('\n') && formatted(text)) setTimeout(() => { if (seen === null && formatted(input.value)) present(true); });
     const images = [...e.clipboardData.files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
     if (!images.length) return;
     e.preventDefault();
@@ -107,6 +151,9 @@ export function composer({ input, menu, chips, folder, folders, commands, change
   });
 
   function update() {
+    // The text was changed from outside, for example sent or replaced by another session's draft.
+    if (seen !== null && input.value !== seen) { seen = null; view.hidden = true; input.hidden = false; view.replaceChildren(); look.ariaPressed = 'false'; }
+    look.hidden = !formatted(input.value);
     input.style.height = 'auto';
     input.style.height = `${input.scrollHeight + 2}px`;
     changed();
@@ -119,6 +166,7 @@ export function composer({ input, menu, chips, folder, folders, commands, change
     addImage(image) { attachments.push(image); drawChips(); changed(); },
     insert(text) {
       const before = input.value.slice(0, input.selectionStart);
+      if (seen !== null) present(false);
       input.setRangeText((before && !before.endsWith('\n') ? '\n' : '') + text, input.selectionStart, input.selectionEnd, 'end');
       input.focus();
       update();

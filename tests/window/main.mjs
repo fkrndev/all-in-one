@@ -18,7 +18,7 @@ await h.run(async () => {
   await js(`document.querySelector('.ask .primary').click()`); await type('follow'); await key('Enter');
   await until('the follow-up is answered', `${idle} && ${text}.includes('+ follow')`);
   await until('summary of the steps', `[...document.querySelectorAll('.group > summary')].some((x) => /ran a command/i.test(x.innerText))`); console.log('     ', await js(`[...document.querySelectorAll('.group > summary')].map((x) => x.innerText.replace(/\\n/g,' ')).join(' | ')`));
-  await until('task card done', `document.querySelectorAll('.plan .completed').length === 3`);
+  await until('task card done', `document.querySelectorAll('.log .plan .completed').length === 3`);
   await until('Outputs and the number of changes', `/app\\.js/.test(${id('environment')}.innerText) && /new\\.txt/.test(${id('environment')}.innerText) && /2 changed/.test(${id('environment')}.innerText)`); await shot('conversation');
   await h.click('#toggle-side'); await until('the Changes panel', `document.querySelectorAll('.change').length === 2`); await js(`document.querySelector('.change summary').click()`); await until('git diff', `document.querySelector('.change .add')?.textContent.includes('let a = 10;')`); await shot('changes'); await h.click('#toggle-environment');
   await type('SLOW one'); await key('Enter'); await until('is working', `${id('send')}.dataset.stops === 'true'`); const n = await js(users);

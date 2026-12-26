@@ -44,7 +44,7 @@ async fn fetch(archive: &Archive, draft: &Path, place: &Path) -> Result<(), Stri
     std::fs::rename(draft, place).map_err(|e| format!("The download could not be put in place: {e}"))
 }
 
-fn checksum(path: &Path) -> Result<String, String> {
+pub fn checksum(path: &Path) -> Result<String, String> {
     let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     let mut chunk = vec![0; 1 << 20];

@@ -1,14 +1,14 @@
 // The settings page.
 import { el } from './render.js';
 import { icon } from './icons.js';
-import { SOUNDS } from './sounds.js';
+import { OWN, SOUNDS, forget } from './sounds.js';
 import { LANGUAGES } from './dictation.js';
 import { agents } from './agents.js';
 import { LOOKS } from './themes.js';
 
-export const DEFAULTS = { sound: true, toast: true, repeat: true, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
+export const DEFAULTS = { sound: true, toast: true, repeat: true, same: false, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
+export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -23,6 +23,20 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
     return el('label', { className: 'tune' }, radio, el('span', { className: 'about' }, el('strong', { textContent: sound.name }), el('small', {}, `${sound.about} · `, el('a', { href: sound.page, title: 'Open on Pixabay', textContent: sound.by }))),
       el('button', { type: 'button', ariaLabel: `Play ${sound.name}`, onclick: (e) => { e.preventDefault(); preview(kind, sound.id); } }, icon('play'), 'Play'));
   }));
+  /** The user's own sounds, under the ones that come with the app. */
+  async function drawOwn() {
+    const all = await own.list().catch(() => []);
+    for (const [kind, box] of [['urgent', urgent], ['done', done]]) {
+      for (const old of box.querySelectorAll('.own')) old.remove();
+      box.append(...all.map((name) => {
+        const id = `${OWN}${name}`, radio = el('input', { type: 'radio', name: kind, value: id, checked: get(kind) === id });
+        radio.onchange = () => { set(kind, id); preview(kind, id); };
+        return el('label', { className: 'tune own' }, radio, el('span', { className: 'about' }, el('strong', { textContent: name.replace(/\.\w+$/, ''), title: name }), el('small', { textContent: 'Your own' })),
+          el('button', { type: 'button', ariaLabel: `Play ${name}`, onclick: (e) => { e.preventDefault(); preview(kind, id); } }, icon('play'), 'Play'),
+          el('button', { type: 'button', className: 'tool-button', title: 'Remove', ariaLabel: `Remove ${name}`, onclick: async (e) => { e.preventDefault(); if (!await own.remove(name)) return; forget(id); for (const k of ['urgent', 'done']) if (get(k) === id) { set(k, SOUNDS[k][0].id); (k === 'urgent' ? urgent : done).querySelector('input').checked = true; } drawOwn(); } }, icon('close')));
+      }), el('button', { type: 'button', className: 'own add-sound', onclick: async () => { const added = await own.add(); if (!added) return; set(kind, `${OWN}${added}`); await drawOwn(); preview(kind, `${OWN}${added}`); } }, icon('plus'), 'Use your own sound…'));
+    }
+  }
   const urgent = group('urgent', 'When an agent needs you · repeats'), done = group('done', 'When a task is finished · once');
   const volume = el('input', { type: 'range', min: 0.1, max: 1, step: 0.05, value: get('volume'), ariaLabel: 'Volume' });
   volume.onchange = () => { set('volume', Number(volume.value)); preview('done'); };
@@ -86,16 +100,19 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
     return row;
   });
 
-  function sync() { urgent.disabled = done.disabled = volume.disabled = !get('sound'); }
+  function sync() { urgent.disabled = done.disabled = volume.disabled = !get('sound'); done.hidden = get('same'); urgent.querySelector('legend').textContent = get('same') ? 'For both · repeats when an agent needs you, once when a task is finished' : 'When an agent needs you · repeats'; }
   sync();
+  drawOwn();
 
   return el('div', { className: 'page settings' }, el('h2', { textContent: 'Settings' }),
     el('h3', { textContent: 'Sound and notifications' }),
     option('Alarm sound', 'Rings when an agent needs you, and once when a task is finished.', 'sound'),
+    option('Same sound for both', 'One sound for when an agent needs you and when a task is finished.', 'same'),
     urgent, done,
     item('Volume', 'Your Windows volume applies on top of this.', volume),
     option('Keep ringing when it is urgent', `Permission, questions and errors ring until you open All in One Code, for up to 5 minutes.`, 'repeat'),
     option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session. They close by themselves, and are gone once you are back.', 'toast'),
+    el('h3', { textContent: 'This app' }), own.update(item),
     el('h3', { textContent: 'Agents' }), ...tools,
     el('h3', { textContent: 'General' }),
     item('Keep showing movement while an agent works', 'Only matters when animations are off in Windows. The light around working sessions and the waiting signs then still move, so you can see that something is happening.', toggle('Keep showing movement while an agent works', moves, setMoves)),

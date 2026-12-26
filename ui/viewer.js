@@ -57,7 +57,9 @@ async function shrink(address) {
  * simply has no picture.
  */
 export function thumbnails(load) {
-  const seen = new IntersectionObserver((entries) => { for (const x of entries) if (x.isIntersecting) { seen.unobserve(x.target); x.target.wake(); } }, { rootMargin: '300px' });
+  const due = new WeakMap(), seen = new IntersectionObserver((entries) => { for (const { isIntersecting, target } of entries) if (isIntersecting) { seen.unobserve(target); const list = due.get(target) ?? []; due.delete(target); for (const b of list) b.wake(); } }, { rootMargin: '300px' });
+  /** Loads the picture once `anchor` is in view. Looking again makes the observer report one that already is. */
+  function wait(anchor, b) { due.set(anchor, [...(due.get(anchor) ?? []), b]); seen.unobserve(anchor); seen.observe(anchor); }
   function one({ image, path, name }, all) {
     const address = async () => addressOf(image ?? await load(path)), img = el('img', { alt: name || 'Picture' }), b = el('button', { type: 'button', className: 'thumb', title: name ? `Show ${name}` : 'Show the picture', ariaLabel: name ? `Show ${name}` : 'Show the picture', hidden: true }, img);
     b.picture = { address, name };
@@ -66,14 +68,13 @@ export function thumbnails(load) {
     b.wake = async () => { try { img.src = await shrink(await address()); b.hidden = false; b.onready?.(); } catch { b.remove(); } };
     return b;
   }
-  /** Fills `node` with the pictures of a step; nothing is loaded again while they stay the same. */
-  return function show(node, list, changed) {
+  /** Fills `node` with the pictures of a step; nothing is loaded again while they stay the same. `anchor` is what the user sees of it: steps are inside a row that is usually closed. */
+  return function show(node, list, changed, anchor) {
     const key = list.map((x) => x.path ?? `${x.image.data.length} ${x.image.data.slice(-40)}`).join('|');
     if (node.key === key) return;
     node.key = key;
     const made = list.map((x) => one(x, () => [...node.querySelectorAll('.thumb')]));
     node.replaceChildren(...made);
-    // Something hidden is never in view, so a mark that takes no room stands in for the picture.
-    for (const b of made) { const mark = el('i', { className: 'thumb-mark' }); b.before(mark); b.onready = () => { mark.remove(); changed?.(); }; mark.wake = b.wake; seen.observe(mark); }
+    for (const b of made) { b.onready = changed; wait(anchor, b); }
   };
 }

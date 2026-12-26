@@ -20,15 +20,20 @@ export const SOUNDS = {
   ],
 };
 
+/** Own sounds are named `own:` and their file. A whole song is cut: `done` should not go on for minutes. */
+export const OWN = 'own:';
+const LONGEST = { urgent: 30, done: 15 };
 const loaded = new Map();
+export const forget = (id) => loaded.delete(id);
 function load(context, id) {
+  if (id.startsWith(OWN) && !loaded.has(id)) loaded.set(id, window.__TAURI__.core.invoke('read_sound', { name: id.slice(OWN.length) }).then((data) => context.decodeAudioData(data)).catch(() => null));
   if (!loaded.has(id)) loaded.set(id, fetch(`sounds/${id}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))).then((data) => context.decodeAudioData(data)).catch(() => null));
   return loaded.get(id);
 }
 
 /** Plays one sound. The result: its length in seconds, and `stop` to fade it out early. */
 export async function play(context, kind, id, loudness = 1) {
-  const buffer = await load(context, (SOUNDS[kind].find((s) => s.id === id) ?? SOUNDS[kind][0]).id);
+  const buffer = await load(context, id.startsWith(OWN) || Object.values(SOUNDS).flat().some((s) => s.id === id) ? id : SOUNDS[kind][0].id);
   const volume = context.createGain(), start = context.currentTime + 0.03;
   volume.gain.value = loudness;
   volume.connect(context.destination);
@@ -37,8 +42,9 @@ export async function play(context, kind, id, loudness = 1) {
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(volume);
+    length = Math.min(buffer.duration, LONGEST[kind]);
     source.start(start);
-    length = buffer.duration;
+    if (buffer.duration > length) { volume.gain.setTargetAtTime(0, start + length - 1, 0.3); source.stop(start + length + 0.5); }
   } else length = tune(context, volume, kind, start);
   return {
     length,

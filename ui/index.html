@@ -19,6 +19,7 @@
     <nav>
       <button id="new" data-icon="plus" title="Ctrl+N">New</button>
       <button id="search" data-icon="search" title="Ctrl+K">Search</button>
+      <button id="board" data-icon="stack" title="All sessions at a glance">Board</button>
       <button id="projects" data-icon="folder">Projects</button>
       <button id="skills" data-icon="skill">Skills</button>
       <button id="connectors" data-icon="plug">Connectors</button>
@@ -57,13 +58,16 @@
         <form id="composer">
           <ul id="menu" role="listbox" aria-label="Suggestions" hidden></ul>
           <div id="waking" role="status" hidden><i></i><span></span><small></small></div>
+          <details id="progress" hidden><summary></summary><ul class="plan"></ul></details>
           <div id="queue" hidden></div>
           <div id="box">
             <div id="chips" hidden></div>
             <div class="line">
               <button id="attach" type="button" class="tool-button" data-icon="plus" title="Add" disabled></button>
               <textarea id="input" rows="1" aria-label="Message" disabled></textarea>
+              <div id="shown-text" tabindex="0" role="textbox" aria-label="Message, shown as it will look" hidden></div>
               <canvas id="wave" aria-hidden="true"></canvas>
+              <button id="look" type="button" class="tool-button" data-icon="eye" title="Show how it will look" hidden></button>
               <button id="dictate" type="button" class="tool-button" data-icon="mic" title="Dictate (Ctrl+M)" disabled></button>
               <button id="send" title="Send" disabled></button>
             </div>

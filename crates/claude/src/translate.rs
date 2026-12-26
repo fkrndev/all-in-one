@@ -221,6 +221,12 @@ impl Translator {
                 }
             }
             "TaskList" | "TaskGet" => {}
+            // The app's own tool, for versions of Claude Code without a task list.
+            "mcp__app__set_steps" => {
+                self.todos = input["steps"].as_array()?.iter().map(|t| (String::new(), entry(&t["text"], &t["status"]))).collect();
+                let entries: Vec<_> = self.todos.iter().map(|(_, entry)| entry.clone()).collect();
+                return Some(json!({ "sessionUpdate": "plan", "entries": entries, "intro": input["intro"] }));
+            }
             _ => return None,
         }
         let entries: Vec<_> = self.todos.iter().map(|(_, entry)| entry.clone()).collect();
@@ -248,7 +254,7 @@ impl Translator {
                     todo.0 = task;
                 }
             }
-            if matches!(name.as_str(), "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" | "AskUserQuestion") {
+            if matches!(name.as_str(), "TodoWrite" | "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet" | "AskUserQuestion" | "mcp__app__set_steps") {
                 continue;
             }
             // A subagent's result for Claude is wrapped in internal notes; the report itself is in `tool_use_result`.

@@ -51,6 +51,12 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
 
   /** A remark with one button, for example to sign in. */
   /** The button is only bright when it is a way on, not when it takes something back. */
+  /** A file an agent shows: `image` is `{ mimeType, data }`, anything else opens with `open`. */
+  function file(s, { path, caption, image, open }) {
+    const name = path.split(/[\\/]/).pop(), src = image && `data:${image.mimeType};base64,${image.data}`;
+    split(s);
+    add(s, el('figure', { className: 'shown-file' }, image ? el('button', { type: 'button', className: 'shown-picture', title: 'Open large', onclick: () => view([{ address: () => src, name }]) }, el('img', { src, alt: caption || name })) : el('button', { type: 'button', className: 'shown-card', title: path, onclick: open }, icon('file'), el('strong', { textContent: name })), el('figcaption', { textContent: caption || (image ? name : 'Click to open') })));
+  }
   const offer = (s, text, label, run) => { split(s); add(s, el('div', { className: 'offer' }, el('span', { textContent: text }), el('button', { type: 'button', className: /^(Undo|Cancel|Stop)$/.test(label) ? 'calm' : '', textContent: label, onclick: run }))); };
 
   /** A task suggested by the agent. Each button: [label, action, primary?]. The card becomes one line once decided. */
@@ -214,7 +220,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
       t.summary.replaceChildren(el('span', { className: 'what' }, text, ...(detail ? [' ', el(command ? 'code' : 'b', { textContent: detail })] : [])),
         ...(n.added ? [el('span', { className: 'plus', textContent: `+${n.added}` })] : []), ...(n.removed ? [el('span', { className: 'minus', textContent: `-${n.removed}` })] : []),
         ...(t.data.status === 'failed' ? [el('span', { className: 'minus', textContent: 'Failed' })] : []), icon('right'), t.pictures);
-      thumbs(t.pictures, picturesOf(t.data), () => collect(t.group));
+      thumbs(t.pictures, picturesOf(t.data), () => collect(t.group), t.group.label);
       if (update.content) t.output = update.content.flatMap(content);
       const line = command && t.data.rawInput?.command;
       if (update.content || line !== t.line) { t.line = line; t.body.replaceChildren(...(line ? [shell(line)] : []), ...(t.output ?? [])); }
@@ -235,11 +241,12 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     return text ? [el('pre', { textContent: text })] : [];
   }
 
-  function plan(s, entries) {
+  function plan(s, entries, intro = '') {
+    s.todo = { entries, intro: intro || '' };
     // The card stays in place for one turn, so the steps below it stay summed up in one line.
     if (!s.plan) { s.plan = el('ul', { className: 'plan', ariaLabel: 'Tasks' }); split(s); add(s, s.plan); }
     edit(s, () => {
-      s.plan.replaceChildren(...entries.map((e) => el('li', { className: e.status }, el('i', {}, ...(e.status === 'completed' ? [icon('check')] : [])), el('span', { textContent: e.content }))));
+      s.plan.replaceChildren(...(intro ? [el('li', { className: 'intro', textContent: intro })] : []), ...entries.map((e) => el('li', { className: e.status }, el('i', {}, ...(e.status === 'completed' ? [icon('check')] : [])), el('span', { textContent: e.content }))));
     });
   }
 
@@ -322,5 +329,5 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     s.block = null;
   }
 
-  return { reset, add, after, suggest, suggestion, secrets, note, offer, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
+  return { reset, add, after, suggest, suggestion, secrets, note, offer, file, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
 }

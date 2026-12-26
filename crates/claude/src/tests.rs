@@ -313,3 +313,11 @@ fn a_subagent_that_is_woken_keeps_its_task() {
     t.feed(says("m3", None, json!([{ "type": "tool_use", "id": "t3", "name": "SendMessage", "input": { "to": "someone", "message": "Hi" } }])));
     assert_eq!(updates(&t.feed(result_of("t3", "ok", json!({ "success": true })))).len(), 1);
 }
+
+#[test]
+fn steps_from_the_app_are_a_plan() {
+    let mut t = Translator::new("s");
+    let shown = updates(&t.feed(says("m", None, json!([{ "type": "tool_use", "id": "t1", "name": "mcp__app__set_steps", "input": { "intro": "I fix it.", "steps": [{ "text": "Read", "status": "completed" }, { "text": "Write", "status": "in_progress" }] } }]))));
+    assert_eq!(shown, [json!({ "sessionUpdate": "plan", "entries": [{ "content": "Read", "status": "completed" }, { "content": "Write", "status": "in_progress" }], "intro": "I fix it." })]);
+    assert!(updates(&t.feed(result_of("t1", "Shown.", json!({})))).is_empty());
+}

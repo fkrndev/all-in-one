@@ -23,6 +23,10 @@ import { searchDialog, turnOf } from './search.js';
 import { waker, waitTool, TOOLS as WAKE_TOOLS } from './wake.js';
 import { monitors } from './monitor.js';
 import { environment as envCards, TOOLS as ENV_TOOLS } from './env.js';
+import { board } from './board.js';
+import { services } from './services.js';
+import { selfUpdate } from './selfupdate.js';
+import { appTools, TOOLS as APP_TOOLS } from './apptools.js';
 import { sharedNotes, TOOLS as NOTE_TOOLS } from './shared.js';
 import { workflows } from './workflow.js';
 import { language as speaker, TOOLS as LANGUAGE_TOOLS } from './language.js';
@@ -110,7 +114,7 @@ const LOCAL = [
   { name: 'code-review', description: 'Have an agent look for problems in your changes' }, { name: 'add-dir', description: 'Let the agent work in another folder too' },
 ];
 const box = composer({
-  input, menu: $('menu'), chips: $('chips'), submit,
+  input, menu: $('menu'), chips: $('chips'), shown: $('shown-text'), look: $('look'), submit,
   folder: () => current?.cwd, folders: () => current?.folders ?? [], commands: () => { const mine = LOCAL; return [...mine, ...(commands.get(current?.id) ?? []).filter((c) => !mine.some((x) => x.name === c.name))]; },
   changed: refreshSend, failed: (message) => guard(() => { throw message; }),
 });
@@ -124,7 +128,7 @@ const mic = dictation({
   },
 });
 const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, beside: (s) => openBeside(s), create: startIn, actions: (s) => actions(s), marked: (name) => new Set(store.get(name, [])),
-  background: (s) => [...s.agents.values(), ...s.tasks.values(), ...awake.list(s)].filter((t) => t.end === null).map((t) => t.command.trim().split('\n')[0]),
+  background: (s) => behind(s),
   openTasks: (s) => guard(async () => { await select(s); taskPage.select(null); dock.open('tasks'); }),
 });
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
@@ -876,8 +880,42 @@ let picture = null;
 setTheme(store.get('theme', 'system'));
 picture = backdrop({ store, guard });
 
+/** The row about this app's own version in Settings. */
+function appUpdateItem(item) {
+  const button = el('button'), later = el('button', { textContent: 'Cancel', onclick: () => fresh.cancel() }), row = item('All in One Code', '', el('span', { className: 'update-buttons' }, later, button)), about = row.querySelector('p');
+  drawUpdate = async () => {
+    const { phase, text } = fresh.state(), working = ['downloading', 'installing'].includes(phase);
+    later.hidden = phase !== 'waiting';
+    button.disabled = working;
+    button.textContent = { found: 'Install', waiting: 'Install now', downloading: 'Downloading…', installing: 'Installing…' }[phase] ?? 'Check for updates';
+    button.onclick = () => (phase === 'found' ? fresh.start() : phase === 'waiting' ? confirmAction('Install now?', 'Agents that work are stopped, and so is what they run in the background.', 'Stop them and install').then((yes) => yes && fresh.now()) : fresh.check());
+    about.textContent = text ?? `Version ${await window.__TAURI__.app.getVersion()}`;
+    about.className = { failed: 'bad', same: 'good' }[phase] ?? '';
+  };
+  drawUpdate();
+  return row;
+}
+let drawUpdate = () => {};
+const fresh = selfUpdate({
+  invoke, version: () => window.__TAURI__.app.getVersion(), changed: () => drawUpdate(),
+  rest: () => [...sessions.values()].every((s) => !s.busy && !s.asks.size && !s.queue.length && ![...s.tasks.values(), ...s.agents.values()].some((t) => t.end === null)),
+  leave: () => store.set('come-back', current && !current.empty ? markOf(current) : null),
+});
+const serve = services({
+  invoke, guard, folders: () => [...new Set([...sessions.values()].map((s) => s.cwd))].slice(0, 40),
+  async allow(s, what) {
+    const me = agentOf(s).name;
+    if (silently(s, `${me}: ${what}`)) return true;
+    bell.needsUser(s, `${me} wants to ${what}`, s.title);
+    return confirmAction(`Let ${me} ${what}?`, 'Connections to it are cut for a moment.', 'Allow', false).finally(() => bell.answered(s));
+  },
+});
+const overview = board({ sessions: () => [...sessions.values()].filter((s) => !s.empty && !s.helperOf && !marked('archived', s)), background: (s) => behind(s), select: (s) => select(s), folderName });
+/** What still runs or is waited for in the background of a session. */
+const behind = (s) => [...s.agents.values(), ...s.tasks.values(), ...awake.list(s)].filter((t) => t.end === null).map((t) => t.command.trim().split('\n')[0]);
 function openSettings() {
   scroll.replaceChildren(settings({
+    own: { list: () => invoke('own_sounds'), add: () => guard(async () => { const [path] = await invoke('pick_files'); return path ? invoke('add_sound', { path }) : null; }), remove: async (name) => await confirmAction('Remove this sound?', `“${name}” is deleted from this app. Your original file stays.`, 'Remove') && (await guard(() => invoke('remove_sound', { name })), true), update: appUpdateItem },
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), updates,
     theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), backdrop: () => picture.page(), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value),
@@ -1089,6 +1127,8 @@ function refresh() {
 const queueRows = queueView({ textOf: (message) => unrelay(message.text)?.text ?? (message.text || 'Attachment'), nameOf: (s) => agentOf(s).name, send: (s, message) => guard(async () => { if (await whenReady(s, message)) deliver(s, message); refresh(); }), replace: (s, message) => guard(() => replaceWork(s, message)), refresh });
 function draw() {
   const s = current;
+  drawProgress(s);
+  overview.draw();
   $('title').textContent = s ? s.title || 'New session' : 'All in One Code';
   $('chapters').hidden = !s || !notes.list(s).length;
   $('title-menu').hidden = $('share').disabled = !s || s.empty;
@@ -1435,6 +1475,28 @@ const secrets = envCards({
 const notebook = sharedNotes({
   invoke, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, nameOf: (s) => agentOf(s).name, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text), changed: () => { env.recount(); refresh(); },
 });
+const extraTools = appTools({
+  find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
+  locate: async (s, file) => { const { path, exists } = await invoke('follow_target', { folders: [s.cwd, ...s.folders], file }); return { path: path.replace(/^\\\\\?\\/, ''), exists }; },
+  async show(s, path, caption) {
+    const image = /\.(png|jpe?g|gif|webp)$/i.test(path) ? await invoke('read_image', { path }).catch(() => null) : null;
+    talk.file(s, { path, caption, image, open: () => { select(s).then(() => dock.openFile(path)); } });
+    if (s === current) scroll.scrollTop = scroll.scrollHeight;
+  },
+  terminal: (s, lines) => shells.read(s.cwd, lines),
+  services: (s, action, name) => serve.tool(s, action, name),
+});
+/** The steps of the current session, in sight above the message box while they are not done. */
+function drawProgress(s) {
+  const box = $('progress'), list = s?.todo?.entries ?? [], done = list.filter((e) => e.status === 'completed').length, now = list.find((e) => e.status === 'in_progress') ?? list.find((e) => e.status === 'pending');
+  box.hidden = !now;
+  if (!now) return;
+  const key = JSON.stringify([s.id, s.todo]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.querySelector('summary').replaceChildren(el('b', { textContent: `${done}/${list.length}` }), el('span', { textContent: now.content, title: now.content }), icon('down'));
+  box.querySelector('ul').replaceChildren(...list.map((e) => el('li', { className: e.status }, el('i', {}, ...(e.status === 'completed' ? [icon('check')] : [])), el('span', { textContent: e.content }))));
+}
 const speaks = speaker({
   invoke, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
   async allow(s, { server, language: name, path }) {
@@ -1972,7 +2034,7 @@ function draw1(view, u) {
   if (u.sessionUpdate === 'agent_message_chunk') talk.stream(view, 'agent', u.content);
   else if (u.sessionUpdate === 'agent_thought_chunk') talk.stream(view, 'thought', u.content);
   else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') talk.tool(view, u);
-  else if (u.sessionUpdate === 'plan') talk.plan(view, u.entries);
+  else if (u.sessionUpdate === 'plan') talk.plan(view, u.entries, u.intro);
 }
 
 await listen('update', ({ payload: { sessionId, update: u, _meta: about } }) => {
@@ -2042,7 +2104,7 @@ function receive(s, u, about) {
       if (!s.loading && /\bgh(\.exe)?\s+pr\s+create\b/.test(s.tools.get(u.toolCallId).data.rawInput?.command ?? '')) ownPull(s, JSON.stringify(s.tools.get(u.toolCallId).data.content ?? ''));
       if (s === current && !s.loading) { changes.soon(); dock.reload(); }
       break;
-    case 'plan': return talk.plan(s, u.entries);
+    case 'plan': return talk.plan(s, u.entries, u.intro);
     case 'config_option_update': s.options = u.configOptions; break;
     case 'agent_switch':
       // What the previous agent still had running was stopped during the switch.
@@ -2068,7 +2130,7 @@ await listen('permission', ({ payload: { id, params } }) => {
   }
   // The title usually came with the step, not with the request for permission.
   const step = [s, ...[...s.agents.values()].map((a) => a.view)].map((v) => v?.tools?.get(params.toolCall?.toolCallId)?.data).find(Boolean) ?? {};
-  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], wake: WAKE_TOOLS, language: LANGUAGE_TOOLS, forms: ENV_TOOLS, notes: shares() ? NOTE_TOOLS : [], claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
+  if (once && !command && isOwnTool(params.toolCall?.title ?? step.title, params.toolCall?.kind ?? step.kind, { 'code-map': codeMap.on ? codeMap.harmless ?? [] : [], preview: agentPreview() ? PREVIEW_TOOLS : [], schedule: SCHEDULE_TOOLS, sessions: crossed() ? SESSION_TOOLS : [], computer: operates() ? COMPUTER_TOOLS : [], wake: WAKE_TOOLS, language: LANGUAGE_TOOLS, forms: ENV_TOOLS, app: APP_TOOLS.filter((x) => x !== 'services'), notes: shares() ? NOTE_TOOLS : [], claude: teamwork() ? TEAM_TOOLS : [] })) return reply(once.optionId);
   const main = front(s);
   if (s.helperOf) (s.asking ??= new Set()).add(id);
   talk.ask(main, id, params, (...answer) => { s.asking?.delete(id); return reply(...answer); }, s.helperOf && !agentOf(s).editsCommands ? null : (text) => runEdited(s, text), s);
@@ -2150,7 +2212,7 @@ addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back();
 await listen('ring', () => bell.ring());
 await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
 
-await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk, wake: awake, language: speaks, forms: secrets, notes: notebook }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
+await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk, wake: awake, language: speaks, forms: secrets, notes: notebook, app: extraTools }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('dev-server', ({ payload }) => browser.heardServer(payload));
 await listen('code-map', ({ payload }) => mapped(payload));
 
@@ -2239,11 +2301,12 @@ const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: openSettings }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
-  { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
+  { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
   { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
 
 $('new').onclick = () => startIn(folder());
 $('search').onclick = search;
+$('board').onclick = () => { scroll.replaceChildren(overview.open()); overview.draw(); scroll.scrollTop = 0; };
 $('projects').onclick = () => folders($('projects'));
 $('folder').onclick = () => folders($('folder'));
 $('where').onclick = () => { const s = current; menu($('where'), [
@@ -2377,7 +2440,7 @@ panel(store.get('panel', 'environment'));
 env.loadConnectors().then(() => env.draw(current));
 Object.values(agents).forEach(readVersion);
 invoke('devin_info', { kind: 'models' }).then((text) => { prices = parseModels(text); refresh(); }).catch(() => {});
-guard(loadList).then(() => { if (listed) wake.restore((mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark); if (s) s.auto = true; return s; }); }).then(refresh).then(loadOutside).finally(planner.begin);
+guard(loadList).then(() => { if (listed) wake.restore((mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark); if (s) s.auto = true; return s; }); const back = store.get('come-back', null), s = back && [...sessions.values()].find((x) => markOf(x) === back); if (back) store.set('come-back', null); if (s) return select(s); }).then(refresh).then(loadOutside).finally(planner.begin);
 const first = (await invoke('initial_folder')) ?? folder();
 if (first) startIn(first);
 else { starting = null; show(null, 'Choose a project folder to start.'); }

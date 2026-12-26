@@ -173,5 +173,14 @@ export function terminals({ panel, folder, guard, addToChat, visible }) {
     return guard(() => open(command));
   }
 
-  return { toggle, sync, ended, run, recolor };
+  /** The last lines of the terminal the user has in front in a folder, or null. */
+  function read(cwd, count) {
+    const k = cwd.toLowerCase(), t = active.get(k) ?? all.findLast((x) => x.key === k);
+    if (!t) return null;
+    const buffer = t.term.buffer.active, lines = [];
+    for (let i = 0; i < buffer.length; i++) { const line = buffer.getLine(i), part = line.translateToString(true); if (line.isWrapped && lines.length) lines.push(lines.pop() + part); else lines.push(part); }
+    return lines.join('\n').trimEnd().split('\n').slice(-count).join('\n');
+  }
+
+  return { toggle, sync, ended, run, read, recolor };
 }
