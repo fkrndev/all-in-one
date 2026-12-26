@@ -26,7 +26,7 @@ export function isActive(s, state, left = {}, now = Date.now()) {
   return Boolean(s.updatedAt) && now - Date.parse(s.updatedAt) < DAY && !(left[markOf(s)] >= s.updatedAt);
 }
 
-export function sidebar({ node, filter, select, beside, create, actions, marked }) {
+export function sidebar({ node, filter, select, beside, create, actions, marked, background = () => [], openTasks }) {
   const opened = new Set(JSON.parse(localStorage.getItem('opened') ?? '[]')), full = new Set();
   let shown = '', only = localStorage.getItem('only') ?? 'all', last = '';
   let recent = localStorage.getItem('folders-by') === 'recent', archive = false;
@@ -89,6 +89,13 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
   // Working sessions are marked by a light that travels around their box, not by a dot.
   const dot = (kind) => (kind && kind !== 'busy' ? [el('span', { className: `dot ${kind}`, title: TITLE[kind] })] : []);
 
+  /** What still runs or is waited for in the background, also while the agent itself is quiet. */
+  const behind = (list, run) => {
+    const names = list.flatMap(background);
+    if (!names.length) return [];
+    return [el('button', { className: 'behind', title: [`${names.length} in the background:`, ...names.slice(0, 8).map((x) => (x.length > 80 ? `${x.slice(0, 80)}…` : x)), ...(names.length > 8 ? [`and ${names.length - 8} more`] : [])].join('\n'), ariaLabel: `${names.length} in the background`, onclick: run }, icon('stack'), String(names.length))];
+  };
+
   const orbit = (on) => (on ? [el('i', { className: 'orbit', ariaHidden: 'true' }, el('b'))] : []);
 
   function toggle(key) {
@@ -109,7 +116,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
       if ((only !== 'all' && !agentsOf(s).some((a) => a.id === only))) continue;
       if (!archive && pinned.has(markOf(s))) { top.list.push(s); continue; }
       // These stay in their folder as well.
-      if (!archive && collected && isActive(s, state(s), left)) active.list.push(s);
+      if (!archive && collected && isActive(s, state(s) || (background(s).length ? 'behind' : ''), left)) active.list.push(s);
       // Sessions in a worktree stay together with their project.
       const key = s.home.toLowerCase();
       if (!groups.has(key)) groups.set(key, { key, cwd: s.home, list: [] });
@@ -123,7 +130,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
     if (active.list.length) sorted.unshift(active);
     if (top.list.length) sorted.unshift(top);
     // Only drawn again when its content changes, so an open menu does not lose what it is attached to.
-    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch, s.outside])]), current?.id, second?.id, only, recent, archive, held && [held.key, markOf(held.s)], Object.keys(orders).length > 0]);
+    const key = JSON.stringify([sorted.map((g) => [g.key, opened.has(g.key), full.has(g.key), g.list.map((s) => [s.id, s.title, state(s), agentsOf(s).length, s.branch, s.outside, background(s)])]), current?.id, second?.id, only, recent, archive, held && [held.key, markOf(held.s)], Object.keys(orders).length > 0]);
     const redraw = redrawn = () => draw(sessions, current, second);
     if (key === shown) return;
     shown = key;
@@ -136,12 +143,12 @@ export function sidebar({ node, filter, select, beside, create, actions, marked 
       const worst = ['asks', 'busy', 'unread'].find((k) => g.list.some((s) => state(s) === k));
       const head = pins ? el('div', { className: 'group' }, el('span', { className: 'name', title: 'Pinned', textContent: 'Pinned' })) : el('div', { className: 'group', ariaBusy: String(!open && worst === 'busy') },
         el('button', { className: 'name', title: lively ? 'Working, waiting for you, or used in the last 24 hours. They are in their folders too' : g.cwd, ariaExpanded: String(open), onclick: () => { toggle(g.key); redraw(); } }, el('span', { textContent: folderName(g.cwd) }), ...(placeOf(g.cwd) ? [el('small', { className: 'place', textContent: placeOf(g.cwd).name })] : []), icon(open ? 'down' : 'right')),
-        ...(open ? [] : dot(worst)),
+        ...(open ? [] : [...behind(g.list, () => { toggle(g.key); redraw(); }), ...dot(worst)]),
         ...(lively ? [] : [el('button', { className: 'act', title: `New session in ${folderName(g.cwd)}`, ariaLabel: 'New session here', onclick: () => create(g.cwd) }, icon('plus'))]), ...orbit(!open && worst === 'busy'));
       const list = el('ul', {}, ...rows.map((s) => {
         const more = el('button', { className: 'act', title: 'More', ariaLabel: 'More' }, icon('more'));
-        more.onclick = () => menu(more, [...(lively && !state(s) ? [{ label: 'Remove from Active', hint: 'It stays in its folder, and comes back when you use it again', run: () => leave(s) }, '-'] : []), ...actions(s)]);
-        const row = el('li', { className: `${s === current ? 'current' : s === second ? 'beside' : ''}${s === held?.s && g.key === held.key ? ' held' : ''}`, ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins || lively ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), ...dot(state(s)), ...(only !== 'all' && agentsOf(s).length < 2 ? [] : [el('small', { className: `who ${only === 'all' ? agentOf(s).id : 'shared'}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), ...(only === 'all' ? [agentOf(s).name] : []))]), more, ...orbit(state(s) === 'busy'));
+        more.onclick = () => menu(more, [...(lively && !state(s) && !background(s).length ? [{ label: 'Remove from Active', hint: 'It stays in its folder, and comes back when you use it again', run: () => leave(s) }, '-'] : []), ...actions(s)]);
+        const row = el('li', { className: `${s === current ? 'current' : s === second ? 'beside' : ''}${s === held?.s && g.key === held.key ? ' held' : ''}`, ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins || lively ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), ...behind([s], () => openTasks(s)), ...dot(state(s)), ...(only !== 'all' && agentsOf(s).length < 2 ? [] : [el('small', { className: `who ${only === 'all' ? agentOf(s).id : 'shared'}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), ...(only === 'all' ? [agentOf(s).name] : []))]), more, ...orbit(state(s) === 'busy'));
         Object.assign(row, { session: s, group: g });
         const name = row.querySelector('.open');
         name.onpointerdown = (e) => drag(e, g.key, s);

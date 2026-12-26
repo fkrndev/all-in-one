@@ -105,6 +105,10 @@ a window, with its own profile. Sites other than `localhost` need your approval,
   with a button to cancel, and the text goes to the model. What an agent waits for is also listed under **Background tasks**. Claude does it with a background command of its own.
 - Open a subagent under **Background tasks** to write to it with **Message this agent**. The main agent passes the message on, which takes a short turn.
   Claude's subagents get it while they work or go on when they were done; Devin's cannot be interrupted, so the message waits until they are done.
+- If a site has an API behind it, Devin can wait for a field of its JSON answer instead, once or at every change. The app asks from a page of that site in ego
+  lite, so your sign-in counts; tokens stay in the browser, only the chosen fields go to the model, and only GET is used. Devin can also list and cancel
+  what it waits for. Timers and API watches go on in the same conversation after the app was restarted.
+- The sidebar shows how many things still run in the background of a session. Click the number to see them.
 - Devin and Claude share **notes** about a project: what one of them finds out, such as how to run the tests, the other knows at the start of its next session.
   You see every note and can undo it, and **Shared notes** in the Environment panel opens the list. Notes that look like passwords or keys are refused. The file is in
   `%LOCALAPPDATA%\local.duet.app\notes`, not in your project, and the switch is in Settings.
@@ -139,7 +143,7 @@ of them except the code map. The Permissions and Hooks pages only change setting
 Agents can operate applications on your computer, for example to fill in a spreadsheet or try out a program you are building. This is off until you turn on
 **Let agents use applications on this computer** in Settings.
 
-- Every application needs your approval, once per session, and also in Bypass mode. Agents see the windows of that application, never your whole screen.
+- Every application needs your approval, once per session. In Bypass mode the app asks nothing; a line in the conversation says what is used. Agents see the windows of that application, never your whole screen.
 - Buttons and fields are used through Windows' accessibility interface where possible, without taking your mouse. For the rest, the app waits until you
   have let go of the mouse and keyboard.
 - Terminals, browsers, password managers, Windows' system settings, and the apps that run the agents can never be used. Code editors can be

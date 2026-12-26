@@ -20,7 +20,7 @@ import { environment } from './environment.js';
 import { fileMenu, linkedFile } from './files.js';
 import { messages, quoted } from './messages.js';
 import { searchDialog, turnOf } from './search.js';
-import { waker, TOOLS as WAKE_TOOLS } from './wake.js';
+import { waker, waitTool, TOOLS as WAKE_TOOLS } from './wake.js';
 import { monitors } from './monitor.js';
 import { environment as envCards, TOOLS as ENV_TOOLS } from './env.js';
 import { sharedNotes, TOOLS as NOTE_TOOLS } from './shared.js';
@@ -123,7 +123,10 @@ const mic = dictation({
     return Boolean(yes);
   },
 });
-const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, beside: (s) => openBeside(s), create: startIn, actions: (s) => actions(s), marked: (name) => new Set(store.get(name, [])) });
+const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, beside: (s) => openBeside(s), create: startIn, actions: (s) => actions(s), marked: (name) => new Set(store.get(name, [])),
+  background: (s) => [...s.agents.values(), ...s.tasks.values(), ...awake.list(s)].filter((t) => t.end === null).map((t) => t.command.trim().split('\n')[0]),
+  openTasks: (s) => guard(async () => { await select(s); taskPage.select(null); dock.open('tasks'); }),
+});
 const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (path) => dock.openFile(path), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
   codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
@@ -181,12 +184,17 @@ const helpers = {
   },
   cancel(x) { for (const id of x.asking ?? []) x.helperOf.asks.get(id)?.(null); invoke('cancel', { session: x.id }).catch(() => {}); },
 };
+/** In Bypass mode the user chose not to be asked about anything. */
+const unasked = (s) => /^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue);
+/** Goes on without asking in Bypass mode; the conversation still tells the user. */
+const silently = (s, text) => { if (!s || !unasked(s)) return false; talk.note(s, text); return true; };
 const crew = team({
   ...helpers,
   find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
   async allow(s, other) {
     if (s.teamAllowed) return true;
     const me = agentOf(s).name;
+    if (silently(s, `${me} asks ${other.name} for help. ${other.name} uses its own quota.`)) return (s.teamAllowed = true);
     bell.needsUser(s, `${me} wants help from ${other.name}`, s.title);
     s.teamAllowed = Boolean(await confirmAction(`Let ${me} work with ${other.name}?`, `${me} can ask ${other.name} questions and give it tasks in this project for the rest of this session. ${other.name} uses its own quota. You still approve commands as usual.`, 'Allow', false).finally(() => bell.answered(s)));
     return s.teamAllowed;
@@ -195,7 +203,6 @@ const crew = team({
 });
 function crossed() { return store.get('crossing', true); }
 function shares() { return store.get('shared-notes', true); }
-const unasked = (s) => /^bypass/.test(s.options.find((o) => o.id === 'mode')?.currentValue);
 const links = crossing({
   limited: (s) => autoLimit(s) !== Infinity,
   sessions: () => [...sessions.values()].filter((s) => !s.helperOf && !s.empty && !s.outside && !marked('archived', s)),
@@ -227,6 +234,7 @@ const desk = computer({
   invoke, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
   async approve(s, app, title) {
     const me = agentOf(s).name;
+    if (silently(s, `${me} uses ${app}. Press Stop to end it.`)) return true;
     bell.needsUser(s, `${me} wants to use ${app}`, title ?? s.title);
     return confirmAction(`Let ${me} use ${app}?`, [title ? `It can then see the window “${title}” and others of this application, and press, type and scroll in them. This applies to this session.` : `It opens ${app}, and can then see its windows, and press, type and scroll in them. This applies to this session.`, 'What it sees is sent to the model. While you use the mouse or keyboard yourself, it waits.'], 'Allow', false).finally(() => bell.answered(s));
   },
@@ -257,6 +265,7 @@ const browser = previews({
   reveal: (cwd) => { if (current?.cwd.toLowerCase() === cwd.toLowerCase()) dock.open('preview'); },
   approve(key, host) {
     const s = [...sessions.values()].find((x) => x.busy && x.cwd.toLowerCase() === key) ?? current, who = s ? agentOf(s).name : 'The agent';
+    if (s?.busy && silently(s, `${who} opens ${host} in the Preview panel.`)) return true;
     if (s) bell.needsUser(s, `${who} wants to open a website`, host);
     return confirmAction(`Let ${who} use ${host}?`, `${who} can then open this site in the Preview panel, read it, click and type there. The preview has its own profile, so you are not signed in to anything unless you signed in there.`, 'Allow', false).finally(() => { if (s) bell.answered(s); });
   },
@@ -1331,12 +1340,14 @@ function pauseAlone(s, cut = false) {
 function goOn(s) { s.auto = true; s.autoTurns = 0; s.held = null; bell.answered(s); }
 /** Pages that are watched, by ID: what to do with news about them. */
 const watched = new Map();
-listen('page-watch', ({ payload: { id, kind, text } }) => { const on = watched.get(id); if (kind !== 'started') watched.delete(id); on?.(kind, text); });
+listen('page-watch', ({ payload: { id, kind, text } }) => { const on = watched.get(id); if (!['started', 'news'].includes(kind)) watched.delete(id); on?.(kind, text); });
 const watch = {
-  start(about, on) {
+  start: (about, on) => watch.run('watch_page', about, on),
+  api: (about, on) => watch.run('watch_api', about, on),
+  run(command, about, on) {
     const id = crypto.randomUUID();
     watched.set(id, on);
-    invoke('watch_page', { id, ...about }).catch((e) => { watched.delete(id); on('failed', String(e)); });
+    invoke(command, { id, ...about }).catch((e) => { watched.delete(id); on('failed', String(e)); });
     return () => { watched.delete(id); invoke('unwatch_page', { id }).catch(() => {}); on('ended'); };
   },
 };
@@ -1356,7 +1367,9 @@ const post = messenger({
 const wake = waker({
   watch,
   find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, tell: (...line) => talk.offer(...line), note: (s, text) => talk.note(s, text),
-  nudge, changed: refresh,
+  // After a restart, the conversation has to be opened first.
+  nudge: (s, text) => (s.ready ? nudge(s, text) : prepare(s).then(() => nudge(s, text)).catch((e) => bell.needsUser(s, `${s.title || 'A session'} could not continue`, String(e)))),
+  changed: refresh, markOf, keep: { load: () => store.get('waits', []), save: (list) => { if (listed) store.set('waits', list); } },
 });
 /** Files that agents monitor, by ID: what to do with new lines. */
 const followed = new Map();
@@ -1367,8 +1380,9 @@ const monitor = monitors({
     const { path, exists, outside: far } = await invoke('follow_target', { folders: [s.cwd, ...s.folders], file }), shown = path.replace(/^\\\\\?\\/, '');
     if (far && !s.files?.has(path)) {
       const me = agentOf(s).name;
-      bell.needsUser(s, `${me} wants to monitor a file`, s.title);
-      const yes = await confirmAction(`Let ${me} monitor this file?`, [el('pre', { textContent: shown }), 'It is outside this project. The app reads what is added to it, and sends matching lines to the model.'], 'Allow', false).finally(() => bell.answered(s));
+      const free = unasked(s);
+      if (!free) bell.needsUser(s, `${me} wants to monitor a file`, s.title);
+      const yes = free || await confirmAction(`Let ${me} monitor this file?`, [el('pre', { textContent: shown }), 'It is outside this project. The app reads what is added to it, and sends matching lines to the model.'], 'Allow', false).finally(() => bell.answered(s));
       if (!yes) throw 'The user did not allow you to monitor that file.';
       (s.files ??= new Set()).add(path);
     }
@@ -1382,6 +1396,7 @@ const workflow = workflows({
   nudge, changed: refresh, create: (s) => helpers.create(s, agentOf(s)), run: helpers.run, cancel: helpers.cancel, remove: (x) => remove(x).catch(() => {}),
   async allow(s, title, steps) {
     const me = agentOf(s).name;
+    if (silently(s, `${me} runs “${title}” with ${steps.length} helpers. You can follow and stop them under Background tasks.`)) return true;
     bell.needsUser(s, `${me} wants to run a workflow`, title);
     return confirmAction(`Let ${me} run “${title}”?`, [`${steps.length} helpers of ${me} work on it, up to 3 at the same time. Each one uses your ${me} quota like a session of its own. You still approve commands as usual.`,
       el('div', { className: 'plan-steps' }, ...steps.map((x) => el('div', {}, el('span', { textContent: x.title, title: x.task }), el('small', { textContent: [x.changes ? 'may change files' : 'only reads', ...(x.after.length ? [`after ${x.after.map((id) => `“${steps.find((y) => y.id === id).title}”`).join(' and ')}`] : [])].join(' · ') }))))], 'Allow', false).finally(() => bell.answered(s));
@@ -1403,6 +1418,7 @@ const awake = {
   answer(payload) {
     const s = sessions.get(payload.caller), args = payload.args ?? {};
     if (s && !s.helperOf) {
+      if (payload.tool === 'list_waits' || payload.tool === 'cancel_wait') return waitTool(payload.tool, awake.list(s), args.id);
       if (payload.tool === 'monitor') return monitor.start(s, args);
       if (payload.tool === 'stop_monitor') return monitor.drop(s, args);
       if (payload.tool === 'notify_user') return announceTo(s, args);
@@ -1425,6 +1441,7 @@ const speaks = speaker({
   invoke, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
   async allow(s, { server, language: name, path }) {
     const me = agentOf(s).name;
+    if (silently(s, `${me} uses ${server}, the language server for ${name}.`)) return true;
     bell.needsUser(s, `${me} wants to start ${server}`, s.title);
     return confirmAction(`Let ${me} use ${server}?`, [`It is the language server for ${name}, installed on this computer. It reads this project so that ${me} can find definitions, uses and errors precisely.`, el('pre', { textContent: path }), 'It can use several hundred MB of memory. It stops by itself after 5 minutes without a question.'], 'Allow', false).finally(() => bell.answered(s));
   },
@@ -2359,7 +2376,7 @@ panel(store.get('panel', 'environment'));
 env.loadConnectors().then(() => env.draw(current));
 Object.values(agents).forEach(readVersion);
 invoke('devin_info', { kind: 'models' }).then((text) => { prices = parseModels(text); refresh(); }).catch(() => {});
-guard(loadList).then(refresh).then(loadOutside).finally(planner.begin);
+guard(loadList).then(() => { if (listed) wake.restore((mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark); if (s) s.auto = true; return s; }); }).then(refresh).then(loadOutside).finally(planner.begin);
 const first = (await invoke('initial_folder')) ?? folder();
 if (first) startIn(first);
 else { starting = null; show(null, 'Choose a project folder to start.'); }

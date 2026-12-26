@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { waker } from '../ui/wake.js';
+import { waitTool, waker } from '../ui/wake.js';
 import { describe, isAuto } from '../ui/tasks.js';
 
 const setup = () => {
@@ -70,4 +70,35 @@ test('with until, only what is waited for counts', async () => {
   one.on('started', 'running'); assert.match((await said(answer))[0], /when it matches passed\|failed, not at other changes/); assert.equal(lines.at(-1)[0], 'Continues by itself when a.example shows passed|failed');
   one.on('changed', 'step 2\nfailed'); assert.match(sent[0], /New text:\nstep 2\nfailed/);
   [one, answer] = await begin(); one.on('changed', 'step 2\nfailed'); assert.match((await said(answer))[0], /^The page already shows it[^]*step 2\nfailed/);
+});
+
+const apis = (saved = []) => {
+  const s = { id: 'a', tasks: new Map(), agents: new Map() }, sent = [], lines = [], started = [], kept = { list: saved };
+  const watch = { api: (about, on) => { const one = { about, on, ended: false }; started.push(one); return () => { one.ended = true; on('ended'); }; } };
+  const wake = waker({ find: () => s, nudge: (_, text) => { sent.push(text); return true; }, tell: (_, ...line) => lines.push(line), note() {}, watch, keep: { load: () => kept.list, save: (list) => { kept.list = JSON.parse(JSON.stringify(list)); } } });
+  return { s, sent, lines, started, kept, wake, call: async (args) => { const r = wake.answer({ tool: 'when_api_changes', args, caller: 'a' }); await new Promise(setImmediate); return r; } };
+};
+const job = { url: 'https://a.example/api/job?id=1', page: 'https://a.example/jobs', fields: ['job.status'], note: 'x' };
+
+test('an API wakes once, or at every change until the outcome', async () => {
+  const { s, sent, started, kept, wake, call } = apis();
+  for (const bad of [{ url: 'https://b.example/api' }, { fields: [] }, { fields: ['session.accessToken'] }, { note: '' }, { until: '(' }, { url: 'x' }]) assert.equal((await said(call({ ...job, ...bad })))[1], true, JSON.stringify(bad));
+  assert.equal(started.length, 0);
+  let answer = call(job); await new Promise(setImmediate); started[0].on('started', '{"job.status":"queued"}'); assert.match((await said(answer))[0], /when a field changes, and also[^]*job\.status: "queued"/); assert.equal(kept.list[0].about.since, '{"job.status":"queued"}');
+  started[0].on('changed', '{"job.status":"running"}'); assert.match(sent[0], /job\.status: "queued" → "running"[^]*no longer watched/); assert.equal(describe(sent[0]), 'a.example has a new answer. Continuing.'); assert.equal(wake.waiting(s), 0); assert.deepEqual(kept.list, []);
+  answer = call({ ...job, repeat: true, until: 'passed|failed' }); await new Promise(setImmediate); started[1].on('started', '{"job.status":"1"}'); await answer; started[1].on('news', '{"job.status":"2"}'); started[1].on('news', '{"job.status":"3"}'); assert.match(sent[2], /"2" → "3"[^]*still being watched/); assert.equal(wake.waiting(s), 1);
+  started[1].on('changed', '{"job.status":"failed"}'); assert.match(sent[3], /"3" → "failed"/); assert.equal(wake.waiting(s), 0);
+});
+
+test('waits survive a restart, and those of deleted sessions are forgotten', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const later = Date.now() + 60_000, { s, sent, lines, started, kept, wake } = apis([{ mark: 'a', kind: 'after', due: Date.now() - 5000, what: 'old' }, { mark: 'a', kind: 'after', due: later, what: 'new' }, { mark: 'gone', kind: 'after', due: later, what: 'z' }, { mark: 'a', kind: 'api', about: { ...job, until: null, repeat: false, every: 30, since: '{"job.status":"1"}' }, what: 'x' }]);
+  wake.restore((mark) => (mark === 'a' ? s : null)); assert.equal(wake.waiting(s), 3); assert.equal(kept.list.length, 3); assert.equal(lines.length, 0);
+  t.mock.timers.tick(3000); assert.match(sent[0], /It was due at[^]*app was closed[^]*Your note: old/); t.mock.timers.tick(57_000); assert.match(sent[1], /has passed\.\n\nYour note: new/);
+  assert.equal(started[0].about.since, '{"job.status":"1"}'); started[0].on('changed', '{"job.status":"2"}'); assert.match(sent[2], /"1" → "2"/); assert.deepEqual(kept.list, []);
+});
+
+test('waits can be listed and canceled by the agent', () => {
+  const gone = [], one = (id) => ({ id: `${id}0000000-x`, command: `Wait ${id}`, task: 'a\n\nb', cancel: () => gone.push(id) }), list = [one('a'), one('b')], text = (r) => r.content[0].text;
+  assert.match(text(waitTool('list_waits', list)), /^a0000000: Wait a\n {2}a \| b\nb0000000/); assert.equal(waitTool('cancel_wait', list, 'zz').isError, true); waitTool('cancel_wait', list, 'b0000000'); assert.deepEqual(gone, ['b']); waitTool('cancel_wait', list, 'all'); assert.deepEqual(gone, ['b', 'a', 'b']);
 });

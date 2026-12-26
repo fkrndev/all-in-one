@@ -9,7 +9,7 @@ pub const SERVER: &str = "wake";
 pub const GUIDE: &str = "You can stop now and continue later in this same conversation: All in One Code wakes you up. \
 Rule for everything that may take longer than about 20 seconds, such as builds, test runs, installs, downloads, containers and servers: run it in the background (exec with timeout 0), say in one sentence what you are waiting for, and end your turn right away. When it ends you get its result as a message and go on with the task by yourself. Do not wait for it with get_output, read_subagent, sleep or a long timeout: that keeps the user from writing to you. Do not start it with nohup, Start-Process or a trailing & either, and do not leave it running inside a subagent: then nobody sees it or is told when it ends. Never tell the user that you cannot wake up by yourself. \
 To go on earlier, while it still runs, use monitor on a log file. Use after when only time has to pass. \
-Rule for anything you wait for on a web page, also one you opened with ego-browser: call when_page_changes and end your turn (with until if only certain outcomes matter, such as passed or failed), instead of looking again and again with a script, a loop or sleep. You are told when the page changes and when it cannot be watched any longer, so do not set a second check to see whether it still works. Only if when_page_changes answered with an error, or the page does not show what you wait for, look repeatedly yourself: with one script in the background that ends as soon as it happened, so that you are woken then. \
+Rule for anything you wait for on a web site, also one you opened with ego-browser: call when_api_changes if you know the address its data comes from, otherwise when_page_changes, and end your turn (with until if only certain outcomes matter, such as passed or failed), instead of looking again and again with a script, a loop or sleep. You are told when it changes and when it cannot be watched any longer, so do not set a second check to see whether it still works. Only if both answered with an error, or the site does not show what you wait for, look repeatedly yourself: with one script in the background that ends as soon as it happened, so that you are woken then. When your plans change, cancel_wait what is no longer needed. \
 Use workflow when a task falls into several parts for separate helpers. To go on with one subagent, call run_subagent with resume set to its agent id instead of starting a new one. \
 Use notify_user only for what the user asked to be told, or must know now.";
 
@@ -24,7 +24,7 @@ pub fn tools() -> Value {
         ),
         tool(
             "after",
-            "Continue by yourself after some time. Call it, then end your turn. When the time has passed, you get your note back as a message in this same conversation, without the user having to write anything. It only works while the app stays open.",
+            "Continue by yourself after some time. Call it, then end your turn. When the time has passed, you get your note back as a message in this same conversation, without the user having to write anything. If the app is closed at that time, you get it when the app opens again.",
             json!({
                 "seconds": { "type": "integer", "minimum": 5, "maximum": 86400, "description": "How long to wait" },
                 "note": { "type": "string", "description": "What to do then, in one or two sentences" }
@@ -75,6 +75,23 @@ pub fn tools() -> Value {
             &["title", "steps", "note"],
             true
         ),
+        tool(
+            "when_api_changes",
+            "Continue by yourself when a field in the JSON answer of a web API changes, such as the status of a job. Use it instead of when_page_changes whenever the site has such an address: it is exact, and loading text or counters do not wake you. The app asks from a page of that site in ego lite, the user's own browser, so their sign-in counts, also a bearer token that the page uses itself; you never see or need it. Only GET. Call it, then end your turn. It survives a restart of the app.",
+            json!({
+                "url": { "type": "string", "description": "Full address of the API, including the query, on the same site as page" },
+                "page": { "type": "string", "description": "A page of that site where the user is signed in and which uses the API itself" },
+                "fields": { "type": "array", "minItems": 1, "maxItems": 10, "items": { "type": "string" }, "description": "Paths in the answer, for example [\"0.result.data.json.status\", \"jobs[0].stage\"]. You only get these. Leave out what changes all the time, such as times" },
+                "until": { "type": "string", "description": "Regular expression for the values that end the wait, for example \"passed|failed|error\". Cover every way it can end" },
+                "repeat": { "type": "boolean", "description": "true: wake you at every change and go on, until `until` matches or you cancel it. Otherwise you are woken once" },
+                "note": { "type": "string", "description": "What to do then, in one or two sentences" },
+                "every": { "type": "integer", "minimum": 10, "maximum": 3600, "description": "Seconds between two looks. Default 30" }
+            }),
+            &["url", "page", "fields", "note"],
+            true
+        ),
+        tool("list_waits", "Everything you are still waiting for in this conversation, with ids: after, watched pages and APIs, and monitored files.", json!({}), &[], true),
+        tool("cancel_wait", "Cancel a wait that is no longer needed, so that it does not wake you with an old note. Do this when your plans change.", json!({ "id": { "type": "string", "description": "The id from list_waits, or all" } }), &["id"], true),
         tool(
             "when_page_changes",
             "Continue by yourself when the text of a web page changes, for example a new message in a chat or inbox. The app opens the page in ego lite, the user's own browser with their sign-ins, in a tab of its own, and only reads it. Call it, then end your turn. You get one message with the new text at the first change; call it again with the same url and selector to go on watching, and nothing in between is missed. The answer shows the text that is there now, so check that it is the right page and not a sign-in page. It only works while the app stays open.",
