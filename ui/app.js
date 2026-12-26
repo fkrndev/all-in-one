@@ -1338,16 +1338,14 @@ function pauseAlone(s, cut = false) {
 }
 /** The user wants it to go on, with a message or with the button. */
 function goOn(s) { s.auto = true; s.autoTurns = 0; s.held = null; bell.answered(s); }
-/** Pages that are watched, by ID: what to do with news about them. */
+/** APIs that are watched, by ID: what to do with news about them. */
 const watched = new Map();
 listen('page-watch', ({ payload: { id, kind, text } }) => { const on = watched.get(id); if (!['started', 'news'].includes(kind)) watched.delete(id); on?.(kind, text); });
 const watch = {
-  start: (about, on) => watch.run('watch_page', about, on),
-  api: (about, on) => watch.run('watch_api', about, on),
-  run(command, about, on) {
+  api(about, on) {
     const id = crypto.randomUUID();
     watched.set(id, on);
-    invoke(command, { id, ...about }).catch((e) => { watched.delete(id); on('failed', String(e)); });
+    invoke('watch_api', { id, ...about }).catch((e) => { watched.delete(id); on('failed', String(e)); });
     return () => { watched.delete(id); invoke('unwatch_page', { id }).catch(() => {}); on('ended'); };
   },
 };

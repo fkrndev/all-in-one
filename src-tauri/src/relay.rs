@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn every_server_speaks_mcp() {
         let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("dead".to_owned()) };
-        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("wake", 10), ("language", 5), ("forms", 2), ("notes", 3), ("devin", 3), ("claude", 3)] {
+        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("wake", 9), ("language", 5), ("forms", 2), ("notes", 3), ("devin", 3), ("claude", 3)] {
             let say = |message: Value| respond(kind, &message, &ask);
             let hello = say(json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();
             assert_eq!((&hello["result"]["protocolVersion"], &hello["result"]["serverInfo"]["name"]), (&json!("2025-03-26"), &json!(kind)));

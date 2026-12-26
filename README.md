@@ -100,14 +100,11 @@ a window, with its own profile. Sites other than `localhost` need your approval,
 - Agents continue by themselves when something they started in the background ends, so you can tell one to wait and then go on. Claude does this
   on its own. Devin gets tools for it from the app: one to be woken when a command or subagent ends, and one to be woken after some time. Each time
   uses one turn. Agents never stop going on by themselves, unless you press Stop or turn on **Pause after going on by itself** in Settings. It is off at first; you choose the number (10 to begin with) and whether it counts for Devin, Claude or both.
-- Agents can also wait for a web page, such as a new message in a chat. Devin has a tool for it: the app opens the page in [ego lite](https://lite.ego.app)
-  with your sign-ins, only reads its text, and wakes Devin at the first change, or only when a certain outcome shows, such as passed or failed. It does not ask first: a line in the conversation names the site,
-  with a button to cancel, and the text goes to the model. What an agent waits for is also listed under **Background tasks**. Claude does it with a background command of its own.
-- Open a subagent under **Background tasks** to write to it with **Message this agent**. The main agent passes the message on, which takes a short turn.
-  Claude's subagents get it while they work or go on when they were done; Devin's cannot be interrupted, so the message waits until they are done.
-- If a site has an API behind it, Devin can wait for a field of its JSON answer instead, once or at every change. The app asks from a page of that site in ego
-  lite, so your sign-in counts; tokens stay in the browser, only the chosen fields go to the model, and only GET is used. Devin can also list and cancel
-  what it waits for. Timers and API watches go on in the same conversation after the app was restarted.
+- Devin can also wait for a web site, such as the status of a job: the app asks the site's API from one of its pages in [ego lite](https://lite.ego.app), so your
+  sign-in counts, and wakes Devin when a field changes, once or each time until a certain outcome. Tokens stay in the browser, only the chosen fields go
+  to the model, and only GET is used. It does not ask first: a line in the conversation names the site, with a button to cancel. Claude does it with a
+  background command of its own. Devin can list and cancel what it waits for, and it is also listed under **Background tasks**. Timers and API watches go on in
+  the same conversation after the app was restarted.
 - The sidebar shows how many things still run in the background of a session. Click the number to see them.
 - Devin and Claude share **notes** about a project: what one of them finds out, such as how to run the tests, the other knows at the start of its next session.
   You see every note and can undo it, and **Shared notes** in the Environment panel opens the list. Notes that look like passwords or keys are refused. The file is in
