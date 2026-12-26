@@ -391,6 +391,7 @@ pub fn open_memory(app: tauri::AppHandle, agent: String) -> Result<(), String> {
     let path = app.path();
     let folder = match agent.as_str() {
         "claude" => std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).map_or_else(|| path.home_dir().map(|home| home.join(".claude")), Ok),
+        "codex" => std::env::var_os("CODEX_HOME").map(PathBuf::from).map_or_else(|| path.home_dir().map(|home| home.join(".codex")), Ok),
         _ => path.config_dir().map(|config| config.join("devin")),
     };
     let folder = folder.map_err(|e| e.to_string())?;

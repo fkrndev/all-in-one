@@ -23,6 +23,12 @@ export function limitsOf(r) {
     kind: x.kind, name: KINDS[x.kind] ?? `${x.group === 'weekly' ? 'Weekly' : 'Usage'} limit${x.scope?.model?.display_name ? ` · ${x.scope.model.display_name}` : ''}`, percent: x.percent, resets: Date.parse(x.resets_at) || null }));
 }
 
+/** Codex's news about its limits, as `limitsOf` gives them. */
+export function codexLimits(rate, before = []) {
+  const now = [rate?.primary, rate?.secondary].filter((x) => typeof x?.usedPercent === 'number').map((x) => { const kind = x.windowDurationMins > 1440 ? 'weekly_all' : 'session'; return { kind, name: KINDS[kind], percent: Math.round(x.usedPercent), resets: x.resetsAt ? x.resetsAt * 1000 : null }; });
+  return [...now, ...before.filter((x) => !now.some((y) => y.name === x.name))].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** Updates from the news that comes with every answer. */
 export function freshen(limits, info) {
   const now = Object.entries(info?.unifiedWindows ?? {}).filter(([, x]) => typeof x?.utilization === 'number').map(([kind, x]) => ({ kind, name: KINDS[kind] ?? kind, percent: Math.round(x.utilization * 100), resets: x.resetsAt ? x.resetsAt * 1000 : null }));

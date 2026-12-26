@@ -4,6 +4,8 @@
 mod agenda;
 mod claude_sessions;
 mod code_map;
+mod codex;
+mod codex_sessions;
 mod combined;
 mod computer;
 mod connectors;
@@ -42,6 +44,7 @@ mod workspace;
 
 use acp::{Agent, Client, Event};
 use claude_sessions::{Reply, Sessions, own};
+use codex_sessions::{Codex, own as codex_own};
 use combined::Combined;
 use place::Place;
 use serde_json::{Value, json};
@@ -321,6 +324,9 @@ fn sign_in_command(agent: String, cwd: Option<String>) -> String {
     if cwd.is_some_and(|cwd| Place::of(cwd).remote()) {
         return format!("{} auth login", if agent == "claude" { "claude" } else { "devin" });
     }
+    if agent == "codex" {
+        return codex_sessions::program().map_or_else(|| "npm install -g @openai/codex; codex login".into(), |program| format!("& '{}' login", program.display().to_string().replace('\'', "''")));
+    }
     let program = if agent == "claude" { claude_sessions::program() } else { program() };
     format!("& '{}' auth login", program.display().to_string().replace('\'', "''"))
 }
@@ -328,7 +334,11 @@ fn sign_in_command(agent: String, cwd: Option<String>) -> String {
 /// The installed CLI version, for example "3000.17.16".
 #[tauri::command]
 async fn agent_version(agent: String) -> Result<Option<String>, String> {
-    let program = if agent == "claude" { claude_sessions::program() } else { program() };
+    let program = match agent.as_str() {
+        "claude" => claude_sessions::program(),
+        "codex" => codex_sessions::program().ok_or("Codex is not installed")?,
+        _ => program(),
+    };
     let text = run(program, &["--version"], 30).await?;
     Ok(text.split_whitespace().find(|word| word.starts_with(|c: char| c.is_ascii_digit()) && word.contains('.')).map(str::to_owned))
 }
@@ -336,13 +346,20 @@ async fn agent_version(agent: String) -> Result<Option<String>, String> {
 /// Signs out through the CLI's official command. Stored sessions are not deleted.
 #[tauri::command]
 async fn sign_out(agent: String) -> Result<(), String> {
+    if agent == "codex" {
+        return run(codex_sessions::program().ok_or("Codex is not installed")?, &["logout"], 30).await.map(drop);
+    }
     let program = if agent == "claude" { claude_sessions::program() } else { program() };
     run(program, &["auth", "logout"], 30).await.map(drop)
 }
 
 /// Stops the agent process, so that a new account is used when it starts again.
 #[tauri::command]
-async fn restart_agent(devin: State<'_, Devin>, claude: State<'_, Sessions>, agent: String) -> Result<(), String> {
+async fn restart_agent(devin: State<'_, Devin>, claude: State<'_, Sessions>, codex: State<'_, Codex>, agent: String) -> Result<(), String> {
+    if agent == "codex" {
+        codex.stop().await;
+        return Ok(());
+    }
     if agent == "claude" {
         claude.close_all().await;
     } else {
@@ -357,10 +374,23 @@ async fn claude_account(claude: State<'_, Sessions>) -> Answer {
     claude.account().await
 }
 
+#[tauri::command]
+async fn codex_account(app: AppHandle, codex: State<'_, Codex>) -> Answer {
+    codex.account(&app).await
+}
+
+#[tauri::command]
+async fn list_codex_sessions(app: AppHandle, codex: State<'_, Codex>) -> Answer {
+    codex.list(&app)
+}
+
 /// The Claude control requests the interface uses.
 #[tauri::command]
 async fn claude_control(app: AppHandle, claude: State<'_, Sessions>, session: String, request: Value) -> Answer {
     const ALLOWED: [&str; 7] = ["side_question", "get_context_usage", "get_usage", "mcp_status", "mcp_toggle", "mcp_reconnect", "stop_task"];
+    if let Some(id) = codex_own(&session) {
+        return app.state::<Codex>().control(&app, id, &request).await;
+    }
     let id = own(&session).ok_or("Not a Claude session")?;
     if !request["subtype"].as_str().is_some_and(|name| ALLOWED.contains(&name)) {
         return Err("Unknown request".into());
@@ -374,11 +404,17 @@ async fn claude_revert(app: AppHandle, claude: State<'_, Sessions>, session: Str
     if !["preview", "execute", "forkFromStep"].contains(&action.as_str()) {
         return Err(format!("Unknown: {action}"));
     }
+    if let Some(id) = codex_own(&session) {
+        return app.state::<Codex>().revert(&app, id, &action, &step).await;
+    }
     claude.revert(&app, own(&session).ok_or("Not a Claude session")?, &action, &step).await
 }
 
 #[tauri::command]
 async fn claude_folders(app: AppHandle, claude: State<'_, Sessions>, session: String, folders: Vec<String>) -> Result<(), String> {
+    if let Some(id) = codex_own(&session) {
+        return app.state::<Codex>().set_folders(&app, id, folders);
+    }
     claude.set_folders(&app, own(&session).ok_or("Not a Claude session")?, folders).await
 }
 
@@ -457,6 +493,9 @@ async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, 
     if agent == "claude" {
         return claude.create(&app, &cwd, "", Vec::new(), helper).await;
     }
+    if agent == "codex" {
+        return app.state::<Codex>().create(&app, &cwd, "", Vec::new(), helper).await;
+    }
     devin.create(&app, &cwd, helper).await
 }
 
@@ -464,6 +503,9 @@ async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, 
 async fn load_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, cwd: String, folders: Vec<String>, helper: Option<bool>) -> Answer {
     if let Some(id) = own(&session) {
         return claude.load(&app, id).await;
+    }
+    if let Some(id) = codex_own(&session) {
+        return app.state::<Codex>().load(&app, id).await;
     }
     let params = json!({ "sessionId": session, "cwd": cwd, "mcpServers": servers::for_devin(&app, &cwd, &session, helper == Some(true)).await, "additionalDirectories": folders });
     devin.request(&app, "session/load", params).await
@@ -474,6 +516,9 @@ async fn delete_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'
     if let Some(id) = own(&session) {
         return claude.delete(&app, id).await;
     }
+    if let Some(id) = codex_own(&session) {
+        return app.state::<Codex>().delete(&app, id).await;
+    }
     devin.request(&app, "session/delete", json!({ "sessionId": session })).await
 }
 
@@ -482,6 +527,9 @@ async fn rename_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'
     if let Some(id) = own(&session) {
         return claude.rename(&app, id, &title).await;
     }
+    if let Some(id) = codex_own(&session) {
+        return app.state::<Codex>().rename(&app, id, &title).await;
+    }
     devin.request(&app, "_cognition.ai/session/rename", json!({ "sessionId": session, "title": title })).await
 }
 
@@ -489,6 +537,9 @@ async fn rename_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'
 async fn set_option(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, option: String, value: String) -> Answer {
     if let Some(id) = own(&session) {
         return claude.set_option(&app, id, &option, &value).await;
+    }
+    if let Some(id) = codex_own(&session) {
+        return app.state::<Codex>().set_option(&app, id, &option, &value).await;
     }
     let params = json!({ "sessionId": session, "configId": option, "value": value });
     devin.request(&app, "session/set_config_option", params).await
@@ -531,6 +582,9 @@ async fn ask(app: &AppHandle, devin: &Devin, claude: &Sessions, session: &str, b
     if let Some(id) = own(session) {
         return claude.prompt(app, id, &blocks).await;
     }
+    if let Some(id) = codex_own(session) {
+        return app.state::<Codex>().prompt(app, id, &blocks).await;
+    }
     let mut params = json!({ "sessionId": session, "prompt": blocks });
     if side {
         params["_meta"] = json!({ "cognition.ai/chain": "side" });
@@ -539,16 +593,22 @@ async fn ask(app: &AppHandle, devin: &Devin, claude: &Sessions, session: &str, b
 }
 
 #[tauri::command]
-async fn cancel(devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String) -> Result<(), String> {
+async fn cancel(devin: State<'_, Devin>, claude: State<'_, Sessions>, codex: State<'_, Codex>, session: String) -> Result<(), String> {
     if let Some(id) = own(&session) {
         return claude.interrupt(id).await;
+    }
+    if let Some(id) = codex_own(&session) {
+        return codex.interrupt(id).await;
     }
     devin.running(&session).await?.notify("session/cancel", json!({ "sessionId": session }));
     Ok(())
 }
 
 #[tauri::command]
-async fn answer_permission(devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, id: Value, option: Option<String>, command: Option<String>) -> Result<(), String> {
+async fn answer_permission(devin: State<'_, Devin>, claude: State<'_, Sessions>, codex: State<'_, Codex>, session: String, id: Value, option: Option<String>, command: Option<String>) -> Result<(), String> {
+    if codex_own(&session).is_some() {
+        return codex.answer(id.as_str().unwrap_or_default(), Reply::Permission { option, command }).await;
+    }
     if let Some(own) = own(&session) {
         return claude.answer(own, id.as_str().unwrap_or_default(), Reply::Permission { option, command }).await;
     }
@@ -557,7 +617,10 @@ async fn answer_permission(devin: State<'_, Devin>, claude: State<'_, Sessions>,
 }
 
 #[tauri::command]
-async fn answer_question(devin: State<'_, Devin>, claude: State<'_, Sessions>, session: String, id: Value, answer: Value) -> Result<(), String> {
+async fn answer_question(devin: State<'_, Devin>, claude: State<'_, Sessions>, codex: State<'_, Codex>, session: String, id: Value, answer: Value) -> Result<(), String> {
+    if codex_own(&session).is_some() {
+        return codex.answer(id.as_str().unwrap_or_default(), Reply::Question(answer)).await;
+    }
     if let Some(own) = own(&session) {
         return claude.answer(own, id.as_str().unwrap_or_default(), Reply::Question(answer)).await;
     }
@@ -578,6 +641,7 @@ fn main() {
         .manage(Sessions::default())
         .manage(Combined::default())
         .manage(terminal::Terminals::default())
+        .manage(Codex::default())
         .manage(shells::Shells::default())
         .manage(notify::Alarm::default())
         .manage(dictation::Dictation::default())
@@ -606,7 +670,7 @@ fn main() {
             search::search_sessions, initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_comments, git::pr_auto_merge, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             snapshot::turn_start, snapshot::turn_end, snapshot::turn_swap, snapshot::turn_forget, combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, notebook::notes_for_agents, notebook::shared_notes, notebook::add_note, notebook::remove_note, notebook::restore_note, notebook::open_shared_notes, computer::computer_for_agents, computer::computer_about, computer::computer_use, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::microphone_blocked, dictation::open_microphone_settings, dictation::stop_dictation, list_claude_sessions, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, updates::update_agent, watch::watch_api, extras::own_sounds, extras::add_sound, extras::read_sound, extras::remove_sound, extras::containers, extras::container_do, extras::container_log, extras::app_newest, extras::app_download, extras::app_install, watch::unwatch_page, follow::follow_target, follow::follow_file, follow::unfollow_file, lsp::lsp_about, lsp::lsp_ask, env_file::env_about, env_file::env_save, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
+            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, notebook::notes_for_agents, notebook::shared_notes, notebook::add_note, notebook::remove_note, notebook::restore_note, notebook::open_shared_notes, computer::computer_for_agents, computer::computer_about, computer::computer_use, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::microphone_blocked, dictation::open_microphone_settings, dictation::stop_dictation, list_claude_sessions, list_codex_sessions, codex_account, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, updates::update_agent, watch::watch_api, extras::own_sounds, extras::add_sound, extras::read_sound, extras::remove_sound, extras::containers, extras::container_do, extras::container_log, extras::app_newest, extras::app_download, extras::app_install, watch::unwatch_page, follow::follow_target, follow::follow_file, follow::unfollow_file, lsp::lsp_about, lsp::lsp_ask, env_file::env_about, env_file::env_save, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::list_folder, workspace::make_entry, workspace::rename_entry, workspace::changes, workspace::file_versions, workspace::compare, workspace::compare_choices, workspace::read_image, workspace::read_text, workspace::save_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, plugins::list_plugins, plugins::preview_plugin, plugins::change_plugin, connectors::add_connector, connectors::remove_connector, connectors::sign_in_connector, kill_task,
@@ -622,6 +686,7 @@ fn main() {
                     app.state::<dictation::Call>().0.close().await;
                     app.state::<preview::Preview>().close().await;
                     app.state::<devserver::Servers>().stop_all().await;
+                    app.state::<Codex>().stop().await;
                     app.state::<Sessions>().close_all().await;
                     app.state::<Devin>().stop_all().await;
                     lsp::close(app).await;

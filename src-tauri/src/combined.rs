@@ -3,6 +3,7 @@
 //! The agents' own storage is never touched.
 
 use crate::claude_sessions::{Sessions, own};
+use crate::codex_sessions::{self, Codex};
 use crate::{Answer, Devin, handoff, snapshot};
 use claude::store::Store;
 use serde_json::{Value, json};
@@ -65,7 +66,7 @@ impl Combined {
 }
 
 fn agent_of(session: &str) -> &'static str {
-    if own(session).is_some() { "claude" } else { "devin" }
+    if own(session).is_some() { "claude" } else if codex_sessions::own(session).is_some() { "codex" } else { "devin" }
 }
 
 /// For the interface: without the text of the handover note.
@@ -85,6 +86,7 @@ fn strings(list: &Value) -> Vec<String> {
 async fn history(app: &AppHandle, devin: &Devin, claude: &Sessions, session: &str, about: &Value) -> Result<Vec<Value>, String> {
     match own(session) {
         Some(id) => claude.history(app, id),
+        None if codex_sessions::own(session).is_some() => app.state::<Codex>().history(app, codex_sessions::own(session).unwrap_or_default()),
         None => Ok(devin.replay(app, session, &about["cwd"], &about["folders"]).await?.0),
     }
 }
@@ -93,6 +95,8 @@ async fn create(app: &AppHandle, devin: &Devin, claude: &Sessions, agent: &str, 
     let cwd = about["cwd"].as_str().unwrap_or_default();
     let mut made = if agent == "claude" {
         claude.create(app, cwd, about["title"].as_str().unwrap_or_default(), strings(&about["folders"]), false).await?
+    } else if agent == "codex" {
+        app.state::<Codex>().create(app, cwd, about["title"].as_str().unwrap_or_default(), strings(&about["folders"]), false).await?
     } else {
         devin.create(app, cwd, false).await?
     };
@@ -105,6 +109,7 @@ async fn open(app: &AppHandle, devin: &Devin, claude: &Sessions, agent: &str, ab
     let Some(session) = about["parts"][agent].as_str().map(str::to_owned) else { return create(app, devin, claude, agent, about).await };
     let opened = match own(&session) {
         Some(id) => claude.reopen(app, id, strings(&about["folders"])).await,
+        None if codex_sessions::own(&session).is_some() => app.state::<Codex>().reopen(app, codex_sessions::own(&session).unwrap_or_default(), strings(&about["folders"])).await,
         None => devin.replay(app, &session, &about["cwd"], &about["folders"]).await,
     };
     match opened {
@@ -139,7 +144,7 @@ pub async fn switch_agent(
 ) -> Answer {
     let store = combined.store(&app)?;
     let from = agent_of(&session);
-    if !["devin", "claude"].contains(&to.as_str()) || from == to {
+    if !["devin", "claude", "codex"].contains(&to.as_str()) || from == to {
         return Err(format!("Cannot switch from {from} to {to}"));
     }
     let id = link.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -187,6 +192,9 @@ pub async fn switch_agent(
     if let Some(id) = own(&session) {
         claude.keep(&app, id)?;
         claude.close(id).await;
+    } else if let Some(id) = codex_sessions::own(&session) {
+        app.state::<Codex>().keep(&app, id)?;
+        app.state::<Codex>().close(id).await;
     }
     Ok(json!({ "link": shown(store.about(&id)?), "session": target.session, "configOptions": target.options, "created": target.created, "divider": divider }))
 }
@@ -228,6 +236,7 @@ pub async fn delete_link(app: AppHandle, combined: State<'_, Combined>, devin: S
         let Some(session) = session.as_str() else { continue };
         let deleted = match own(session) {
             Some(id) => claude.delete(&app, id).await,
+            None if codex_sessions::own(session).is_some() => app.state::<Codex>().delete(&app, codex_sessions::own(session).unwrap_or_default()).await,
             None => devin.request(&app, "session/delete", json!({ "sessionId": session })).await,
         };
         // Agents do not store a session that never received a message.

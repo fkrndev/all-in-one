@@ -5,12 +5,15 @@ use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone)]
 pub struct Store(PathBuf);
 
 type Outcome<T> = Result<T, String>;
+
+static WRITING: Mutex<()> = Mutex::new(());
 
 fn text(e: impl std::fmt::Display) -> String {
     format!("Could not use the saved conversation: {e}")
@@ -48,8 +51,23 @@ impl Store {
         serde_json::from_slice(&data).map_err(text)
     }
 
-    /// Replaces what is known about a session. Written to a temporary file first, so an interruption cannot damage it.
-    pub fn describe(&self, id: &str, mut about: Value) -> Outcome<()> {
+    /// Changes what is known about a session. Two changes at the same time follow each other, so that neither is lost.
+    pub fn change(&self, id: &str, edit: impl FnOnce(&mut Value)) -> Outcome<Value> {
+        let _alone = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut about = self.about(id)?;
+        edit(&mut about);
+        self.put(id, about.clone())?;
+        Ok(about)
+    }
+
+    /// Replaces what is known about a session.
+    pub fn describe(&self, id: &str, about: Value) -> Outcome<()> {
+        let _alone = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        self.put(id, about)
+    }
+
+    /// Written to a temporary file first, so an interruption cannot damage it.
+    fn put(&self, id: &str, mut about: Value) -> Outcome<()> {
         about["id"] = id.into();
         about["updatedAt"] = now().into();
         write_whole(&self.file(id, "json")?, &serde_json::to_vec_pretty(&about).map_err(text)?).map_err(text)
@@ -126,6 +144,20 @@ mod tests {
         assert_eq!(iso(0, 0), "1970-01-01T00:00:00.000Z");
         assert_eq!(iso(951_782_400, 5), "2000-02-29T00:00:00.005Z");
         assert_eq!(iso(1_798_070_399, 999), "2026-12-23T23:59:59.999Z");
+    }
+
+    #[test]
+    fn changes_at_the_same_time_are_all_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        store.describe("a", json!({})).unwrap();
+        std::thread::scope(|scope| {
+            for n in 0..8 {
+                let store = store.clone();
+                scope.spawn(move || (0..10).for_each(|i| drop(store.change("a", |about| about[format!("{n}-{i}")] = true.into()).unwrap())));
+            }
+        });
+        assert_eq!(store.about("a").unwrap().as_object().unwrap().len(), 82);
     }
 
     #[test]

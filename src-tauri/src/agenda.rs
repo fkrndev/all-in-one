@@ -21,7 +21,7 @@ pub fn tools() -> Value {
             "repeat": choice("How often it runs. manual means only when the user presses Run now", &["once", "hourly", "daily", "weekdays", "weekly", "manual"]),
             "time": text("Local time as HH:MM in 24-hour form. For hourly only the minutes count"), "date": text("Local date as YYYY-MM-DD, for once"),
             "day": choice("The day, for weekly", &["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]),
-            "agent": choice("Who does it. Leave it out for yourself", &["devin", "claude"]),
+            "agent": choice("Who does it. Leave it out for yourself", &["devin", "claude", "codex"]),
         }), &["name", "message", "repeat"], false),
         tool("remove", "Propose deleting a scheduled task. The user confirms it.", json!({ "id": id }), &["id"], false),
     ])

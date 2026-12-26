@@ -47,7 +47,7 @@ export function proposal(args, old, now) {
   if (text('message')) t.prompt = text('message');
   if (!t.name || !t.prompt) return 'Give the task a name and a message.';
   if (args.repeat !== undefined) { if (!Object.hasOwn(REPEAT, args.repeat)) return `repeat must be one of: ${Object.keys(REPEAT).join(', ')}.`; t.repeat = args.repeat; }
-  if (args.agent !== undefined) { if (!agents[args.agent]) return 'agent must be devin or claude.'; if (t.agent !== args.agent) Object.assign(t, { agent: args.agent, model: '', mode: '' }); }
+  if (args.agent !== undefined) { if (!agents[args.agent]) return `agent must be one of ${Object.keys(agents).join(', ')}.`; if (t.agent !== args.agent) Object.assign(t, { agent: args.agent, model: '', mode: '' }); }
   if (args.time !== undefined) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(args.time)) return 'time must be HH:MM in 24-hour form, such as 09:00.'; t.time = args.time; }
   else if (!old.id && t.repeat !== 'manual') return 'Give the time as HH:MM.';
   if (args.day !== undefined) { if (!DAYS.includes(args.day)) return `day must be one of: ${DAYS.join(', ')}.`; t.day = DAYS.indexOf(args.day); } else if (t.repeat === 'weekly' && old.repeat !== 'weekly') return 'Give the day for a weekly task.';

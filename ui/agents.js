@@ -28,6 +28,19 @@ export const agents = {
     editsCommands: true,
     continuesAlone: true,
   },
+  codex: {
+    id: 'codex',
+    name: 'Codex',
+    // The CLI names its own usual model.
+    defaults: [],
+    startMode: 'default',
+    featured: [/-astra$/, /-sol$/, /-luna$/],
+    paidBadge: '',
+    instructions: 'AGENTS.md',
+    extras: false,
+    editsCommands: false,
+    continuesAlone: false,
+  },
 };
 
 /** All agents that ever worked on this session. */
@@ -37,4 +50,4 @@ export const otherThan = (agent) => (agent === agents.devin ? agents.claude : ag
 /** An error because the quota ran out, not because of going too fast or another problem that can be tried again. */
 export const outOfQuota = (text) => /quota[^.\n]*(exhausted|exceeded|used up|reached)|exhausted[^.\n]*quota|(session|weekly|usage|5-hour|opus|sonnet|subscription) limit|purchase on-demand usage/i.test(text);
 
-export const agentOf = (s) => (s?.id?.startsWith('claude:') ? agents.claude : agents.devin);
+export const agentOf = (s) => (s?.id?.startsWith('claude:') ? agents.claude : s?.id?.startsWith('codex:') ? agents.codex : agents.devin);

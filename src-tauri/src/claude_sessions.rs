@@ -50,11 +50,7 @@ impl Sessions {
     }
 
     fn change(&self, app: &AppHandle, id: &str, edit: impl FnOnce(&mut Value)) -> Result<Value, String> {
-        let store = self.store(app)?;
-        let mut about = store.about(id)?;
-        edit(&mut about);
-        store.describe(id, about.clone())?;
-        Ok(about)
+        self.store(app)?.change(id, edit)
     }
 
     /// The account according to the CLI. A subscription comes first; an API key in the environment is only used without one.
@@ -471,7 +467,7 @@ pub enum Reply {
 }
 
 /// The record is never overwritten: what was undone is only marked, and skipped when reading.
-fn rewound(updates: Vec<Value>) -> Vec<Value> {
+pub fn rewound(updates: Vec<Value>) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::with_capacity(updates.len());
     for update in updates {
         if update["sessionUpdate"] != "rewind" {
@@ -488,16 +484,16 @@ fn mark(update: &Value) -> Option<&str> {
     update["_meta"]["cognition.ai/clientMessageId"].as_str().filter(|_| update["sessionUpdate"] == "user_message_chunk")
 }
 
-struct Step {
-    id: String,
-    summary: String,
+pub struct Step {
+    pub id: String,
+    pub summary: String,
     /// Its place in the record, and Claude's last message before it.
-    at: usize,
+    pub at: usize,
     before: Option<String>,
 }
 
 /// Messages that start a turn. A message sent during a turn has no cutting point of its own.
-fn steps(history: &[Value]) -> Vec<Step> {
+pub fn steps(history: &[Value]) -> Vec<Step> {
     let (mut out, mut idle, mut leaf) = (Vec::<Step>::new(), true, None);
     for (at, update) in history.iter().enumerate() {
         if update["sessionUpdate"] == "turn_end" {
@@ -548,7 +544,7 @@ pub fn program() -> PathBuf {
         .unwrap_or_else(|| "claude".into())
 }
 
-fn folders(about: &Value) -> Vec<String> {
+pub fn folders(about: &Value) -> Vec<String> {
     about["folders"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
@@ -578,7 +574,7 @@ fn content(blocks: &[Value]) -> Value {
     out.into()
 }
 
-fn path(uri: &str) -> String {
+pub fn path(uri: &str) -> String {
     let text = uri.strip_prefix("file:///").unwrap_or(uri);
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();

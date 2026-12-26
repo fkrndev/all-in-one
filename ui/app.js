@@ -48,7 +48,7 @@ import { messenger } from './messenger.js';
 import { sideChat, RECAP } from './sidechat.js';
 import { usageView, usageCard, isReport } from './usage.js';
 import { agents, agentOf, agentsOf, otherThan, outOfQuota } from './agents.js';
-import { contextOf, sessionOf, limitsOf, freshen, resetText, limitText, connectorsOf, accountOf } from './claude.js';
+import { contextOf, sessionOf, limitsOf, codexLimits, freshen, resetText, limitText, connectorsOf, accountOf } from './claude.js';
 import { alarm, asksUser } from './alarm.js';
 import { dictation, LANGUAGES } from './dictation.js';
 import { backdrop } from './backdrop.js';
@@ -87,18 +87,20 @@ const chosen = () => agents[store.get('agent', 'devin')] ?? agents.devin;
 
 /** The code map for agents: { on, status, error }. */
 let codeMap = { on: true, status: 'missing' }, paintCodeMap = () => {};
-/** The limits of the Claude plan, the same for all of its sessions. */
-let limits = [], warned = null;
+/** The limits of each agent's plan, the same for all of its sessions. */
+const limits = { claude: [], codex: [] };
+let warned = null;
 /** Devin only shows its remaining quota in its own terminal and on its website. */
 function plan(s) {
-  if (s && agentOf(s) === agents.claude) return { limits: limits.map((x) => ({ ...x, reset: resetText(x.resets) })), link: limits.length ? null : { text: 'Plan limits appear after Claude answers.', label: '', url: '' } };
+  const mine = s && limits[agentOf(s).id];
+  if (mine) return { limits: mine.map((x) => ({ ...x, reset: resetText(x.resets) })), link: mine.length ? null : { text: `Plan limits appear after ${agentOf(s).name} answers.`, label: '', url: '' } };
   return { limits: [], link: { text: 'Devin shows your remaining quota on its website:', label: 'open usage', url: 'https://app.devin.ai/settings/usage' } };
 }
 /** Warns once per period before the quota really runs out. */
-function setLimits(s, next) {
-  limits = next;
-  const tight = limits.find((x) => x.percent >= 90 && x.percent < 100), key = tight && `${tight.name}|${tight.resets}`;
-  if (tight && s && !s.helperOf && warned !== key) { warned = key; talk.offer(s, `Claude has used ${tight.percent}% of its ${tight.name}. It ${resetText(tight.resets)}.`, 'Switch to Devin', () => switchAgent(s, agents.devin)); }
+function setLimits(s, next, agent = agentOf(s)) {
+  limits[agent.id] = next;
+  const tight = next.find((x) => x.percent >= 90 && x.percent < 100), key = tight && `${agent.id}|${tight.name}|${tight.resets}`;
+  if (tight && s && !s.helperOf && warned !== key) { warned = key; talk.offer(s, `${agent.name} has used ${tight.percent}% of its ${tight.name}. It ${resetText(tight.resets)}.`, `Switch to ${otherThan(agent).name}`, () => switchAgent(s, otherThan(agent))); }
   refresh();
 }
 let focused = true;
@@ -180,11 +182,11 @@ async function askAside(s, text) {
   if (agentOf(s) === agents.devin) return invoke('prompt', { session: s.id, blocks: [{ type: 'text', text }], side: true });
   const side = s.side, history = side.history ??= [];
   const { response } = await invoke('claude_control', { session: s.id, request: { subtype: 'side_question', question: text, history } });
-  if (!response) throw 'Claude had no answer. Try again, or ask in the main chat.';
+  if (!response) throw `${agentOf(s).name} had no answer. Try again, or ask in the main chat.`;
   history.push({ question: text, response });
   talk.stream(side, 'agent', { type: 'text', text: response });
 }
-const changes = changesPanel({ review: () => current?.review ?? null, reviewers: () => { const now = current ? agentOf(current) : agents.devin; return [now, otherThan(now)].map((a) => ({ id: a.id, name: a.name, now: a === now })); }, startReview: (id) => { if (current) startReview(current, agents[id]); }, findingActions: { fix: fixFindings, change: findingsChanged }, pullMenu, fixing: (pr) => Boolean(current && watcher.fixing(markOf(current), pr.number)), created: (url) => { if (current) ownPull(current, url); }, openFile: (path) => dock.openFile(path), mention: (path) => { if (current) box.insert(`${mention(path)} `); }, panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
+const changes = changesPanel({ review: () => current?.review ?? null, reviewers: () => { const now = current ? agentOf(current) : agents.devin; return [now, ...Object.values(agents).filter((a) => a !== now)].map((a) => ({ id: a.id, name: a.name, now: a === now })); }, startReview: (id) => { if (current) startReview(current, agents[id]); }, findingActions: { fix: fixFindings, change: findingsChanged }, pullMenu, fixing: (pr) => Boolean(current && watcher.fixing(markOf(current), pr.number)), created: (url) => { if (current) ownPull(current, url); }, openFile: (path) => dock.openFile(path), mention: (path) => { if (current) box.insert(`${mention(path)} `); }, panel: changesNode, visible: () => dock.showing('changes'), folder: () => current?.cwd, guard, title: () => (current && !current.empty ? current.title : ''), agent: () => agentOf(current).name, busy: () => Boolean(current?.busy),
   send: (text) => { const s = current; if (!s) return; guard(async () => { await prepare(s); const message = { text, blocks: [{ type: 'text', text }] }; if (s.busy) s.queue.push(message); else deliver(s, message); refresh(); }); }, found: (git) => { env.setGit(git); env.draw(current); } });
 function suggestions() { return store.get('suggestions', true); }
 function teamwork() { return store.get('teamwork', true); }
@@ -375,12 +377,15 @@ async function loadList() {
     Object.assign(session(info.parts[info.active], info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.folders ?? [], link: info });
   }
   // Helper sessions from an earlier run: not shown, and deleted. Claude's are deleted by its own record.
-  for (const id of store.get('helpers', [])) { inside.add(id); if (!id.startsWith('claude:')) invoke('delete_session', { session: id }).catch(() => {}); }
+  for (const id of store.get('helpers', [])) { inside.add(id); if (!/^(claude|codex):/.test(id)) invoke('delete_session', { session: id }).catch(() => {}); }
   store.set('helpers', []);
   // A failure of one agent must not hide the sessions of the other.
   const claude = invoke('list_claude_sessions').then((list) => {
     for (const info of list) if (!inside.has(info.sessionId)) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
     refresh();
+  });
+  const codex = invoke('list_codex_sessions').then((list) => {
+    for (const info of list) if (!inside.has(info.sessionId)) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
   });
   // Sessions of Devin on other computers are only asked for once that computer is used. Until then this list remembers them.
   for (const info of store.get('away', [])) if (!inside.has(info.id)) { invoke('session_home', { session: info.id, cwd: info.cwd }); Object.assign(session(info.id, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.folders ?? [] }); }
@@ -396,7 +401,7 @@ async function loadList() {
     }
     for (const id of stale) if (!sessions.has(id)) unused.remove(id);
   });
-  for (const result of await Promise.allSettled([claude, devin])) if (result.status === 'rejected') throw result.reason;
+  for (const result of await Promise.allSettled([claude, codex, devin])) if (result.status === 'rejected') throw result.reason;
 }
 
 // Sessions from Claude Desktop and the terminal. Their content is only read when opened, and becomes this app's when continued.
@@ -454,7 +459,7 @@ const startOptions = (cwd, agent) => store.get('saved', {})[savedKey(cwd, agent)
 const keepable = (s) => ['mode', 'model', 'thought_level'].flatMap((id) => s.options.filter((o) => o.id === id && !/^bypass/.test(o.currentValue)).map((o) => ({ id, currentValue: o.currentValue })));
 const same = (s, wanted) => {
   const start = new Map(wanted.map((o) => [o.id, o.currentValue]));
-  return keepable(s).every((o) => (start.get(o.id) ?? (o.id === 'mode' ? agentOf(s).startMode : o.id === 'thought_level' && agentOf(s) === agents.claude ? 'default' : o.currentValue)) === o.currentValue);
+  return keepable(s).every((o) => (start.get(o.id) ?? (o.id === 'mode' ? agentOf(s).startMode : o.id === 'thought_level' && !agentOf(s).extras ? 'default' : o.currentValue)) === o.currentValue);
 };
 
 /** The last models and modes each agent offered, for forms that have no session. */
@@ -791,7 +796,7 @@ async function select(s, remember = true) {
   show(s);
   if (!s.ready || s.folded) await guard(() => prepare(s), () => select(s));
   setTimeout(release, 3000);
-  if (s.ready && agentOf(s) === agents.claude && !limits.length) invoke('claude_control', { session: s.id, request: { subtype: 'get_usage' } }).then((r) => setLimits(null, limitsOf(r))).catch(() => {});
+  if (s.ready && limits[agentOf(s).id]?.length === 0) invoke('claude_control', { session: s.id, request: { subtype: 'get_usage' } }).then((r) => setLimits(null, limitsOf(r), agentOf(s))).catch(() => {});
   scroll.scrollTop = scroll.scrollHeight;
   refresh();
 }
@@ -819,6 +824,7 @@ async function reconnected() {
 
 function openPage(kind) {
   guard(async () => {
+    if (['permissions', 'hooks', 'plugins'].includes(kind) && (current ? agentOf(current) : chosen()) === agents.codex) throw 'Codex keeps these settings in its own app and in ~/.codex/config.toml. This page does not change them yet.';
     if (kind === 'permissions' || kind === 'hooks') {
       if (!folder()) throw 'Open a project folder first.';
       if (placeOf(current?.cwd ?? folder())) throw `This page changes the settings of this computer. For ${placeOf(current?.cwd ?? folder()).name}, use the agent’s own commands in the terminal there.`;
@@ -1059,10 +1065,10 @@ async function confirmRemove(s) {
   const tree = apart(s.cwd), shared = tree && [...sessions.values()].some((x) => x !== s && !x.helperOf && x.cwd === s.cwd);
   const work = tree && !shared ? await invoke('worktree_state', { root: tree.root, branch: tree.branch }).catch(() => null) : null, spare = work && !work.dirty && !work.commits;
   const fate = !tree || shared ? [] : [spare ? `Its worktree on ${tree.branch} has no work left in it and is deleted too.` : `Its worktree stays, because it has work that is nowhere else: ${tree.root}`];
-  if (!await confirmAction('Delete this session?', [`“${s.title}” will be deleted${s.link ? ' from Devin and Claude' : agentOf(s).extras ? ' from Devin' : ', together with the copy Claude Code keeps on this computer'}. This can't be undone.`, ...fate], 'Delete')) return;
+  if (!await confirmAction('Delete this session?', [`“${s.title}” will be deleted${s.link ? ` from ${agentsOf(s).map((a) => a.name).join(' and ')}` : agentOf(s).extras ? ' from Devin' : ', together with the copy ' + (agentOf(s) === agents.codex ? 'Codex' : 'Claude Code') + ' keeps on this computer'}. This can't be undone.`, ...fate], 'Delete')) return;
   guard(async () => {
     const home = s.home, left = await remove(s);
-    if (left) setTimeout(() => guard(() => { throw `The session is deleted here, but Claude Code's own copy could not be: ${left}`; }), 300);
+    if (left) setTimeout(() => guard(() => { throw `The session is deleted here, but the agent's own copy could not be: ${left}`; }), 300);
     // If this continued a Claude Desktop session, the original appears again.
     if (agentsOf(s).includes(agents.claude)) loadOutside();
     if (s === current) { current = null; await startIn(home); }
@@ -1119,7 +1125,7 @@ const accounts = new Map();
 let shownAccount = null;
 const readAccount = (agent) => (agent === agents.devin
   ? invoke('devin_info', { kind: 'account' }).then((text) => { const x = parseAccount(text); return { ...x, signedIn: Boolean(x.name || x.email), name: x.name || 'Not signed in' }; })
-  : invoke('claude_account').then(accountOf));
+  : invoke(`${agent.id}_account`).then(accountOf));
 function loadAccount(agent) {
   if (accounts.has(agent.id)) return;
   accounts.set(agent.id, { name: agent.name, plan: '', email: '' });
@@ -1127,7 +1133,8 @@ function loadAccount(agent) {
 }
 function drawAccount(agent) {
   // Both are read, because the account menu offers to switch accounts for each agent.
-  Object.values(agents).forEach(loadAccount);
+  // Asking Codex starts it, so that waits until it is used or the menu opens.
+  for (const a of Object.values(agents)) if (a !== agents.codex || a === agent) loadAccount(a);
   const x = accounts.get(agent.id), key = JSON.stringify([agent.id, x]);
   if (key === shownAccount) return;
   shownAccount = key;
@@ -1185,6 +1192,7 @@ async function signIn(agent) {
   }
 }
 $('account').onclick = () => {
+  loadAccount(agents.codex);
   menu($('account'), [{ label: 'Settings', icon: 'gear', run: openSettings },
     '-', ...Object.values(agents).map((agent) => {
       const x = accounts.get(agent.id);
@@ -1594,11 +1602,11 @@ const speaks = speaker({
 function announce(s, task) {
   if (agentOf(s).continuesAlone) return;
   s.exited = Date.now();
-  if (!s.auto || (task.kind !== 'agent' && !s.busy && wakes())) return;
+  if (!s.auto || (task.kind !== 'agent' && !s.busy && agentOf(s) === agents.devin && wakes())) return;
   s.finished.push(task);
   clearTimeout(s.timer);
   // Newer Devin versions usually wake up by themselves. Telling them from here is only for when they do not.
-  const patient = wakesItself(versions.devin);
+  const patient = agentOf(s) === agents.devin && wakesItself(versions.devin);
   s.timer = setTimeout(tell, 1500);
   function tell() {
     if (patient && !s.busy && Date.now() - s.exited < PATIENCE) { s.timer = setTimeout(tell, PATIENCE); return; }
@@ -1765,7 +1773,10 @@ async function deliver(s, message) {
   s.halt = false;
   s.hint = null;
   try {
-    if (s.running === 1) await openTurn(s);
+    // A message sent right after the first one must not overtake it while the files are being recorded.
+    if (s.running === 1) { s.opening = openTurn(s).then(() => { s.openedAt = Date.now(); }); await s.opening; }
+    // Two calls to the app at the same moment can arrive in either order.
+    else { await s.opening; if (Date.now() - s.openedAt < 150) await new Promise((r) => setTimeout(r, 150)); }
     // Devin merges a message sent while it works into the running turn.
     const answer = invoke('prompt', { session: s.id, blocks: message.blocks, side: false, link: s.link?.id ?? null });
     // Stopped while the project was being recorded: the message still reaches the agent, which then stops.
@@ -2011,7 +2022,7 @@ async function report1(s, name) {
   const get = (subtype) => invoke('claude_control', { session: s.id, request: { subtype } });
   if (name === '/context') return { text: '', meta: { 'cognition.ai/contextUsage': contextOf(await get('get_context_usage')) } };
   const usage = await get('get_usage');
-  setLimits(null, limitsOf(usage));
+  setLimits(null, limitsOf(usage), agentOf(s));
   return { text: '', meta: { 'cognition.ai/sessionStats': { requests: sessionOf(usage) } } };
 }
 
@@ -2251,7 +2262,7 @@ function claudeNotice(s, name, params) {
   if (name === 'context') s.usage = { used: params.used, size: s.window ?? 0 };
   if (name === 'cost') { s.window = params.window ?? s.window; if (s.usage) s.usage.size = s.window ?? 0; }
   if (name === 'mode' && s.options.find((o) => o.id === 'mode')?.currentValue !== params.mode) invoke('claude_mode_changed', { session: s.id, mode: params.mode });
-  if (name === 'rate_limit') { setLimits(s, freshen(limits, params)); const text = limitText(params); if (text && s.limit !== text) talk.note(s, text, 'error'); s.limit = text; }
+  if (name === 'rate_limit') { setLimits(s, freshen(limits.claude, params)); const text = limitText(params); if (text && s.limit !== text) talk.note(s, text, 'error'); s.limit = text; }
   if (name === 'ask_canceled') s.asks.get(params.id)?.(null);
   if (name === 'compacted') talk.note(s, 'The conversation was summarized to free up context.');
   if (name === 'retry') talk.doing(s, `Trying again (${params.attempt} of ${params.max})`);
@@ -2260,6 +2271,7 @@ function claudeNotice(s, name, params) {
 }
 
 await listen('notice', ({ payload: { name, params } }) => {
+  if (name === 'codex/limits') { const rate = params.rateLimits; if (rate?.limitId && rate.limitId !== 'codex') return; const s = [current, second, ...sessions.values()].find((x) => x && agentOf(x) === agents.codex); if (s) setLimits(s, codexLimits(rate, limits.codex)); return; }
   if (name.startsWith('claude/')) { const s = sessions.get(params.sessionId); if (s) claudeNotice(s, name.slice(7), params); return; }
   if (name === 'revert/stepsUpdated') {
     const s = sessions.get(params.sessionId);

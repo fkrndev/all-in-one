@@ -55,6 +55,9 @@ fn reason(err: &str) -> String {
 /// Updates one CLI. The answer is what it said. Devin's file cannot be replaced while it is used, so the caller waits until Devin is not working.
 #[tauri::command]
 pub async fn update_agent(devin: State<'_, Devin>, agent: String) -> Result<String, String> {
+    if agent == "codex" {
+        return Err("The Codex app updates it by itself. If you installed it with npm, run `npm install -g @openai/codex`.".into());
+    }
     let program = if agent == "claude" { crate::claude_sessions::program() } else { crate::program() };
     let said = say(program, &["update"]).await?;
     let all = format!("{}\n{}", said.out, said.err);

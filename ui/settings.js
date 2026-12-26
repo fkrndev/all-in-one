@@ -49,7 +49,7 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
   look.onchange = () => setTheme(look.value);
   const limit = el('select', { ariaLabel: 'How many times in a row' }, ...[...new Set([5, 10, 25, 50, 100, pause.limit()])].sort((a, b) => a - b).map((n) => el('option', { value: n, textContent: `After ${n} times`, selected: n === pause.limit() })));
   limit.onchange = () => pause.set('limit', Number(limit.value));
-  const whom = el('select', { ariaLabel: 'Which agents are paused' }, ...[['both', 'Devin and Claude'], ['devin', 'Only Devin'], ['claude', 'Only Claude']].map(([value, textContent]) => el('option', { value, textContent, selected: value === pause.who() })));
+  const whom = el('select', { ariaLabel: 'Which agents are paused' }, ...[['both', 'All agents'], ['devin', 'Only Devin'], ['claude', 'Only Claude'], ['codex', 'Only Codex']].map(([value, textContent]) => el('option', { value, textContent, selected: value === pause.who() })));
   whom.onchange = () => pause.set('who', whom.value);
   const details = el('div', { className: 'pause-details', hidden: !pause.on() }, limit, whom);
   const pauseItem = item('Pause after going on by itself', 'Agents are woken when a command ends, a file or page changes, or a time has passed. When this is off, they never stop by themselves. When it is on, they wait for you after a number of times in a row, so that a loop cannot use up your quota.', toggle('Pause after going on by itself', pause.on, (on) => { pause.set('on', on); details.hidden = !on; }));

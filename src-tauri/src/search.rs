@@ -11,7 +11,7 @@ use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, Manager};
 
 const KEEP: Duration = Duration::from_secs(180);
 
@@ -166,14 +166,20 @@ fn devin(database: &Path, query: &str, words: &[Regex]) -> rusqlite::Result<Vec<
 pub async fn search_sessions(app: AppHandle, search: State<'_, Search>, claude: State<'_, Sessions>, query: String) -> Result<Vec<Value>, String> {
     let words = patterns(&query);
     let mut hits = Vec::new();
-    for (id, updates) in if words.is_empty() { Vec::new() } else { claude.written(&app)? } {
+    let mut written = Vec::new();
+    if !words.is_empty() {
+        written.extend(claude.written(&app)?.into_iter().map(|(id, updates)| ("claude", named(&id), updates)));
+        let codex = app.state::<crate::codex_sessions::Codex>().written(&app)?;
+        written.extend(codex.into_iter().map(|(id, updates)| ("codex", crate::codex_sessions::named(&id), updates)));
+    }
+    for (agent, id, updates) in written {
         let said: Vec<_> = updates
             .iter()
             .filter(|u| matches!(u["sessionUpdate"].as_str(), Some("user_message_chunk" | "agent_message_chunk")))
             .filter_map(|u| Some(Said { user: u["sessionUpdate"] == "user_message_chunk", text: u["content"]["text"].as_str()?.to_owned() }))
             .filter(|said| !said.text.starts_with("[Automatic message from"))
             .collect();
-        hits.extend(latest("claude", &named(&id), &said, &words));
+        hits.extend(latest(agent, &id, &said, &words));
     }
     let (skip, projects, database) = (claude.known(&app)?, crate::rules::home(&app, "claude")?.join("projects"), crate::rules::home(&app, "devin")?.join("cli/sessions.db"));
     let kept = search.0.clone();

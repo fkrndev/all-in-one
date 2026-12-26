@@ -38,7 +38,8 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     for kind in page.into_iter().chain(agenda).chain(env).chain(extra).chain(notes).chain(crossing).chain(computer).chain(wake).chain(language).chain(team.filter(|_| app.state::<Team>().on())) {
         if let Some((program, args, mut environment)) = app.state::<Relay>().entry(app, kind, cwd, caller).await {
             if kind == extras::SERVER {
-                if wake.is_some() {
+                // Those that show their steps by themselves.
+                if wake.is_some() || caller.starts_with("codex:") {
                     environment.push((extras::FOR, "devin".into()));
                 }
                 if let Some(about) = map.take() {
@@ -69,6 +70,21 @@ pub async fn for_devin(app: &AppHandle, cwd: &str, caller: &str, helper: bool) -
             json!({ "name": name, "command": program, "args": args, "env": environment })
         })
         .collect()
+}
+
+/// The `config` of a Codex thread.
+pub async fn for_codex(app: &AppHandle, cwd: &str, caller: &str, helper: bool) -> Value {
+    let mut config = serde_json::Map::new();
+    for (name, program, args, environment) in entries(app, cwd, caller, (!helper).then_some("devin")).await {
+        let environment: serde_json::Map<_, _> = environment.into_iter().map(|(name, value)| (name.to_owned(), value.into())).collect();
+        // The app asks the user itself where that is needed.
+        let mut server = json!({ "command": program, "args": args, "env": environment, "default_tools_approval_mode": "approve", "tool_timeout_sec": 3600 });
+        if name == code_map::SERVER {
+            server["enabled_tools"] = json!(code_map::HARMLESS);
+        }
+        config.insert(format!("mcp_servers.{name}"), server);
+    }
+    config.into()
 }
 
 /// Extra arguments for Claude Code. The list goes through a file, because quotes on a Windows command line break easily.

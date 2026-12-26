@@ -30,7 +30,7 @@ nav #new { color: #fff; background: var(--accent); } nav #new .icon { color: #ff
 #account { margin: 0 8px 8px; border: 0; border-radius: 12px; padding: 9px 10px; background: color-mix(in srgb, var(--text) 4%, transparent); }
 
 /* The conversation: every answer carries the color of the agent that wrote it */
-.log { --by: var(--blue); } .log[data-agent="claude"] { --by: #cb5f38; } .log[data-agent="devin"] { --by: light-dark(#5b6472, #dfe4ec); }
+.log { --by: var(--blue); } .log[data-agent="claude"] { --by: #cb5f38; } .log[data-agent="codex"] { --by: #1fa58d; } .log[data-agent="devin"] { --by: light-dark(#5b6472, #dfe4ec); }
 #scroll .log > .agent, #beside .log > .agent { position: relative; padding-left: 16px; }
 #scroll .log > .agent::before, #beside .log > .agent::before { content: ""; position: absolute; inset: 3px auto 3px 0; width: 2.5px; border-radius: 2px; background: var(--by); opacity: .75; }
 .user { border-radius: 14px; }
