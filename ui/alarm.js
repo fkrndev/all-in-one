@@ -9,7 +9,7 @@ export function asksUser(text) {
   return /\?[\s"'”’)*_`]*$/.test(last) || /\?/.test(last.split('\n').pop());
 }
 
-export function alarm({ setting, failed, present }) {
+export function alarm({ setting, failed, present, watching = () => false }) {
   let sound = null, playing = null, ringing = false, shown = false;
   // Sessions still waiting for the user; the alarm rings while this list is not empty and nobody looks at All in One Code.
   const waiting = new Set();
@@ -51,6 +51,7 @@ export function alarm({ setting, failed, present }) {
   return {
     /** The agent cannot go on without the user: ring repeatedly until All in One Code is opened. */
     async needsUser(s, title, body) {
+      if (watching(s)) return;
       if (present()) return ring('urgent');
       waiting.add(s);
       send(s, title, body, true);
@@ -61,8 +62,9 @@ export function alarm({ setting, failed, present }) {
       // Something new starts the five minutes over.
       if (setting('repeat') && length) invoke('start_ring', { seconds: Math.max(length + 1.5, 4) });
     },
-    /** A task is done: ring once, and do not cut off an alarm that is ringing. */
+    /** A task is done: ring once unless the user is just using that session, and do not cut off an alarm that is ringing. */
     finished(s, title, body) {
+      if (watching(s)) return;
       if (!ringing) ring('done');
       if (!present()) send(s, title, body, false);
     },

@@ -41,6 +41,20 @@ export const agents = {
     editsCommands: false,
     continuesAlone: false,
   },
+  muse: {
+    id: 'muse',
+    name: 'Muse',
+    // muse.ai decides which model answers.
+    defaults: [],
+    startMode: 'default',
+    featured: [/^muse$/],
+    paidBadge: '',
+    instructions: 'AGENTS.md',
+    extras: false,
+    editsCommands: false,
+    continuesAlone: false,
+    warning: 'Unofficial connection. It uses your muse.ai plan through muse-cli, which is not made by Meta. It can stop working at any time, and muse.ai could limit your account. What Muse reads in your project is sent to muse.ai.',
+  },
 };
 
 /** All agents that ever worked on this session. */
@@ -50,4 +64,4 @@ export const otherThan = (agent) => (agent === agents.devin ? agents.claude : ag
 /** An error because the quota ran out, not because of going too fast or another problem that can be tried again. */
 export const outOfQuota = (text) => /quota[^.\n]*(exhausted|exceeded|used up|reached)|exhausted[^.\n]*quota|(session|weekly|usage|5-hour|opus|sonnet|subscription) limit|purchase on-demand usage/i.test(text);
 
-export const agentOf = (s) => (s?.id?.startsWith('claude:') ? agents.claude : s?.id?.startsWith('codex:') ? agents.codex : agents.devin);
+export const agentOf = (s) => (s?.id?.startsWith('claude:') ? agents.claude : s?.id?.startsWith('codex:') ? agents.codex : s?.id?.startsWith('muse:') ? agents.muse : agents.devin);

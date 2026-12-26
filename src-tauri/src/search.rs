@@ -171,6 +171,8 @@ pub async fn search_sessions(app: AppHandle, search: State<'_, Search>, claude: 
         written.extend(claude.written(&app)?.into_iter().map(|(id, updates)| ("claude", named(&id), updates)));
         let codex = app.state::<crate::codex_sessions::Codex>().written(&app)?;
         written.extend(codex.into_iter().map(|(id, updates)| ("codex", crate::codex_sessions::named(&id), updates)));
+        let muse = app.state::<crate::muse_sessions::Muse>().written(&app)?;
+        written.extend(muse.into_iter().map(|(id, updates)| ("muse", crate::muse_sessions::named(&id), updates)));
     }
     for (agent, id, updates) in written {
         let said: Vec<_> = updates

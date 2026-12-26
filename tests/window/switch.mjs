@@ -38,7 +38,7 @@ await h.run(async () => {
   const undoable = `[...document.querySelectorAll('.step-actions')].filter((x) => !x.hidden).length`; ok('before the switch nothing can be reverted', await js(`${undoable} === 0`));
   await send('again'); await until('afterwards it can', `${idle} && ${undoable} === 1`);
   const badge = `(${h.mine}).querySelector('.who')`; ok('one row in the sidebar', await js(`(${h.mine}).querySelectorAll('li').length === 1 && ${badge}.title === 'Shared by Devin and Claude'`));
-  await press('#agent-filter', 'Claude'); await until('shows under the Claude filter too', `(${h.mine})?.querySelectorAll('li').length === 1`); await press('#agent-filter', 'All');
+  await js(`document.querySelector('#agent-filter [aria-label="Claude"]').click()`); await until('shows under the Claude filter too', `(${h.mine})?.querySelectorAll('li').length === 1`); await js(`document.querySelector('#agent-filter [aria-label="All"]').click()`);
 
   const before = await js(users);
   await js(`location.reload()`); await sleep(1000); await until('the app is opened again', `!${id('input')}.disabled && (${h.mine})?.querySelectorAll('li').length === 1`); await js(`(${h.mine}).querySelector('.open').click()`);

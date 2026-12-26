@@ -12,8 +12,8 @@ let script = `$ErrorActionPreference = "Stop"\nthrow "Checksum mismatch. Expecte
 const site = createServer((_, res) => res.end(script)).listen(9334, '127.0.0.1');
 
 const h = await start('test update'), { until, js, id, key, type, idle } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
-const row = (name) => `[...document.querySelectorAll('.page .item')].find((x) => x.querySelector('strong').textContent === '${name} command line')`, about = (name) => `${row(name)}?.querySelector('p').textContent`, button = (name) => `${row(name)}.querySelector('button')`;
-const settings = async () => { await js(`${id('more')}.click()`); await h.item('Settings'); await until('settings', `!!${row('Devin')}`); };
+const row = (name) => `[...document.querySelectorAll('.page .item')].find((x) => x.querySelector('strong')?.textContent === '${name} command line')`, about = (name) => `${row(name)}?.querySelector('p').textContent`, button = (name) => `${row(name)}.querySelector('button')`;
+const settings = async () => { await h.settings('Providers', 'Devin'); await until('settings', `!!${row('Devin')}`); };
 const look = async (name) => { await js(`${row('Devin')}.scrollIntoView({ block: 'center' })`); await sleep(150); await h.shot(name); };
 const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model')`;
 await h.run(async () => {
@@ -26,7 +26,7 @@ await h.run(async () => {
   script = good; await js(`${button('Devin')}.click()`); await until('it moves while it updates', `/^Updating Devin…/.test(${about('Devin')}) && ${button('Devin')}.disabled && ${button('Devin')}.querySelector('i')?.getAnimations().length > 0`, 3000); await sleep(1000); await look('updating');
   ok('no terminal', await js(`!document.querySelector('.xterm') || !document.querySelector('.xterm').offsetParent`));
   await until('updated', `${about('Devin')} === 'Updated from 3000.17.16 to 3000.18.2.' && !${button('Devin')}.disabled`, 30000); await look('updated'); ok('the wizard did not run', !existsSync(`${state}.wizard`));
-  await js(`${button('Claude')}.click()`); await until('nothing new for Claude', `${about('Claude')} === 'Version 2.1.300 is the latest.'`, 15000);
+  await h.settings('Providers', 'Claude'); await js(`${button('Claude')}.click()`); await until('nothing new for Claude', `${about('Claude')} === 'Version 2.1.300 is the latest.'`, 15000);
   await js(`(${h.mine}).querySelector('.open').click()`); await until('session', ready); await type('after'); await key('Enter'); await until('Devin works again', `${idle} && ${h.text}.includes('Echo: after')`, 20000);
   await js(`localStorage.removeItem('agent')`); site.close(); clean();
 });

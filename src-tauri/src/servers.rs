@@ -35,7 +35,7 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     // Claude Code has its own tools for language servers. They run next to the project, so not for one on another computer.
     let language = wake.filter(|_| !place.remote()).map(|_| lsp::SERVER);
     let mut map = if place.remote() || extra.is_none() { None } else { code_map::prepare(app, cwd).await };
-    for kind in page.into_iter().chain(agenda).chain(env).chain(extra).chain(notes).chain(crossing).chain(computer).chain(wake).chain(language).chain(team.filter(|_| app.state::<Team>().on())) {
+    for kind in page.into_iter().chain(agenda).chain(env).chain(extra).chain(notes).chain(crossing).chain(computer).chain(wake).chain(language).chain(team.filter(|_| app.state::<Team>().on())).chain(team.filter(|_| app.state::<Team>().on() && crate::muse_link::connected(app)).map(|_| "muse")) {
         if let Some((program, args, mut environment)) = app.state::<Relay>().entry(app, kind, cwd, caller).await {
             if kind == extras::SERVER {
                 // Those that show their steps by themselves.

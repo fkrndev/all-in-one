@@ -1,6 +1,7 @@
 // All sessions at a glance: what each one does, waits for, or wants from the user.
 import { el } from './render.js';
 import { icon } from './icons.js';
+import { signs } from './logos.js';
 import { agentOf } from './agents.js';
 
 const DAY = 86_400_000;
@@ -20,7 +21,7 @@ export function board({ sessions, background, select, folderName }) {
   function card(s) {
     const steps = s.todo?.entries ?? [], done = steps.filter((e) => e.status === 'completed').length, now = steps.find((e) => e.status === 'in_progress') ?? steps.find((e) => e.status === 'pending'), behind = background(s), last = s.lastText?.trim().split(/\n\s*\n/).pop() ?? '';
     return el('button', { type: 'button', className: `card ${s.unread ? 'unread' : ''}`, onclick: () => select(s) },
-      el('span', { className: 'card-head' }, el('strong', { textContent: s.title || 'New session' }), el('small', { className: `who ${agentOf(s).id}`, textContent: agentOf(s).name })), el('small', { textContent: folderName(s.home) }),
+      el('span', { className: 'card-head' }, el('strong', { textContent: s.title || 'New session' }), signs([agentOf(s)])), el('small', { textContent: folderName(s.home) }),
       ...(now ? [el('span', { className: 'card-steps' }, el('b', { textContent: `${done}/${steps.length}` }), ` ${now.content}`)] : []),
       ...(behind.length ? [el('span', { className: 'card-behind' }, icon('stack'), behind.length > 1 ? `${behind[0]} and ${behind.length - 1} more` : behind[0])] : []),
       ...(!now && last && !s.busy ? [el('p', { textContent: last.replace(/[*_`#>]/g, '').slice(0, 220) })] : []));

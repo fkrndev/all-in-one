@@ -5,7 +5,7 @@ import { start } from './lib.mjs';
 for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(file, { force: true });
 const h = await start('test looks'), { until, js, id, key, type, idle } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
 const ready = `!${id('input')}.disabled && !!document.querySelector('#options .model')`, color = `getComputedStyle(document.body).backgroundColor`;
-const settings = async () => { await js(`${id('more')}.click()`); await h.item('Settings'); await until('settings', `document.querySelectorAll('.look').length === 11`); await js(`document.querySelector('.looks').scrollIntoView({ block: 'center' })`); await sleep(200); };
+const settings = async () => { await h.settings('Appearance'); await until('settings', `document.querySelectorAll('.look').length === 11`); await js(`document.querySelector('.looks').scrollIntoView({ block: 'center' })`); await sleep(200); };
 await h.run(async () => {
   await js(`['panel', 'saved', 'only', 'look', 'theme'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"devin"'); location.reload()`); await sleep(1000); await until('ready', ready);
   await type('colors'); await key('Enter'); await until('answered', idle, 15000); await sleep(500);

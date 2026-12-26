@@ -8,7 +8,7 @@ import { LOOKS } from './themes.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, same: false, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, waitsOut, setWaitsOut, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions }) {
+export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, waitsOut, setWaitsOut, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions, connect, start }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -50,7 +50,7 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
   look.onchange = () => setTheme(look.value);
   const limit = el('select', { ariaLabel: 'How many times in a row' }, ...[...new Set([5, 10, 25, 50, 100, pause.limit()])].sort((a, b) => a - b).map((n) => el('option', { value: n, textContent: `After ${n} times`, selected: n === pause.limit() })));
   limit.onchange = () => pause.set('limit', Number(limit.value));
-  const whom = el('select', { ariaLabel: 'Which agents are paused' }, ...[['both', 'All agents'], ['devin', 'Only Devin'], ['claude', 'Only Claude'], ['codex', 'Only Codex']].map(([value, textContent]) => el('option', { value, textContent, selected: value === pause.who() })));
+  const whom = el('select', { ariaLabel: 'Which agents are paused' }, ...[['both', 'All agents'], ['devin', 'Only Devin'], ['claude', 'Only Claude'], ['codex', 'Only Codex'], ['muse', 'Only Muse']].map(([value, textContent]) => el('option', { value, textContent, selected: value === pause.who() })));
   whom.onchange = () => pause.set('who', whom.value);
   const details = el('div', { className: 'pause-details', hidden: !pause.on() }, limit, whom);
   const pauseItem = item('Pause after going on by itself', 'Agents are woken when a command ends, a file or page changes, or a time has passed. When this is off, they never stop by themselves. When it is on, they wait for you after a number of times in a row, so that a loop cannot use up your quota.', toggle('Pause after going on by itself', pause.on, (on) => { pause.set('on', on); details.hidden = !on; }));
@@ -107,7 +107,7 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
 
   const tools = Object.values(agents).map((agent) => {
     const button = el('button', { textContent: 'Check for updates', title: 'Runs its official update in the background', onclick: () => updates.run(agent) });
-    const row = item(`${agent.name} command line`, 'Reading its version…', button), about = row.querySelector('p');
+    const row = item(agent.warning ? 'Connection' : `${agent.name} command line`, 'Reading its version…', button), about = row.querySelector('p');
     updates.watch(agent, async (state) => {
       const working = ['waiting', 'running'].includes(state?.phase);
       row.classList.toggle('updating', working);
@@ -126,35 +126,75 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
   sync();
   drawOwn();
 
-  return el('div', { className: 'page settings' }, el('h2', { textContent: 'Settings' }),
-    el('h3', { textContent: 'Sound and notifications' }),
-    option('Alarm sound', 'Rings when an agent needs you, and once when a task is finished.', 'sound'),
-    option('Same sound for both', 'One sound for when an agent needs you and when a task is finished.', 'same'),
-    urgent, done,
-    item('Volume', 'Your Windows volume applies on top of this.', volume),
-    option('Keep ringing when it is urgent', `Permission, questions and errors ring until you open All in One Code, for up to 5 minutes.`, 'repeat'),
-    option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session. They close by themselves, and are gone once you are back.', 'toast'),
-    el('h3', { textContent: 'This app' }), own.update(item),
-    el('h3', { textContent: 'Agents' }), ...tools,
-    el('h3', { textContent: 'General' }),
-    item('Keep showing movement while an agent works', 'Only matters when animations are off in Windows. The light around working sessions and the waiting signs then still move, so you can see that something is happening.', toggle('Keep showing movement while an agent works', moves, setMoves)),
-    pauseItem,
-    item('Continue after a restart', 'When the app closes while an agent works, for example because of an update, a crash or a power cut, the agent goes on as soon as the app is open again. Whoever was waiting for your answer waits for you.', toggle('Continue after a restart', continues, setContinues)),
-    item('Continue when the limit is over', 'When Claude or Codex reaches the limit of your plan, it goes on by itself once that limit is reset. You can cancel it in the conversation. The app has to be open. Devin does not say when its quota comes back.', toggle('Continue when the limit is over', waitsOut, setWaitsOut)),
-    item('Continue answers that were cut off', 'When an answer hits the output limit, the agent is told to go on from there with shorter reasoning. ', toggle('Continue answers that were cut off', resumes, setResumes)),
-    outsideItem,
-    item('Suggest the next message', 'Claude guesses what you might ask next and shows it below its answer. Click it to put it in the message box. Applies to sessions you open from now on.', toggle('Suggest the next message', suggestions, setSuggestions)),
-    mapItem,
-    item('Let Devin and Claude help each other', 'Ask one to question the other or give it a task as a subagent. The helper uses its own quota, and you confirm it once per session. Applies to sessions you open from now on.', toggle('Let Devin and Claude help each other', teamwork, setTeamwork)),
-    item('Archive sessions when their pull request is done', 'After the pull request made in a session is merged or closed, the session moves to the archive. Its files stay. The session you have open is left alone.', toggle('Archive sessions when their pull request is done', archives, setArchives)),
-    item('Let Devin and Claude share notes', 'What one of them finds out about a project, such as how to run its tests, is written down for both. You see every note and can undo it; the list is under Shared notes in the Environment panel. Applies to sessions you open from now on.', toggle('Let Devin and Claude share notes', shares, setShares)),
-    item('Let sessions know about each other', 'Ask an agent what another session did, or have it pass on a message. Agents can also suggest a task for a new session. Reading another project and sending messages ask you first. Applies to sessions you open from now on.', toggle('Let sessions know about each other', crossed, setCrossed)),
-    item('Let agents use the preview', 'Agents can open pages in the Preview panel, see them, click and type. Sites other than localhost ask you first. Applies to sessions you open from now on.', toggle('Let agents use the preview', agentPreview, setAgentPreview)),
-    item('Check web changes in the preview', 'In projects with a dev server, agents look at the page after changing it and fix what is wrong before they finish. Uses a little more of your quota. Applies to sessions you open from now on.', toggle('Check web changes in the preview', verifies, setVerifies)),
-    item('Let agents use applications on this computer', 'Agents can look at a window and press, type and scroll in it, for example in Excel or a program you are building. Each application asks you first in every session, except in Bypass mode. Terminals, browsers, password managers and Windows settings are never available. Applies to sessions you open from now on.', toggle('Let agents use applications on this computer', operates, setOperates)),
-    item('Dictation language', 'Speak with the microphone button or Ctrl+M.', spoken), hears,
-    item('Theme', 'Follow Windows, or always light or dark.', look),
-    looksItem,
-    backdrop(),
-    item('Interface size', 'You can also use Ctrl + and Ctrl −.', size));
+  const link = connect(Object.fromEntries(Object.values(agents).map((agent, i) => [agent.id, tools[i]])));
+  const SECTIONS = [
+    ['', [
+      ['general', 'General', 'gear', [
+        item('Suggest the next message', 'Claude guesses what you might ask next and shows it below its answer. Click it to put it in the message box. Applies to sessions you open from now on.', toggle('Suggest the next message', suggestions, setSuggestions)),
+        item('Archive sessions when their pull request is done', 'After the pull request made in a session is merged or closed, the session moves to the archive. Its files stay. The session you have open is left alone.', toggle('Archive sessions when their pull request is done', archives, setArchives)),
+        outsideItem]],
+      ['appearance', 'Appearance', 'palette', [
+        item('Theme', 'Follow Windows, or always light or dark.', look), looksItem, backdrop(),
+        item('Interface size', 'You can also use Ctrl + and Ctrl −.', size),
+        item('Keep showing movement while an agent works', 'Only matters when animations are off in Windows. The light around working sessions and the waiting signs then still move, so you can see that something is happening.', toggle('Keep showing movement while an agent works', moves, setMoves))]],
+      ['notifications', 'Notifications', 'sound', [
+        option('Alarm sound', 'Rings when an agent needs you, and once when a task is finished.', 'sound'),
+        option('Same sound for both', 'One sound for when an agent needs you and when a task is finished.', 'same'),
+        urgent, done,
+        item('Volume', 'Your Windows volume applies on top of this.', volume),
+        option('Keep ringing when it is urgent', `Permission, questions and errors ring until you open All in One Code, for up to 5 minutes.`, 'repeat'),
+        option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session. They close by themselves, and are gone once you are back.', 'toast')]],
+      ['voice', 'Voice', 'mic', [item('Dictation language', 'Speak with the microphone button or Ctrl+M.', spoken), hears]]]],
+    ['Agents', [
+      ['providers', 'Providers', 'agent', [link.node]],
+      ['alone', 'Going on alone', 'reload', [
+        pauseItem,
+        item('Continue after a restart', 'When the app closes while an agent works, for example because of an update, a crash or a power cut, the agent goes on as soon as the app is open again. Whoever was waiting for your answer waits for you.', toggle('Continue after a restart', continues, setContinues)),
+        item('Continue when the limit is over', 'When Claude or Codex reaches the limit of your plan, it goes on by itself once that limit is reset. You can cancel it in the conversation. The app has to be open. Devin does not say when its quota comes back.', toggle('Continue when the limit is over', waitsOut, setWaitsOut)),
+        item('Continue answers that were cut off', 'When an answer hits the output limit, the agent is told to go on from there with shorter reasoning. ', toggle('Continue answers that were cut off', resumes, setResumes))]],
+      ['together', 'Working together', 'swap', [
+        item('Let Devin and Claude help each other', 'Ask one to question the other or give it a task as a subagent. The helper uses its own quota, and you confirm it once per session. Applies to sessions you open from now on.', toggle('Let Devin and Claude help each other', teamwork, setTeamwork)),
+        item('Let Devin and Claude share notes', 'What one of them finds out about a project, such as how to run its tests, is written down for both. You see every note and can undo it; the list is under Shared notes in the Environment panel. Applies to sessions you open from now on.', toggle('Let Devin and Claude share notes', shares, setShares)),
+        item('Let sessions know about each other', 'Ask an agent what another session did, or have it pass on a message. Agents can also suggest a task for a new session. Reading another project and sending messages ask you first. Applies to sessions you open from now on.', toggle('Let sessions know about each other', crossed, setCrossed))]],
+      ['tools', 'Tools', 'plug', [
+        mapItem,
+        item('Let agents use the preview', 'Agents can open pages in the Preview panel, see them, click and type. Sites other than localhost ask you first. Applies to sessions you open from now on.', toggle('Let agents use the preview', agentPreview, setAgentPreview)),
+        item('Check web changes in the preview', 'In projects with a dev server, agents look at the page after changing it and fix what is wrong before they finish. Uses a little more of your quota. Applies to sessions you open from now on.', toggle('Check web changes in the preview', verifies, setVerifies)),
+        item('Let agents use applications on this computer', 'Agents can look at a window and press, type and scroll in it, for example in Excel or a program you are building. Each application asks you first in every session, except in Bypass mode. Terminals, browsers, password managers and Windows settings are never available. Applies to sessions you open from now on.', toggle('Let agents use applications on this computer', operates, setOperates))]]]],
+    ['More', [['about', 'About', 'info', [own.update(item)]]]],
+  ];
+  return { ...frame(SECTIONS, start), drawAccounts: link.draw };
+}
+
+/** The list of sections on the left, with a search, and the open section next to it. Closed ones stay in the page, so what they show goes on. */
+function frame(groups, start) {
+  const all = groups.flatMap(([, list]) => list), body = el('div', { className: 'settings-body' }), nav = el('div', { className: 'settings-list' });
+  const pages = new Map(all.map(([id, name, , content]) => [id, el('section', { ariaLabel: name }, el('h2', { textContent: name }), ...content)]));
+  body.append(...pages.values());
+  let open = pages.has(start) ? start : 'general';
+  const find = el('input', { type: 'text', placeholder: 'Search', ariaLabel: 'Search settings', spellcheck: false });
+  function show(id, target = null) {
+    open = id;
+    for (const [key, page] of pages) page.hidden = key !== id;
+    list();
+    const scroller = body.closest('#scroll');
+    if (target) { target.scrollIntoView({ block: 'center' }); target.classList.remove('found'); void target.offsetWidth; target.classList.add('found'); } else if (scroller) scroller.scrollTop = 0;
+  }
+  const entry = (label, shape, run, detail = '', current = false) => el('button', { type: 'button', ariaCurrent: String(current), onclick: run }, icon(shape), el('span', {}, label, ...(detail ? [el('small', { textContent: detail })] : [])));
+  function list() {
+    const words = find.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return nav.replaceChildren(...groups.map(([title, entries]) => el('div', { role: 'group', ariaLabel: title || 'Preferences' }, ...(title ? [el('small', { className: 'group-name', textContent: title })] : []), ...entries.map(([id, name, shape]) => entry(name, shape, () => show(id), '', id === open)))));
+    const hits = all.flatMap(([id, name, shape]) => {
+      const inside = [...pages.get(id).querySelectorAll('.item')].map((node) => ({ node, title: node.querySelector('strong, .private')?.textContent ?? '', text: node.textContent.toLowerCase() })).filter((x) => words.every((w) => x.text.includes(w)) && !x.node.classList.contains('account'));
+      return [...(words.every((w) => name.toLowerCase().includes(w)) ? [entry(name, shape, () => show(id))] : []), ...inside.map((x) => entry(x.title, shape, () => show(id, x.node), name))];
+    });
+    nav.replaceChildren(...(hits.length ? hits : [el('p', { className: 'none', textContent: 'No settings found' })]));
+  }
+  find.oninput = list;
+  find.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); if (find.value.trim()) nav.querySelector('button')?.click(); }
+    if (e.key === 'Escape' && find.value) { e.preventDefault(); e.stopPropagation(); find.value = ''; list(); }
+  };
+  show(open);
+  return { node: el('div', { className: 'page settings' }, el('div', { className: 'settings-nav', role: 'navigation', ariaLabel: 'Settings' }, el('label', { className: 'settings-search' }, icon('search'), find), nav), body), section: () => open };
 }

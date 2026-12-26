@@ -4,6 +4,7 @@
 
 use crate::claude_sessions::{Sessions, own};
 use crate::codex_sessions::{self, Codex};
+use crate::muse_sessions::{self, Muse};
 use crate::{Answer, Devin, handoff, snapshot};
 use claude::store::Store;
 use serde_json::{Value, json};
@@ -66,7 +67,7 @@ impl Combined {
 }
 
 fn agent_of(session: &str) -> &'static str {
-    if own(session).is_some() { "claude" } else if codex_sessions::own(session).is_some() { "codex" } else { "devin" }
+    if own(session).is_some() { "claude" } else if codex_sessions::own(session).is_some() { "codex" } else if muse_sessions::own(session).is_some() { "muse" } else { "devin" }
 }
 
 /// For the interface: without the text of the handover note.
@@ -87,6 +88,7 @@ async fn history(app: &AppHandle, devin: &Devin, claude: &Sessions, session: &st
     match own(session) {
         Some(id) => claude.history(app, id),
         None if codex_sessions::own(session).is_some() => app.state::<Codex>().history(app, codex_sessions::own(session).unwrap_or_default()),
+        None if muse_sessions::own(session).is_some() => app.state::<Muse>().history(app, muse_sessions::own(session).unwrap_or_default()),
         None => Ok(devin.replay(app, session, &about["cwd"], &about["folders"]).await?.0),
     }
 }
@@ -97,6 +99,8 @@ async fn create(app: &AppHandle, devin: &Devin, claude: &Sessions, agent: &str, 
         claude.create(app, cwd, about["title"].as_str().unwrap_or_default(), strings(&about["folders"]), false).await?
     } else if agent == "codex" {
         app.state::<Codex>().create(app, cwd, about["title"].as_str().unwrap_or_default(), strings(&about["folders"]), false).await?
+    } else if agent == "muse" {
+        app.state::<Muse>().create(app, cwd, about["title"].as_str().unwrap_or_default(), strings(&about["folders"]), false)?
     } else {
         devin.create(app, cwd, false).await?
     };
@@ -110,6 +114,7 @@ async fn open(app: &AppHandle, devin: &Devin, claude: &Sessions, agent: &str, ab
     let opened = match own(&session) {
         Some(id) => claude.reopen(app, id, strings(&about["folders"])).await,
         None if codex_sessions::own(&session).is_some() => app.state::<Codex>().reopen(app, codex_sessions::own(&session).unwrap_or_default(), strings(&about["folders"])).await,
+        None if muse_sessions::own(&session).is_some() => app.state::<Muse>().reopen(app, muse_sessions::own(&session).unwrap_or_default(), strings(&about["folders"])),
         None => devin.replay(app, &session, &about["cwd"], &about["folders"]).await,
     };
     match opened {
@@ -144,7 +149,7 @@ pub async fn switch_agent(
 ) -> Answer {
     let store = combined.store(&app)?;
     let from = agent_of(&session);
-    if !["devin", "claude", "codex"].contains(&to.as_str()) || from == to {
+    if !["devin", "claude", "codex", "muse"].contains(&to.as_str()) || from == to {
         return Err(format!("Cannot switch from {from} to {to}"));
     }
     let id = link.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -195,6 +200,9 @@ pub async fn switch_agent(
     } else if let Some(id) = codex_sessions::own(&session) {
         app.state::<Codex>().keep(&app, id)?;
         app.state::<Codex>().close(id).await;
+    } else if let Some(id) = muse_sessions::own(&session) {
+        app.state::<Muse>().keep(&app, id)?;
+        app.state::<Muse>().close(id).await;
     }
     Ok(json!({ "link": shown(store.about(&id)?), "session": target.session, "configOptions": target.options, "created": target.created, "divider": divider }))
 }
@@ -237,6 +245,7 @@ pub async fn delete_link(app: AppHandle, combined: State<'_, Combined>, devin: S
         let deleted = match own(session) {
             Some(id) => claude.delete(&app, id).await,
             None if codex_sessions::own(session).is_some() => app.state::<Codex>().delete(&app, codex_sessions::own(session).unwrap_or_default()).await,
+            None if muse_sessions::own(session).is_some() => app.state::<Muse>().delete(&app, muse_sessions::own(session).unwrap_or_default()).await,
             None => devin.request(&app, "session/delete", json!({ "sessionId": session })).await,
         };
         // Agents do not store a session that never received a message.

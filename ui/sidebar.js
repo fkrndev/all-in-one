@@ -1,6 +1,7 @@
 // The list of sessions per folder.
 import { el } from './render.js';
 import { icon } from './icons.js';
+import { logo, signs } from './logos.js';
 import { menu } from './ui.js';
 import { agents, agentOf, agentsOf } from './agents.js';
 import { placeOf } from './place.js';
@@ -97,7 +98,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
     redraw();
   }
   function drawFilter(redraw) {
-    filter.replaceChildren(...[{ id: 'all', name: 'All' }, ...Object.values(agents)].map((a) => el('button', { type: 'button', textContent: a.name, ariaPressed: String(a.id === only), onclick: () => choose(a.id, redraw) })));
+    filter.replaceChildren(...[{ id: 'all', name: 'All' }, ...Object.values(agents)].map((a) => el('button', { type: 'button', title: a.id === 'all' ? 'Sessions of all agents' : `Only ${a.name}`, ariaLabel: a.name, ariaPressed: String(a.id === only), onclick: () => choose(a.id, redraw) }, a.id === 'all' ? a.name : logo(a.id))));
     const how = el('button', { type: 'button', className: 'how', title: 'Sort and archive', ariaLabel: 'Sort and archive', ariaPressed: String(archive) }, icon('sort'));
     const by = (value) => { recent = value; localStorage.setItem('folders-by', value ? 'recent' : 'name'); redraw(); };
     how.onclick = () => menu(how, [
@@ -175,7 +176,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
         const more = el('button', { className: 'act', title: 'More', ariaLabel: 'More' }, icon('more'));
         more.onclick = () => menu(more, [...(lively && !state(s) && !background(s).length ? [{ label: 'Remove from Active', hint: 'It stays in its folder, and comes back when you use it again', run: () => leave(s) }, '-'] : []), ...actions(s)]);
         const { depth, kids, folded: shut } = g.tree.get(s), hidden = shut ? kids : [], kid = ['asks', 'busy', 'unread'].find((k) => hidden.some((x) => state(x) === k));
-        const row = el('li', { className: `${depth ? `fork deep-${depth} ` : ''}${kids.length ? 'forked ' : ''}${s === current ? 'current' : s === second ? 'beside' : ''}${s === held?.s && g.key === held.key ? ' held' : ''}`, ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins || lively ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(kids.length ? [el('button', { className: 'forks', title: shut ? `Show ${kids.length} ${kids.length === 1 ? 'fork' : 'forks'}` : 'Hide its forks', ariaLabel: 'Forks', ariaExpanded: String(!shut), onclick: () => fold(s) }, icon(shut ? 'right' : 'down'))] : []), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), ...behind([s, ...hidden], () => openTasks(s)), ...dot(state(s) || (kid === 'busy' ? '' : kid)), ...(only !== 'all' && agentsOf(s).length < 2 ? [] : [el('small', { className: `who ${only === 'all' ? agentOf(s).id : 'shared'}`, title: agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : '' }, ...(agentsOf(s).length > 1 ? [icon('swap')] : []), ...(only === 'all' ? [agentOf(s).name] : []))]), more, ...orbit(state(s) === 'busy'));
+        const row = el('li', { className: `${depth ? `fork deep-${depth} ` : ''}${kids.length ? 'forked ' : ''}${s === current ? 'current' : s === second ? 'beside' : ''}${s === held?.s && g.key === held.key ? ' held' : ''}`, ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins || lively ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(kids.length ? [el('button', { className: 'forks', title: shut ? `Show ${kids.length} ${kids.length === 1 ? 'fork' : 'forks'}` : 'Hide its forks', ariaLabel: 'Forks', ariaExpanded: String(!shut), onclick: () => fold(s) }, icon(shut ? 'right' : 'down'))] : []), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), ...behind([s, ...hidden], () => openTasks(s)), ...dot(state(s) || (kid === 'busy' ? '' : kid)), ...(only !== 'all' && agentsOf(s).length < 2 ? [] : [signs(agentsOf(s), agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}` : agentOf(s).name)]), more, ...orbit(state(s) === 'busy'));
         Object.assign(row, { session: s, group: g });
         const name = row.querySelector('.open');
         name.onpointerdown = (e) => drag(e, g.key, s);

@@ -23,7 +23,7 @@ fn checked(id: &str) -> Result<&str, String> {
 pub fn folder(app: &AppHandle, account: Option<&str>) -> Result<Option<PathBuf>, String> {
     let Some(id) = account else { return Ok(None) };
     let folder = root(app)?.join(checked(id)?);
-    if folder.is_dir() { Ok(Some(folder)) } else { Err("This Claude account was removed. Choose another one from the menu at the bottom left.".into()) }
+    if folder.is_dir() { Ok(Some(folder)) } else { Err("This Claude account was removed. Choose another one in Settings → Providers.".into()) }
 }
 
 /// Brings the shared parts up to date before Claude uses the folder.

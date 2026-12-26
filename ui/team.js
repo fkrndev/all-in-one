@@ -26,10 +26,10 @@ export function team({ find, allow, create, run, cancel, changed, within = ANSWE
 
   const failure = (text) => ({ content: [{ type: 'text', text }], isError: true });
 
-  async function start(s, kind, title, text) {
-    const agent = otherThan(agentOf(s)), id = `h${++count}`;
+  async function start(s, agent, kind, title, text) {
+    const id = `h${++count}`;
     s.jobs ??= new Map();
-    const job = { id, reply: '', files: [], error: null, over: false, start: Date.now() };
+    const job = { id, agent, reply: '', files: [], error: null, over: false, start: Date.now() };
     s.jobs.set(id, job);
     const task = { kind: 'agent', id, call: null, command: `${agent.name}: ${title}`, task: text, profile: kind === 'ask' ? 'Question' : 'Task', model: '', background: false, parent: null, start: job.start, end: null, code: null, stopping: false, summary: '', view: null };
     // Left out when records are compared as JSON, because the helper session points back to this session.
@@ -56,7 +56,7 @@ export function team({ find, allow, create, run, cancel, changed, within = ANSWE
   }
 
   async function settle(s, job) {
-    const name = otherThan(agentOf(s)).name;
+    const { name } = job.agent;
     let timer;
     await Promise.race([job.done, new Promise((r) => { timer = setTimeout(r, within); })]);
     clearTimeout(timer);
@@ -65,10 +65,11 @@ export function team({ find, allow, create, run, cancel, changed, within = ANSWE
   }
 
   return {
-    async answer({ caller, tool, args = {} }) {
+    /** `kind` is the server that was used, named after the agent that is asked. */
+    async answer({ caller, tool, args = {}, kind }) {
       const s = find(caller);
       if (!s) return failure('This session is not open in All in One Code.');
-      const other = otherThan(agentOf(s));
+      const other = kind === 'muse' ? agents.muse : otherThan(agentOf(s));
       if (tool === 'wait') {
         const job = s.jobs?.get(String(args.job));
         return job ? settle(s, job) : failure(`There is no job “${args.job}”.`);
@@ -77,7 +78,7 @@ export function team({ find, allow, create, run, cancel, changed, within = ANSWE
       if (!TOOLS.includes(tool) || !text) return failure('Say what you need.');
       if (!await allow(s, other)) return failure(`The user did not allow you to involve ${other.name}.`);
       const title = String(args.title ?? text).replace(/\s+/g, ' ').trim().slice(0, 60);
-      return settle(s, await start(s, tool, title, text));
+      return settle(s, await start(s, other, tool, title, text));
     },
     /** Stops one task, or all of them when the session is stopped. */
     stop(s, id = null) {

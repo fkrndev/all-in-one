@@ -9,7 +9,7 @@ const send = async (text) => { await js(`${input}.focus()`); await type(text); a
 const pick = async (button, label) => { await js(`document.querySelector('${button}').click()`); await until(`menu for ${label}`, `[...document.querySelectorAll('.menu button')].some((b) => b.textContent.trim().startsWith('${label}'))`); await h.item(label); };
 await h.run(async () => {
   await js(`['panel', 'saved', 'only', 'open-turns'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"codex"'); location.reload()`); await sleep(1000); await until('ready', ready, 20000);
-  ok('its own model', await js(`/GPT-Big/.test(document.querySelector('#options .model').innerText) && ${id('agent-name')}.textContent === 'Codex'`)); await until('its account', `/codex@example.com/.test(${id('account-name')}.textContent)`);
+  ok('its own model', await js(`/GPT-Big/.test(document.querySelector('#options .model').innerText) && ${id('agent-name')}.textContent === 'Codex'`)); await h.settings('Providers', 'Codex'); await until('its account', `/codex@example.com/.test(document.querySelector('.provider .private')?.textContent)`); await js(`${id('leave')}.click()`);
 
   await send('STATE one'); await has('answers', 'Codex echo: STATE one'); ok('works in the project, asks for the rest', await js(`/"approval":"on-request","sandbox":"workspaceWrite"/.test(${log})`)); await h.shot('codex');
   await send('SHELL please'); await until('asks before the command', `!!document.querySelector('.ask .primary') && /echo hello; exit 3/.test(document.querySelector('.ask').innerText)`); await h.shot('codex-ask'); await js(h.allow); await has('went on', 'Codex echo: SHELL');

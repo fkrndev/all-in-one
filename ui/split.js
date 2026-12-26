@@ -2,10 +2,11 @@
 import { el } from './render.js';
 import { showQueue } from './queue.js';
 import { icon } from './icons.js';
+import { signs } from './logos.js';
 import { agentOf } from './agents.js';
 
 export function split({ node, send, stop, swap, close, queueRows }) {
-  const scroll = el('div', { className: 'beside-scroll' }), title = el('strong'), who = el('small');
+  const scroll = el('div', { className: 'beside-scroll' }), title = el('strong'), who = el('span');
   const field = el('textarea', { rows: 1, ariaLabel: 'Message to the session on the right' }), go = el('button', { type: 'submit', className: 'beside-send' });
   const form = el('form', { className: 'side-form' }, field, go), waiting = el('div', { className: 'queue', hidden: true });
   const act = (name, label, run) => el('button', { type: 'button', className: 'tool-button', title: label, ariaLabel: label, onclick: run }, icon(name));
@@ -20,8 +21,7 @@ export function split({ node, send, stop, swap, close, queueRows }) {
     if (key === shown) return;
     shown = key;
     title.textContent = title.title = session.title || 'New session';
-    who.className = `who ${agent.id}`;
-    who.textContent = agent.name;
+    who.replaceChildren(signs([agent]));
     field.placeholder = session.busy ? 'Ctrl+Enter to queue' : `Message ${agent.name}`;
     waiting.hidden = !session.queue.length;
     showQueue(waiting, queueRows(session));

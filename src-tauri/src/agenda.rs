@@ -23,7 +23,7 @@ pub fn tools() -> Value {
             "day": choice("The day, for weekly", &["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]),
             "steps": { "type": "array", "maxItems": 10, "description": "Further messages for the same session, each sent when the one before is done. Leave it out for a single message", "items": { "type": "object", "properties": { "message": text("The complete message"), "wait_for_user": { "type": "boolean", "description": "First wait until the user has looked at the result so far and presses Continue" } }, "required": ["message"] } },
             "same_session": { "type": "boolean", "description": "Continue in the same session at each run, so that it remembers the earlier ones. Without it, each run is a new session" },
-            "agent": choice("Who does it. Leave it out for yourself", &["devin", "claude", "codex"]),
+            "agent": choice("Who does it. Leave it out for yourself", &["devin", "claude", "codex", "muse"]),
         }), &["name", "message", "repeat"], false),
         tool("remove", "Propose deleting a scheduled task. The user confirms it.", json!({ "id": id }), &["id"], false),
     ])

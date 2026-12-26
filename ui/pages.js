@@ -37,7 +37,7 @@ async function fill(kind) {
   const row = (label, control, hint) => el('label', { className: 'form-row' }, el('span', { textContent: label }), control, ...(hint ? [el('small', { textContent: hint })] : []));
   const box = (label, checked = true) => { const input = el('input', { type: 'checkbox', checked, ariaLabel: label }); return { input, node: el('label', { className: 'check' }, input, ` ${label}`) }; };
   const link = (label, href) => el('a', { href, textContent: label }), pairs = (...nodes) => el('div', { className: 'pairs' }, ...nodes);
-  const where = Object.values(agents).filter((a) => a !== agents.codex).map((a) => ({ id: a.id, ...box(a.name) })), nodes = [];
+  const where = Object.values(agents).filter((a) => a !== agents.codex && a !== agents.muse).map((a) => ({ id: a.id, ...box(a.name) })), nodes = [];
   let read;
   if (kind === 'github') {
     const token = secret('Token'), only = box('Agents may only read, not change anything', false);

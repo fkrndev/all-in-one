@@ -18,6 +18,13 @@ export async function start(name) {
     type: async (text) => { await w.js(`${id('input')}.focus()`); await w.cdp('Input.insertText', { text }); },
     key: async (key, code = key, modifiers = 0) => { const k = { key, code, modifiers, windowsVirtualKeyCode: { Enter: 13, Tab: 9, Escape: 27, k: 75, n: 78, b: 66 }[key] }; await w.cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...k }); await w.cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...k }); },
     item: (label) => w.js(`[...document.querySelectorAll('.menu button, .dialog button')].find((b) => b.textContent.trim().startsWith(${JSON.stringify(label)})).click()`),
+    /** Opens a section of Settings, and for Providers one agent. */
+    async settings(section, agent) {
+      const press = (box, name) => w.js(`[...document.querySelectorAll('${box} button')].find((b) => (b.querySelector('strong') ?? b).textContent === ${JSON.stringify(name)}).click()`);
+      if (!await w.js(`!!document.querySelector('.page.settings')`)) await w.js(`${id('open-settings')}.click()`);
+      await press('.settings-list', section);
+      if (agent) await press('.provider-list', agent);
+    },
     async clean() {
       for (let i = 0; i < 6; i++) {
         if (!await w.js(`!!(${mine})?.querySelector('li .act')`)) break;

@@ -389,6 +389,9 @@ fn notes(agent: &str) -> &'static str {
 pub fn open_memory(app: tauri::AppHandle, agent: String) -> Result<(), String> {
     use tauri::Manager;
     let path = app.path();
+    if agent == "muse" {
+        return Err("Muse keeps its memory on muse.ai. In a project it follows AGENTS.md.".into());
+    }
     let folder = match agent.as_str() {
         "claude" => std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).map_or_else(|| path.home_dir().map(|home| home.join(".claude")), Ok),
         "codex" => std::env::var_os("CODEX_HOME").map(PathBuf::from).map_or_else(|| path.home_dir().map(|home| home.join(".codex")), Ok),

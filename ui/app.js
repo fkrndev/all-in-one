@@ -56,6 +56,7 @@ import { dictation, LANGUAGES } from './dictation.js';
 import { backdrop } from './backdrop.js';
 import { callView } from './call.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
+import { providers } from './providers.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -120,7 +121,9 @@ const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
 const AWAY = 60_000;
 let touched = Date.now();
 const present = () => focused && Date.now() - touched < AWAY;
-const bell = alarm({ setting: preference, present, failed: (error) => guard(() => { throw error; }) });
+/** The user is just using the conversation of this session, so what happens in it needs no sound. */
+const watching = (s) => { const x = front(s); return present() && Date.now() - touched < 8000 && (x === current || x === second) && Boolean(x.log?.isConnected); };
+const bell = alarm({ setting: preference, present, watching, failed: (error) => guard(() => { throw error; }) });
 // Commands this app runs itself instead of sending them as a message.
 const LOCAL = [
   { name: 'btw', description: 'Ask a side question without interrupting the work' }, { name: 'recap', description: 'Summarize this session so far, in the side chat' }, { name: 'fork', description: 'Continue from here in a new session' },
@@ -241,12 +244,14 @@ const crew = team({
   ...helpers,
   find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; },
   async allow(s, other) {
-    if (s.teamAllowed) return true;
+    if (s.teamAllowed?.has(other.id)) return true;
+    s.teamAllowed ??= new Set();
+    const yes = () => { s.teamAllowed.add(other.id); return true; };
     const me = agentOf(s).name;
-    if (silently(s, `${me} asks ${other.name} for help. ${other.name} uses its own quota.`)) return (s.teamAllowed = true);
+    if (silently(s, `${me} asks ${other.name} for help. ${other.name} uses its own quota.`)) return yes();
     bell.needsUser(s, `${me} wants help from ${other.name}`, s.title);
-    s.teamAllowed = Boolean(await confirmAction(`Let ${me} work with ${other.name}?`, `${me} can ask ${other.name} questions and give it tasks in this project for the rest of this session. ${other.name} uses its own quota. You still approve commands as usual.`, 'Allow', false).finally(() => bell.answered(s)));
-    return s.teamAllowed;
+    const allowed = await confirmAction(`Let ${me} work with ${other.name}?`, `${me} can ask ${other.name} questions and give it tasks in this project for the rest of this session. ${other.name} uses its own quota. You still approve commands as usual.${other.warning ? ` ${other.warning}` : ''}`, 'Allow', false).finally(() => bell.answered(s));
+    return allowed ? yes() : false;
   },
   changed: refresh, within: store.get('team-within', undefined),
 });
@@ -421,7 +426,7 @@ async function loadList() {
     Object.assign(session(info.parts[info.active], info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.folders ?? [], link: info });
   }
   // Helper sessions from an earlier run: not shown, and deleted. Claude's are deleted by its own record.
-  for (const id of store.get('helpers', [])) { inside.add(id); if (!/^(claude|codex):/.test(id)) invoke('delete_session', { session: id }).catch(() => {}); }
+  for (const id of store.get('helpers', [])) { inside.add(id); if (!/^(claude|codex|muse):/.test(id)) invoke('delete_session', { session: id }).catch(() => {}); }
   store.set('helpers', []);
   // A failure of one agent must not hide the sessions of the other.
   const claude = invoke('list_claude_sessions').then((list) => {
@@ -431,6 +436,9 @@ async function loadList() {
     refresh();
   });
   const codex = invoke('list_codex_sessions').then((list) => {
+    for (const info of list) if (!inside.has(info.sessionId)) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
+  });
+  const muse = invoke('list_muse_sessions').then((list) => {
     for (const info of list) if (!inside.has(info.sessionId)) Object.assign(session(info.sessionId, info.cwd), { title: info.title, updatedAt: info.updatedAt, folders: info.additionalDirectories ?? [] });
   });
   // Sessions of Devin on other computers are only asked for once that computer is used. Until then this list remembers them.
@@ -447,7 +455,7 @@ async function loadList() {
     }
     for (const id of stale) if (!sessions.has(id)) unused.remove(id);
   });
-  for (const result of await Promise.allSettled([claude, codex, devin])) if (result.status === 'rejected') throw result.reason;
+  for (const result of await Promise.allSettled([claude, codex, muse, devin])) if (result.status === 'rejected') throw result.reason;
 }
 
 // Sessions from Claude Desktop and the terminal. Their content is only read when opened, and becomes this app's when continued.
@@ -853,7 +861,9 @@ async function select(s, remember = true) {
 /** The waiting screen; one that ends in "…" is really doing something. */
 const waitScreen = (message) => el('div', { className: 'welcome' }, ...(message.endsWith('…') ? [el('span', { className: 'spark' }, el('i'), el('i'), el('i'))] : []), el('span', { textContent: message }));
 
+let emptyText = '';
 function show(s, message = '') {
+  emptyText = message;
   if (s !== current) mic.stop();
   current = s;
   banner.hidden = true;
@@ -874,6 +884,7 @@ async function reconnected() {
 function openPage(kind) {
   guard(async () => {
     if (['permissions', 'hooks', 'plugins'].includes(kind) && (current ? agentOf(current) : chosen()) === agents.codex) throw 'Codex keeps these settings in its own app and in ~/.codex/config.toml. This page does not change them yet.';
+    if (['permissions', 'hooks', 'plugins', 'connectors', 'skills'].includes(kind) && (current ? agentOf(current) : chosen()) === agents.muse) throw 'Muse has these on muse.ai, not in this app. Choose another agent to change its settings here.';
     if (kind === 'permissions' || kind === 'hooks') {
       if (!folder()) throw 'Open a project folder first.';
       if (placeOf(current?.cwd ?? folder())) throw `This page changes the settings of this computer. For ${placeOf(current?.cwd ?? folder()).name}, use the agent’s own commands in the terminal there.`;
@@ -1030,17 +1041,22 @@ const serve = services({
 const overview = board({ sessions: () => [...sessions.values()].filter((s) => !s.empty && !s.helperOf && !marked('archived', s)), background: (s) => behind(s), select: (s) => select(s), folderName });
 /** What still runs or is waited for in the background of a session. */
 const behind = (s) => [...s.agents.values(), ...s.tasks.values(), ...awake.list(s)].filter((t) => t.end === null).map((t) => t.command.trim().split('\n')[0]);
-function openSettings() {
-  scroll.replaceChildren(settings({
+let settingsPage = null, shownAgent = null;
+function openSettings(start = settingsPage?.section(), agent = null) {
+  shownAgent = agent;
+  settingsPage = settings({
+    start: typeof start === 'string' ? start : undefined, connect: connectAgents,
     own: { list: () => invoke('own_sounds'), add: () => guard(async () => { const [path] = await invoke('pick_files'); return path ? invoke('add_sound', { path }) : null; }), remove: async (name) => await confirmAction('Remove this sound?', `“${name}” is deleted from this app. Your original file stays.`, 'Remove') && (await guard(() => invoke('remove_sound', { name })), true), update: appUpdateItem },
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
     version: (agent) => (versions[agent.id] ? Promise.resolve(versions[agent.id]) : readVersion(agent)), updates,
     theme: () => store.get('theme', 'system'), setTheme, look: () => store.get('look', 'blue'), setLook: (value) => setTheme(store.get('theme', 'system'), value), backdrop: () => picture.page(), zoom: () => zoom, setZoom, language, setLanguage: (value) => store.set('dictation-language', value), hearing: { local: hearsHere, use: (on) => store.set('dictation-local', on), status: () => invoke('speech_status'), download: () => invoke('speech_download'), remove: () => guard(() => invoke('speech_remove')) },
     shares, setShares: (on) => { store.set('shared-notes', on); invoke('notes_for_agents', { on }); refresh(); },
     operates, setOperates: (on) => { store.set('computer', on); invoke('computer_for_agents', { on }); }, pause: { on: () => store.get('auto-pause', false), limit: () => store.get('auto-limit', 10), who: () => store.get('auto-pause-for', 'both'), set: (name, value) => store.set({ on: 'auto-pause', limit: 'auto-limit', who: 'auto-pause-for' }[name], value) }, resumes, setResumes: (on) => store.set('resume', on), continues, setContinues: (on) => store.set('continue-after', on), waitsOut: () => store.get('wait-out', true), setWaitsOut: (on) => store.set('wait-out', on), moves: () => store.get('movement', true), setMoves: (on) => { store.set('movement', on); showMovement(); }, archives, setArchives: (on) => store.set('archive-merged', on), crossed, setCrossed: (on) => { store.set('crossing', on); invoke('sessions_for_agents', { on }); }, teamwork, setTeamwork: (on) => { store.set('teamwork', on); invoke('team_for_agents', { on }); }, agentPreview, setAgentPreview: (on) => { store.set('agent-preview', on); tellPreview(); }, verifies, setVerifies: (on) => { store.set('verify', on); tellPreview(); }, suggestions, setSuggestions: (on) => { store.set('suggestions', on); invoke('claude_suggestions', { on }); }, outside: () => outside, setOutside, watchOutside(paint) { paintOutside = paint; paint(); }, codeMap: () => codeMap, setCodeMap, watchCodeMap(paint) { paintCodeMap = paint; paint(); },
-  }));
+  });
+  scroll.replaceChildren(settingsPage.node);
   scroll.scrollTop = 0;
 }
+function openUsage() { scroll.replaceChildren(spent.open()); scroll.scrollTop = 0; }
 
 /** Pins and the archive are only notes of this app; the sessions themselves are not touched. */
 const marked = (name, s) => store.get(name, []).includes(markOf(s));
@@ -1193,6 +1209,7 @@ async function guard(action, retry) {
     banner.replaceChildren(el('span', { textContent: String(error?.message ?? error) }), el('span', { className: 'space' }));
     const where = current?.cwd ?? store.get('folder', null), fix = remedy(String(error?.message ?? error), where);
     if (fix?.command) banner.append(el('button', { textContent: 'Install…', onclick: async () => { if (await confirmAction(`Install ${agents[fix.agent].name} on ${placeOf(where).name}?`, ['This runs the official installer in the terminal panel, on that computer. Sign in there afterwards, then try again.', el('pre', { textContent: fix.command })], 'Install', false)) shells.run(fix.command); } }));
+    if (/Muse is not connected/.test(String(error))) banner.append(el('button', { textContent: 'Connect', onclick: () => { hide(); openSettings('providers', agents.muse); } }));
     if (fix?.terminal) banner.append(el('button', { textContent: 'Open terminal', onclick: () => shells.toggle(true) }));
     if (retry) banner.append(el('button', { textContent: 'Try again', onclick: () => { hide(); retry(); } }));
     banner.append(el('button', { textContent: 'Dismiss', onclick: hide }));
@@ -1206,7 +1223,6 @@ async function guard(action, retry) {
 
 /** The agent's account in use, read from its own CLI. */
 const accounts = new Map();
-let shownAccount = null;
 const readAccount = (agent, account = null) => (agent === agents.devin
   ? invoke('devin_info', { kind: 'account' }).then((text) => { const x = parseAccount(text); return { ...x, signedIn: Boolean(x.name || x.email), name: x.name || 'Not signed in' }; })
   : invoke(`${agent.id}_account`, { account }).then(accountOf));
@@ -1217,26 +1233,19 @@ function loadAccount(agent, account = null) {
   const key = accountKey(agent, account);
   if (accounts.has(key)) return;
   accounts.set(key, { name: agent.name, plan: '', email: '' });
-  readAccount(agent, account).catch(() => ({ name: 'Not signed in', plan: '', email: '' })).then((x) => { accounts.set(key, x); shownAccount = null; refresh(); });
+  readAccount(agent, account).catch(() => ({ name: 'Not signed in', plan: '', email: '' })).then((x) => { accounts.set(key, x); refresh(); });
 }
 function drawAccount(agent) {
-  // Both are read, because the account menu offers to switch accounts for each agent.
-  // Asking Codex starts it, so that waits until it is used or the menu opens.
-  for (const a of Object.values(agents)) if (a !== agents.codex || a === agent) loadAccount(a);
+  // Asking these two starts them, so that waits until one is used or the list of agents is open.
+  for (const a of Object.values(agents)) if (![agents.codex, agents.muse].includes(a) || a === agent) loadAccount(a);
   const now = accountNow(agent);
   if (now) loadAccount(agent, now);
-  const x = accounts.get(accountKey(agent, now)), key = JSON.stringify([agent.id, x]);
-  if (key === shownAccount) return;
-  shownAccount = key;
-  $('avatar').textContent = (x.name || agent.name)[0].toUpperCase();
-  $('account-name').textContent = x.name;
-  $('account-plan').textContent = `· ${[agent.name, x.plan].filter(Boolean).join(' ')}`;
-  $('account').title = x.email;
+  if (settingsPage?.node.isConnected) settingsPage.drawAccounts();
 }
 async function signOut(agent) {
   if ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) return guard(() => { throw `Wait until ${agent.name} is done.`; });
   const x = accounts.get(agent.id);
-  if (!await confirmAction(`Sign out of ${agent.name}?`, `${x.email || x.name} is signed out of the ${agent.name} command line on this computer, so other apps and terminals that use it are signed out too. Your sessions stay here.${x.hasKey && !x.key ? ' After that, Claude uses the API key that is set on this computer, which is billed per use.' : ''}`, 'Sign out')) return;
+  if (!await confirmAction(`Sign out of ${agent.name}?`, agent === agents.muse ? 'This app forgets the sign-in. Your chats stay on muse.ai, and your sessions stay here.' : `${x.email || x.name} is signed out of the ${agent.name} command line on this computer, so other apps and terminals that use it are signed out too. Your sessions stay here.${x.hasKey && !x.key ? ' After that, Claude uses the API key that is set on this computer, which is billed per use.' : ''}`, 'Sign out')) return;
   signing++;
   guard(async () => {
     await invoke('sign_out', { agent: agent.id });
@@ -1258,6 +1267,16 @@ const updates = updater({
 });
 /** Runs the CLI's official sign-in in the terminal panel, then waits until the account can be read. */
 let signing = 0;
+let connecting = '';
+/** Muse is set up by the app, and signs in through a window of its own. */
+async function connectMuse() {
+  if (connecting) return;
+  const again = Boolean(accounts.get('muse')?.signedIn);
+  connecting = 'Starting…';
+  refresh();
+  await guard(async () => { try { await invoke('muse_connect', { again }); } finally { connecting = ''; accounts.delete('muse'); refresh(); } });
+}
+await listen('muse-connect', ({ payload }) => { connecting = payload; refresh(); });
 async function signIn(agent, account = null) {
   if (placeOf(current?.cwd)) {
     // The account of another computer cannot be read from here, so the user says when it is done.
@@ -1266,6 +1285,7 @@ async function signIn(agent, account = null) {
     return talk.offer(s, `Sign in to ${agent.name} on ${placeOf(s.cwd).name} in the terminal below.`, 'I signed in', () => guard(async () => { await invoke('restart_agent', { agent: agent.id }); talk.note(s, 'You can continue.'); }));
   }
   if ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) return guard(() => { throw `Wait until ${agent.name} is done.`; });
+  if (agent === agents.muse) return connectMuse();
   const mine = ++signing, before = JSON.stringify(await readAccount(agent, account).catch(() => null));
   await shells.run(await invoke('sign_in_command', { agent: agent.id, account }));
   for (let i = 0; i < 100 && mine === signing; i++) {
@@ -1275,7 +1295,7 @@ async function signIn(agent, account = null) {
     // Right after signing in, the CLI sometimes does not know the email and plan yet.
     if (!x.email && i < 95) { i = Math.max(i, 90); continue; }
     accounts.set(accountKey(agent, account), x);
-    shownAccount = null;
+   
     await invoke('restart_agent', { agent: agent.id });
     if (account) await useAccount(account);
     if (current && agentOf(current) === agent) talk.note(current, `Signed in to ${agent.name}. You can continue.`);
@@ -1312,30 +1332,34 @@ async function removeAccount(account) {
     refresh();
   });
 }
-/** Claude's part of the account menu: which one to use, and what can be done with it. */
-function claudeAccounts() {
-  const now = accountNow(agents.claude), known = [null, ...added].map((id) => ({ id, x: accounts.get(accountKey(agents.claude, id)) })), mine = known.find((a) => a.id === now)?.x;
-  return [
-    ...known.map(({ id, x }) => ({ label: x?.signedIn ? x.name : x?.name === 'Claude' ? 'Checking…' : 'Not signed in', note: x?.plan ?? '', checked: id === now, hint: x?.signedIn ? 'For this conversation and new ones' : 'Opens the official sign-in in your browser', run: () => (x?.signedIn ? useAccount(id) : signIn(agents.claude, id)) })), '-',
-    { label: 'Add another account…', hint: 'Opens the official sign-in in your browser. Conversations, skills and settings are shared', run: addAccount },
-    { label: mine?.key ? 'Sign in with a subscription…' : 'Sign in again as someone else…', hint: 'Replaces the account that is checked above', run: () => signIn(agents.claude, now) },
-    ...(now ? [{ label: 'Remove this account…', danger: true, run: () => removeAccount(now) }] : mine?.signedIn && !mine.key ? [{ label: 'Sign out', danger: true, run: () => signOut(agents.claude) }] : []),
-  ];
+/** The agents in Settings → Providers, with all accounts. */
+const connectAgents = (tools) => providers({
+  agents: Object.values(agents), tools, chosen: () => shownAgent ?? (current ? agentOf(current) : chosen()),
+  accounts: (agent) => [null, ...(agent === agents.claude ? added : [])].map((id) => ({ id, x: accounts.get(accountKey(agent, id)), now: id === accountNow(agent) })),
+  load() { for (const a of Object.values(agents)) loadAccount(a); for (const id of added) loadAccount(agents.claude, id); },
+  signIn, signOut, connecting: () => connecting, use: useAccount, add: addAccount, remove: removeAccount,
+  openPage: { devin: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) },
+});
+// Pages such as Settings take the place of the conversation. All of them close the same way, back to where the user was reading.
+let readAt = 0;
+const onPage = () => Boolean(scroll.querySelector(':scope > .page')) || Boolean(current?.log && !current.log.isConnected);
+scroll.addEventListener('scroll', () => { if (current?.log.parentNode === scroll) readAt = scroll.scrollTop; }, { passive: true });
+function closePage() {
+  if (!current) return show(null, emptyText);
+  const top = readAt;
+  scroll.replaceChildren(current.log);
+  scroll.scrollTop = top;
+  input.focus();
 }
-$('account').onclick = () => {
-  loadAccount(agents.codex);
-  for (const id of added) loadAccount(agents.claude, id);
-  menu($('account'), [{ label: 'Settings', icon: 'gear', run: openSettings },
-    '-', ...Object.values(agents).map((agent) => {
-      const x = accounts.get(accountKey(agent, accountNow(agent)));
-      if (agent === agents.claude && (x?.signedIn || added.length)) return { label: agent.name, detail: x?.signedIn ? [x.name, x.plan].filter(Boolean).join(' · ') : 'Not signed in', note: current && agentOf(current) === agent ? 'In use' : '', sub: claudeAccounts };
-      if (!x?.signedIn) return { label: agent.name, detail: x?.name === agent.name ? 'Checking…' : 'Not signed in', note: 'Sign in…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) };
-      return { label: agent.name, detail: [x.name, x.plan].filter(Boolean).join(' · '), hint: x.email === x.name ? '' : x.email, note: current && agentOf(current) === agent ? 'In use' : '', sub: () => [
-        { label: x.key ? 'Sign in with a subscription…' : 'Switch account…', hint: 'Opens the official sign-in in your browser', run: () => signIn(agent) },
-        ...(agent === agents.devin ? [{ label: 'Open account page', run: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) }] : []),
-        ...(x.key ? [] : [{ label: 'Sign out', danger: true, run: () => signOut(agent) }])] };
-    })]);
-};
+$('close-page').onclick = $('leave').onclick = closePage;
+$('open-settings').onclick = () => openSettings();
+$('open-usage').onclick = () => openUsage();
+new MutationObserver(() => {
+  $('close-page').hidden = !onPage();
+  const on = Boolean(scroll.querySelector(':scope > :is(.settings, .spending)'));
+  $('leave').hidden = !on;
+  $('open-settings').hidden = $('open-usage').hidden = on;
+}).observe(scroll, { childList: true });
 
 let planned = false;
 function refresh() {
@@ -1951,7 +1975,7 @@ async function deliver(s, message) {
   } catch (error) {
     failed = String(error);
     s.auto = false;
-    if (/auth login/.test(failed)) { const agent = agentOf(s); accounts.delete(agent.id); talk.offer(s, `${agent.name} needs you to sign in.`, 'Sign in', () => signIn(agent)); }
+    if (/auth login|Muse is not connected/.test(failed)) { const agent = agentOf(s); accounts.delete(agent.id); talk.offer(s, `${agent.name} needs you to sign in.`, 'Sign in', () => signIn(agent)); }
     talk.note(s, String(error), 'error');
     if (outOfQuota(failed)) {
       const due = limitOver(s);
@@ -2572,8 +2596,8 @@ const transcript = async (s) => { while (s.hidden) await older(s); return writte
 const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `## You\n\n${n.querySelector('.text').innerText}` : n.matches('.agent') ? n.innerText : n.matches('.switched') ? `---\n\n${n.querySelector('span').innerText}` : n.matches('.group') ? `_${n.querySelector('summary').innerText.trim()}_` : '')).filter(Boolean).join('\n\n');
 
 const more = (anchor) => menu(anchor, [
-  { label: 'Settings', icon: 'gear', run: openSettings }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
-  { label: 'Usage', icon: 'chart', run: () => { scroll.replaceChildren(spent.open()); scroll.scrollTop = 0; } }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
+  { label: 'Settings', icon: 'gear', run: () => openSettings() }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
+  { label: 'Usage', icon: 'chart', run: () => openUsage() }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
   { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
 
 $('new').onclick = () => startIn(folder());
@@ -2671,7 +2695,7 @@ const keysOf = shortcuts([
   { group: 'Panels', keys: ['Ctrl+\\'], label: 'Close the panel you are in', anywhere: true, run: closePane },
   { group: 'View', keys: ['Ctrl+O'], label: 'Change how much of the agent’s work is shown', run: cycleView },
   { group: 'View', keys: ['Ctrl+=', 'Ctrl++', 'Ctrl+Shift+='], label: 'Zoom in', repeats: true, run: () => setZoom(zoom + 0.1) }, { group: 'View', keys: ['Ctrl+-'], label: 'Zoom out', repeats: true, run: () => setZoom(zoom - 0.1) }, { group: 'View', keys: ['Ctrl+0'], label: 'Normal size', run: () => setZoom(0.8) },
-  { group: 'View', keys: ['Ctrl+,'], label: 'Settings', run: openSettings }, { group: 'View', keys: ['Ctrl+/'], label: 'This list', run: () => openShortcuts() },
+  { group: 'View', keys: ['Ctrl+,'], label: 'Settings', run: () => openSettings() }, { group: 'View', keys: ['Ctrl+/'], label: 'This list', run: () => openShortcuts() },
 ], store);
 function openShortcuts() { scroll.replaceChildren(keysOf.page()); scroll.scrollTop = 0; }
 const fileMenus = fileMenu({ folder: () => current?.cwd, guard, mention: (path) => { if (current) box.insert(`${mention(path)} `); }, open: (path, line) => { panel('side'); dock.openFile(path, line); }, others: (target) => notes.items(target), more: (target) => dock.treeItems(target) });
@@ -2679,7 +2703,7 @@ const fileMenus = fileMenu({ folder: () => current?.cwd, guard, mention: (path) 
 function equip(doc) {
   keysOf.attach(doc);
   fileMenus.attach(doc);
-  doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && current?.busy && !e.target.closest?.('.screens')) stop(current); });
+  doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented && doc === document && !$('close-page').hidden && !document.querySelector('.menu, .dialog') && !e.target.closest?.('.screens, .page :is(input, textarea, select)')) closePage(); else if (e.key === 'Escape' && current?.busy && !e.target.closest?.('.screens')) stop(current); });
   if (doc !== document) for (const kind of ['pointerdown', 'keydown', 'wheel']) doc.addEventListener(kind, back, { capture: true, passive: true });
   doc.addEventListener('click', followLink);
 }

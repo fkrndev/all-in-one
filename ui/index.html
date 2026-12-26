@@ -29,7 +29,11 @@
     </nav>
     <div id="agent-filter" role="group" aria-label="Show sessions from"></div>
     <div id="sessions" aria-label="Sessions"></div>
-    <button id="account"><span id="avatar"></span><span id="account-name">Devin</span><small id="account-plan"></small></button>
+    <div id="utility">
+      <button id="open-settings" class="tool-button" data-icon="gear" title="Settings" aria-label="Settings"></button>
+      <button id="open-usage" class="tool-button" data-icon="chart" title="Usage" aria-label="Usage"></button>
+      <button id="leave" data-icon="left" hidden>Back</button>
+    </div>
   </aside>
   <main>
     <header class="bar" data-tauri-drag-region>
@@ -55,6 +59,7 @@
       <div id="center">
         <div id="banner" role="alert" hidden></div>
         <div id="scroll"></div>
+        <button id="close-page" class="tool-button" type="button" data-icon="close" title="Close (Esc)" aria-label="Close this page" hidden></button>
         <button id="down" type="button" data-icon="arrow-down" title="Go to the latest message" hidden></button>
         <form id="composer">
           <ul id="menu" role="listbox" aria-label="Suggestions" hidden></ul>

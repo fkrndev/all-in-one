@@ -11,7 +11,7 @@ const MAX_ANSWER: usize = 2000;
 const MAX_TURNS: usize = 14_000;
 
 pub fn name(agent: &str) -> &'static str {
-    match agent { "claude" => "Claude", "codex" => "Codex", _ => "Devin" }
+    match agent { "claude" => "Claude", "codex" => "Codex", "muse" => "Muse", _ => "Devin" }
 }
 
 fn text(update: &Value) -> Option<&str> {

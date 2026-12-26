@@ -1,5 +1,6 @@
 // The usage report: tokens per day, agent and model of the last 30 days, for all agents together.
 import { el } from './render.js';
+import { signs } from './logos.js';
 import { amount, chart, chartOf } from './chart.js';
 
 const DAY = 86_400_000;
@@ -53,7 +54,7 @@ export function spendingPage({ invoke, agents, limits }) {
       el('div', { className: 'stats' }, tile('Today', amount(sum.today), 'tokens'), tile(`Last ${count} days`, amount(sum.total), `tokens in ${sum.answers.toLocaleString('en-US')} answers`), ...(sum.cost ? [tile('Claude at API prices', `about $${sum.cost < 100 ? sum.cost.toFixed(2) : Math.round(sum.cost).toLocaleString('en-US')}`, 'not your bill when you have a subscription')] : [])),
       ...(sum.total ? [chart(chartOf({ kind: 'column', title: what === 'all' ? 'Tokens per day' : 'Output tokens per day', stacked: true, labels: sum.labels, series: sum.series })),
         el('h3', { textContent: 'By model' }), el('div', { className: 'chart-table tall' }, el('table', {}, el('thead', {}, el('tr', {}, ...['Model', 'Answers', 'Input', 'From cache', 'To cache', 'Output', 'API price'].map((x) => el('th', { textContent: x })))),
-          el('tbody', {}, ...sum.models.map((m) => el('tr', {}, el('th', {}, el('small', { className: `who ${m.agent}`, textContent: agents.find((a) => a.id === m.agent)?.name ?? m.agent }), ` ${m.model}`), cell(m.answers), ...m.tokens.map(cell), el('td', { textContent: m.cost === null ? '–' : `$${m.cost.toFixed(2)}` }))))))]
+          el('tbody', {}, ...sum.models.map((m) => el('tr', {}, el('th', {}, signs([agents.find((a) => a.id === m.agent)]), ` ${m.model}`), cell(m.answers), ...m.tokens.map(cell), el('td', { textContent: m.cost === null ? '–' : `$${m.cost.toFixed(2)}` }))))))]
         : data.whole ? [el('p', { className: 'note', textContent: 'No agent was used in this period.' })] : []),
       ...limits().flatMap(({ name, list }) => [el('h3', { textContent: `Limits of ${name}` }), ...list.map((x) => { const bar = el('div', { className: `quota ${x.percent >= 90 ? 'full' : x.percent >= 75 ? 'high' : ''}` }, el('i')); bar.firstChild.style.width = `${Math.min(100, x.percent)}%`; return el('div', {}, el('div', { className: 'usage-row' }, el('span', { textContent: x.name }), el('small', { textContent: `${x.percent}% used${x.reset ? ` · ${x.reset}` : ''}` })), bar); })]));
   }
