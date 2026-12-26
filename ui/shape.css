@@ -49,3 +49,12 @@ body:is([data-side="left"], [data-side="bottom"]) #side .side-bar { border-radiu
 body:is([data-side="left"], [data-side="bottom"]) #side .side-body { border-radius: 0 0 var(--round) var(--round); overflow: hidden; }
 
 .card .who { flex: none; padding: 1px 6px; border-radius: 6px; font-size: 10.5px; line-height: 15px; }
+
+/* What the user can choose looks like buttons, not like text */
+.suggest { display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; margin: 2px 0 6px; } .suggest > small { flex: 1 0 100%; }
+.suggest button { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 12px; text-align: left; } .suggest .icon { width: 14px; height: 14px; }
+.suggest-text { max-width: calc(100% - 96px); border: 1px solid color-mix(in srgb, var(--blue) 50%, var(--edge)); background: var(--tint); } .suggest-text .icon { color: var(--blue); } .suggest-text span { overflow-wrap: anywhere; } .suggest .suggest-text:hover { background: color-mix(in srgb, var(--blue) 24%, transparent); }
+.suggest-send { color: #fff; background: var(--accent); } .suggest .suggest-send:hover { background: var(--accent); filter: brightness(1.12); }
+.answer { padding: 11px 14px; border-radius: 12px; border-color: color-mix(in srgb, var(--blue) 35%, var(--edge)); background: color-mix(in srgb, var(--blue) 6%, transparent); cursor: pointer; transition: background .12s, border-color .12s; }
+.answer:hover { background: var(--tint); border-color: var(--blue); } .answer:has(:checked) { background: color-mix(in srgb, var(--blue) 22%, transparent); box-shadow: inset 0 0 0 1px var(--blue); } .answer b { font-weight: 600; }
+.question .buttons button { padding: 7px 16px; border-radius: 10px; } .question .buttons button:not(.primary) { border: 1px solid var(--edge); }

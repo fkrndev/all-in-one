@@ -1598,7 +1598,7 @@ const messageOf = (node) => { while (node && !node.matches('.message')) node = n
 function showHint(s) {
   const text = s.hint;
   s.hint = null;
-  if (text) talk.suggest(s, text, (x) => { box.clear(); box.insert(x); });
+  if (text) talk.suggest(s, text, (x, now) => { box.clear(); box.insert(x); if (now) submit(); });
 }
 const messagesIn = (s) => (s.hidden ?? 0) + s.log.querySelectorAll('.message').length;
 const stepOf = (message) => message?.querySelector('.user')?.dataset.step;

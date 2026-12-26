@@ -45,7 +45,9 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
   /** Claude's guess at the next message; disappears with any new message. */
   function suggest(s, text, use) {
     s.log.querySelector('.suggest')?.remove();
-    add(s, el('button', { type: 'button', className: 'suggest', title: 'Put this in the message box', onclick: () => use(text) }, el('span', { textContent: text }), icon('right')));
+    add(s, el('div', { className: 'suggest' }, el('small', { textContent: 'Suggested reply' }),
+      el('button', { type: 'button', className: 'suggest-text', title: 'Put this in the message box to change it first', onclick: () => use(text, false) }, icon('pencil'), el('span', { textContent: text })),
+      el('button', { type: 'button', className: 'suggest-send', title: 'Send this as it is', onclick: () => use(text, true) }, 'Send', icon('send'))));
   }
   const note = (s, text, kind = '') => { split(s); add(s, el('div', { className: `note ${kind}`, textContent: text })); };
 
