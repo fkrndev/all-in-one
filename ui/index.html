@@ -32,7 +32,7 @@
     <div id="utility">
       <button id="open-settings" class="tool-button" data-icon="gear" title="Settings" aria-label="Settings"></button>
       <button id="open-usage" class="tool-button" data-icon="chart" title="Usage" aria-label="Usage"></button>
-      <button id="open-whatsapp" class="tool-button" data-icon="bubble" title="WhatsApp" aria-label="WhatsApp"></button>
+      <button id="open-whatsapp" class="tool-button" data-icon="whatsapp" title="WhatsApp" aria-label="WhatsApp"></button>
       <button id="open-assist" class="tool-button" data-icon="headset" title="Call assistant" aria-label="Call assistant"></button>
       <button id="leave" data-icon="left" hidden>Back</button>
     </div>
@@ -46,6 +46,7 @@
       <span class="space" data-tauri-drag-region></span>
       <button id="using" type="button" title="Stop the agent that is using an application" hidden><i></i><span></span></button>
       <button id="calling" type="button" title="A call is being written down. Click to see it" hidden><i></i>Call</button>
+      <button id="open-muse" class="tool-button" type="button" title="Open muse.ai in its own window" aria-label="Open muse.ai in its own window" hidden></button>
       <button id="share" class="tool-button" data-icon="share" title="Share"></button>
       <button id="toggle-terminal" class="tool-button" data-icon="terminal" title="Terminal (Ctrl+`)" aria-pressed="false"></button>
       <button id="toggle-environment" class="tool-button" data-icon="list" title="Environment"></button>
@@ -96,6 +97,7 @@
       <section id="beside" aria-label="Second session" hidden></section>
       <section id="environment" aria-label="Environment"></section>
       <section id="side" aria-label="Side panel" hidden></section>
+      <section id="rail" aria-label="Apps" hidden><button id="rail-whatsapp" class="tool-button" data-icon="whatsapp" type="button"></button></section>
     </div>
     <div id="terminal" role="region" aria-label="Terminal" hidden></div>
   </main>

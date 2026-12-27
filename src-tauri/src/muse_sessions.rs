@@ -3,8 +3,9 @@
 
 use crate::claude_sessions::{Reply, folders, path, rewound};
 use crate::muse::{self, GUIDE, MOST};
-use crate::muse_link::{Line, News, SIGNED_OUT, connected, halt};
-use crate::{Answer, devserver, shells, tied};
+use crate::muse_link::{Line, News, SIGNED_OUT, TRANSFER, connected, halt};
+use crate::{Answer, devserver, relay, servers, shells, tied};
+use base64::Engine;
 use claude::store::Store;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +26,13 @@ const BYPASS: &str = "bypassPermissions";
 const QUIET: Duration = Duration::from_secs(4);
 /// A connection that is not used costs memory and keeps asking muse.ai for news.
 const IDLE: Duration = Duration::from_secs(180);
+/// How often it is looked whether Muse added something after its answer. Pictures can take a while.
+const LATE: Duration = Duration::from_secs(3);
+/// Which explanation of the work here a chat has got. A chat with an older one is told again.
+const BRIEFED: u64 = 2;
+/// Larger files Muse makes stay on muse.ai.
+const LARGEST: u64 = 200 << 20;
+const OPEN_THERE: &str = "[Open muse.ai](https://muse.ai/)";
 
 type Ended = Result<String, String>;
 
@@ -36,11 +44,40 @@ pub fn named(id: &str) -> String {
     format!("{PREFIX}{id}")
 }
 
+/// What goes to Muse at once.
+#[derive(Default)]
+struct Say {
+    text: String,
+    /// `path`, `name` and `mime`; those marked `temp` are removed once they were sent.
+    files: Vec<Value>,
+}
+
+// Dropping a queued message or cancelling a transfer must also remove its temporary pictures.
+impl Drop for Say {
+    fn drop(&mut self) {
+        discard(&self.files);
+    }
+}
+
+impl Say {
+    fn join(all: impl IntoIterator<Item = Say>) -> Say {
+        let mut joined = Say::default();
+        for mut say in all {
+            if !joined.text.is_empty() {
+                joined.text.push_str("\n\n");
+            }
+            joined.text.push_str(&say.text);
+            joined.files.append(&mut say.files);
+        }
+        joined
+    }
+}
+
 #[derive(Default)]
 struct Turn {
     running: bool,
     /// Messages of the user during the turn; they go along with the next results.
-    more: Vec<String>,
+    more: Vec<Say>,
     waiting: Vec<oneshot::Sender<Ended>>,
 }
 
@@ -53,11 +90,13 @@ struct Live {
     /// What the user allowed for the rest of this session.
     allowed: Mutex<HashSet<String>>,
     used: AtomicU64,
+    /// The number of the last message of the user; what Muse says to it comes after.
+    after: AtomicU64,
 }
 
 impl Default for Live {
     fn default() -> Self {
-        Self { turn: Mutex::default(), line: tokio::sync::Mutex::default(), stop: watch::channel(0).0, asks: Mutex::default(), allowed: Mutex::default(), used: AtomicU64::default() }
+        Self { turn: Mutex::default(), line: tokio::sync::Mutex::default(), stop: watch::channel(0).0, asks: Mutex::default(), allowed: Mutex::default(), used: AtomicU64::default(), after: AtomicU64::default() }
     }
 }
 
@@ -80,7 +119,8 @@ struct Work<'a> {
     told: HashSet<String>,
     /// Its name on muse.ai.
     chat: String,
-    count: u32,
+    /// Files that go along with the results of the steps.
+    files: Vec<Value>,
 }
 
 impl Muse {
@@ -182,6 +222,7 @@ impl Muse {
         let about = store.about(id).unwrap_or_default();
         store.delete(id)?;
         self.live.lock().unwrap().remove(id);
+        let _ = std::fs::remove_dir_all(shelf(app, id)?);
         let Some(chat) = about["chat"].as_str() else { return Ok(json!({})) };
         let gone = async {
             let (line, _news) = Line::open(app).await?;
@@ -222,9 +263,13 @@ impl Muse {
         }
     }
 
-    pub fn control(&self, request: &Value) -> Answer {
+    pub fn control(&self, app: &AppHandle, request: &Value) -> Answer {
         match request["subtype"].as_str() {
-            Some("mcp_status") => Ok(json!({ "mcpServers": [] })),
+            Some("mcp_status") => Ok(json!({ "mcpServers": servers::for_muse(app).iter().map(|(name, description)| {
+                let tools = relay::tools(name);
+                let brief = tools.as_array().into_iter().flatten().map(|t| json!({ "name": t["name"], "description": t["description"] })).collect::<Vec<_>>();
+                json!({ "name": name, "status": "connected", "description": description, "tools": brief })
+            }).collect::<Vec<_>>() })),
             Some("get_usage") => Ok(json!({ "rate_limits": { "limits": [] } })),
             other => Err(format!("Muse does not support this here: {}", other.unwrap_or_default())),
         }
@@ -234,10 +279,8 @@ impl Muse {
         if !connected(app) {
             return Err(SIGNED_OUT.into());
         }
-        if blocks.iter().any(|block| block["type"] == "image") {
-            return Err("Muse cannot be sent pictures from here yet. Send the message without the picture, or use muse.ai for it.".into());
-        }
         let store = self.store(app)?;
+        let say = input(Path::new(store.about(id)?["cwd"].as_str().unwrap_or_default()), blocks)?;
         let mark = uuid::Uuid::new_v4().to_string();
         store.append_all(id, &crate::handoff::said(blocks, &mark))?;
         let about = self.change(app, id, |about| {
@@ -247,27 +290,27 @@ impl Muse {
             }
             about["started"] = true.into();
         })?;
-        let text = input(blocks);
         let live = self.live(id);
         let joined = {
             let mut turn = live.turn.lock().unwrap();
             if turn.running {
                 let (tx, rx) = oneshot::channel();
-                turn.more.push(text.clone());
+                turn.more.push(say);
                 turn.waiting.push(tx);
-                Some(rx)
+                Err(rx)
             } else {
                 turn.running = true;
-                None
+                Ok(say)
             }
         };
-        if let Some(rx) = joined {
-            return Ok(json!({ "stopReason": rx.await.unwrap_or_else(|_| Err("Muse stopped".into()))? }));
-        }
-        let mut work = Work { app, store, id, live: &live, stopped: live.stop.subscribe(), shown: HashMap::new(), told: HashSet::new(), chat: String::new(), count: 0 };
-        let (mut about, mut text) = (about, text);
+        let mut say = match joined {
+            Ok(say) => say,
+            Err(rx) => return Ok(json!({ "stopReason": rx.await.unwrap_or_else(|_| Err("Muse stopped".into()))? })),
+        };
+        let mut work = Work::new(app, store, id, &live);
+        let mut about = about;
         let (ended, waiting) = loop {
-            let ended = self.turn(&mut work, &about, text).await;
+            let ended = self.turn(&mut work, &about, say).await;
             {
                 let mut turn = live.turn.lock().unwrap();
                 let more = std::mem::take(&mut turn.more);
@@ -276,7 +319,7 @@ impl Muse {
                     turn.running = false;
                     break (ended, std::mem::take(&mut turn.waiting));
                 }
-                text = more.join("\n\n");
+                say = Say::join(more);
             }
             about = store.about(id)?;
         };
@@ -284,15 +327,30 @@ impl Muse {
         waiting.into_iter().for_each(|tx| drop(tx.send(ended.clone())));
         let now = live.used.fetch_add(1, Ordering::Relaxed) + 1;
         tauri::async_runtime::spawn({
-            let live = live.clone();
+            let (live, app, id) = (live.clone(), app.clone(), id.to_owned());
             async move {
-                tokio::time::sleep(IDLE).await;
+                app.state::<Muse>().linger(&app, &id, &live, now).await;
                 if live.used.load(Ordering::Relaxed) == now && !live.turn.lock().unwrap().running && let Some((line, _)) = live.line.lock().await.take() {
                     line.close().await;
                 }
             }
         });
         Ok(json!({ "stopReason": ended? }))
+    }
+
+    /// Shows what Muse still adds after its answer, such as a picture that took longer, until the next turn.
+    async fn linger(&self, app: &AppHandle, id: &str, live: &Live, now: u64) {
+        let Ok(store) = self.store(app) else { return };
+        let end = Instant::now() + IDLE;
+        while Instant::now() < end {
+            tokio::time::sleep(LATE).await;
+            let mut slot = live.line.lock().await;
+            if live.used.load(Ordering::Relaxed) != now || live.turn.lock().unwrap().running {
+                return;
+            }
+            let Some((line, news)) = slot.as_mut() else { return };
+            Work::new(app, store, id, live).catch_up(line, news).await;
+        }
     }
 
     /// The connection with this session's chat open in it. `true` when Muse has not been told yet how to work here.
@@ -305,7 +363,7 @@ impl Muse {
         let fresh = match about["chat"].as_str() {
             Some(chat) => {
                 line.call("open", json!({ "session_id": chat })).await?;
-                about["briefed"] != true
+                about["briefed"] != BRIEFED
             }
             None => {
                 let made = line.call("new_chat", json!({ "title": about["title"] })).await?;
@@ -318,7 +376,7 @@ impl Muse {
         Ok(fresh)
     }
 
-    async fn turn(&self, work: &mut Work<'_>, about: &Value, text: String) -> Ended {
+    async fn turn(&self, work: &mut Work<'_>, about: &Value, say: Say) -> Ended {
         let mut slot = work.live.line.lock().await;
         let mut stopped = work.stopped.clone();
         let fresh = tokio::select! {
@@ -326,17 +384,28 @@ impl Muse {
             _ = stopped.changed() => return Ok("cancelled".into()),
         };
         let cwd = PathBuf::from(about["cwd"].as_str().unwrap_or_default());
-        let mut next = if fresh { opening(&cwd, &text) } else { text };
+        let servers = if about["helper"] == true { Vec::new() } else { servers::for_muse(work.app) };
+        let mut next = say;
+        if fresh {
+            next.text = opening(&cwd, &next.text, &servers);
+        }
         work.chat = self.store(work.app)?.about(work.id)?["chat"].as_str().unwrap_or_default().to_owned();
         let (line, news) = slot.as_mut().expect("just opened");
+        let line = line.clone();
+        let mut first = true;
         loop {
-            while news.try_recv().is_ok() {}
-            let sent = line.call("send", json!({ "text": next })).await?;
-            if fresh && about["briefed"] != true {
-                self.change(work.app, work.id, |about| about["briefed"] = true.into())?;
-            }
+            work.catch_up(&line, news).await;
+            let say = std::mem::take(&mut next);
+            let heard = async {
+                let sent = deliver(&line, say, first).await?;
+                work.live.after.store(sent["baseline"].as_u64().unwrap_or_default(), Ordering::Relaxed);
+                if fresh && about["briefed"] != BRIEFED {
+                    self.change(work.app, work.id, |about| about["briefed"] = BRIEFED.into())?;
+                }
+                work.listen(&line, news).await
+            };
             let calls = tokio::select! {
-                calls = work.listen(news, sent["baseline"].as_u64().unwrap_or_default()) => calls?,
+                calls = heard => calls?,
                 _ = stopped.changed() => {
                     let (app, chat) = (work.app.clone(), work.chat.clone());
                     tauri::async_runtime::spawn(async move { halt(&app, &chat).await });
@@ -346,13 +415,22 @@ impl Muse {
                     return Ok("cancelled".into());
                 }
             };
+            first = false;
             let mut results = Vec::new();
             for (i, call) in calls.iter().enumerate() {
                 let result = match call {
                     // The mode may change while it works.
-                    Ok(call) => match work.carry_out(&self.store(work.app)?.about(work.id)?, &cwd, call).await {
+                    Ok(call) => match work.carry_out(&line, &self.store(work.app)?.about(work.id)?, &cwd, call).await {
                         Some(result) => result,
-                        None => return Ok("cancelled".into()),
+                        None => {
+                            discard(&work.files);
+                            // The connection may still be busy with a file.
+                            if call["tool"] == "download" {
+                                line.close().await;
+                                *slot = None;
+                            }
+                            return Ok("cancelled".into());
+                        }
                     },
                     Err(e) => Err(e.clone()),
                 };
@@ -367,13 +445,134 @@ impl Muse {
                 }
                 more
             };
-            results.extend(more.into_iter().map(|text| format!("[Message from the user]\n{text}")));
-            next = results.join("\n\n");
+            let done = Say { text: results.join("\n\n"), files: std::mem::take(&mut work.files) };
+            let more = more.into_iter().map(|mut say| {
+                say.text = format!("[Message from the user]\n{}", say.text);
+                say
+            });
+            next = Say::join(Some(done).filter(|done| !done.text.is_empty()).into_iter().chain(more));
         }
     }
 }
 
-impl Work<'_> {
+/// Sends one message with its files. When they cannot be sent, that ends the turn only if the user attached them (`needed`).
+async fn deliver(line: &Line, say: Say, needed: bool) -> Answer {
+    let mut text = say.text.clone();
+    let files = &say.files;
+    let mut items = Value::Null;
+    if !files.is_empty() {
+        match line.call_within("attach", json!({ "files": files }), TRANSFER).await {
+            Ok(mut made) => items = made["items"].take(),
+            Err(e) if needed => {
+                return Err(format!("The attachment could not be sent. {e}"));
+            }
+            Err(e) => text += &format!("\n\n[The files could not be attached: {e}]"),
+        }
+    }
+    line.call_within("send", json!({ "text": text, "items": items }), 180).await
+}
+
+fn discard(files: &[Value]) {
+    for path in files.iter().filter(|file| file["temp"] == true).filter_map(|file| file["path"].as_str()) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// A picture that only exists in memory, as a file to send.
+fn picture(image: &Value) -> Result<Value, String> {
+    let mime = image["mimeType"].as_str().unwrap_or("image/png");
+    let data = base64::engine::general_purpose::STANDARD.decode(image["data"].as_str().unwrap_or_default()).map_err(|_| "The picture could not be read".to_owned())?;
+    let ending = mime.rsplit('/').next().filter(|end| end.chars().all(|c| c.is_ascii_alphanumeric())).unwrap_or("png");
+    let path = std::env::temp_dir().join(format!("aio-muse-{}.{ending}", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&path, data).map_err(|e| format!("The picture could not be kept: {e}"))?;
+    Ok(json!({ "path": path, "name": format!("picture.{ending}"), "mime": mime, "temp": true }))
+}
+
+/// A path as people write it, without the mark Windows puts in front of real paths.
+fn readable(path: &Path) -> String {
+    path.to_string_lossy().trim_start_matches(r"\\?\").to_owned()
+}
+
+fn enclosed(path: &Path) -> Value {
+    json!({ "path": readable(path), "name": path.file_name().unwrap_or_default().to_string_lossy(), "mime": muse::mime(path) })
+}
+
+/// Where the files are kept that Muse made in a session.
+fn shelf(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("muse-files").join(id))
+}
+
+/// Takes a file out of the workspace of Muse into a folder here.
+async fn fetch(line: &Line, from: &str, size: Option<u64>, folder: &Path) -> Result<PathBuf, String> {
+    let mut params = json!({ "path": from, "dir": folder });
+    if let Some(size) = size {
+        params["byte_len"] = size.into();
+    }
+    let done = line.call_within("download", params, TRANSFER).await?;
+    done["rows"][0]["file"].as_str().map(PathBuf::from).ok_or_else(|| done["rows"][0]["error"].as_str().unwrap_or("Muse did not give the file").to_owned())
+}
+
+/// Saves a file from the workspace of Muse at `to`, by way of a folder of its own, because `muse-cli` chooses the name.
+async fn download(line: &Line, shelf: &Path, from: &str, to: &Path) -> Result<String, String> {
+    let room = shelf.join(format!("part-{}", uuid::Uuid::new_v4().simple()));
+    let got = async {
+        let file = fetch(line, &muse::cloud(from), None, &room).await?;
+        let to = if to.is_dir() { to.join(file.file_name().unwrap_or_default()) } else { to.to_owned() };
+        if let Some(folder) = to.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| format!("Its folder could not be made: {e}"))?;
+        }
+        std::fs::copy(&file, &to).map(|size| format!("Saved as {}, {size} bytes.", readable(&to))).map_err(|e| format!("It could not be saved: {e}"))
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(room);
+    got
+}
+
+impl<'a> Work<'a> {
+    fn new(app: &'a AppHandle, store: &'a Store, id: &'a str, live: &'a Live) -> Self {
+        Work { app, store, id, live, stopped: live.stop.subscribe(), shown: HashMap::new(), told: HashSet::new(), chat: String::new(), files: Vec::new() }
+    }
+
+    /// Whether Muse says this to the last message of the user.
+    fn answers(&self, message: &Value) -> bool {
+        message["role"] == "assistant" && message["seq"].as_u64().unwrap_or_default() > self.live.after.load(Ordering::Relaxed) && message["push"] != true
+    }
+
+    /// What arrived while nobody was waiting for it.
+    async fn catch_up(&mut self, line: &Line, news: &mut News) {
+        while let Ok((event, about)) = news.try_recv() {
+            let message = &about["message"];
+            if event == "message" && self.answers(message) {
+                self.speak(message["seq"].as_u64().unwrap_or_default(), message["text"].as_str().unwrap_or_default(), true);
+                self.receive(line, message).await;
+            }
+        }
+    }
+
+    /// Fetches the files of a message, so that they are seen here.
+    async fn receive(&mut self, line: &Line, message: &Value) {
+        for file in message["files"].as_array().into_iter().flatten() {
+            let size = file["byte_len"].as_u64();
+            // A message and its widget can both name the same file.
+            if !self.told.insert(format!("file {} {size:?}", file["path"])) {
+                continue;
+            }
+            let name = file["label"].as_str().unwrap_or("a file");
+            if size.is_some_and(|size| size > LARGEST) {
+                self.remark(&format!("large {}", file["path"]), &format!("Muse made {name}, which is too large to fetch here. {OPEN_THERE}"));
+                continue;
+            }
+            let got = match shelf(self.app, self.id) {
+                Ok(folder) => fetch(line, file["path"].as_str().unwrap_or_default(), size, &folder).await,
+                Err(e) => Err(e),
+            };
+            match got {
+                Ok(path) => self.both(&json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "resource_link", "uri": path, "name": name } })),
+                Err(e) => self.remark(&format!("missed {}", file["path"]), &format!("Muse made {name}, but it could not be fetched: {e}. {OPEN_THERE}")),
+            }
+        }
+    }
+
     fn show(&self, update: &Value) {
         let _ = self.app.emit("update", json!({ "sessionId": named(self.id), "update": update }));
     }
@@ -413,8 +612,8 @@ impl Work<'_> {
         }
     }
 
-    /// Waits for the answer of Muse to the message numbered `after`, and gives the steps it asks for.
-    async fn listen(&mut self, news: &mut News, after: u64) -> Result<Vec<Result<Value, String>>, String> {
+    /// Waits for the answer of Muse, and gives the steps it asks for.
+    async fn listen(&mut self, line: &Line, news: &mut News) -> Result<Vec<Result<Value, String>>, String> {
         let mut until: Option<Instant> = None;
         loop {
             let next = match until {
@@ -427,7 +626,7 @@ impl Work<'_> {
             let Some((event, about)) = next else { return Err("The connection to Muse ended. Send your message again.".into()) };
             let message = &about["message"];
             let seq = message["seq"].as_u64().unwrap_or_default();
-            let mine = message["role"] == "assistant" && seq > after && message["push"] != true;
+            let mine = self.answers(message);
             let text = message["text"].as_str().unwrap_or_default();
             match event.as_str() {
                 "draft" if mine => {
@@ -436,9 +635,7 @@ impl Work<'_> {
                 }
                 "message" if mine => {
                     self.speak(seq, text, true);
-                    for file in message["files"].as_array().into_iter().flatten() {
-                        self.remark(&format!("file {}", file["path"]), &format!("Muse made a file: {}. Open it on muse.ai.", file["label"].as_str().unwrap_or("unnamed")));
-                    }
+                    self.receive(line, message).await;
                     let calls = muse::calls(text);
                     if !calls.is_empty() {
                         return Ok(calls);
@@ -452,7 +649,7 @@ impl Work<'_> {
                 // Those are about the user's accounts at Muse, such as sending an email. They are not decided here.
                 "approvals" => for wish in about["pending"].as_array().into_iter().flatten() {
                     if wish["session_id"].as_str() == Some(self.chat.as_str()) {
-                        self.remark(&format!("approval {}", wish["id"]), &format!("Muse needs your approval on muse.ai: {}", wish["action"].as_str().or(wish["title"].as_str()).unwrap_or("an action")));
+                        self.remark(&format!("approval {}", wish["id"]), &format!("Muse needs your approval on muse.ai: {}. {OPEN_THERE}", wish["action"].as_str().or(wish["title"].as_str()).unwrap_or("an action")));
                     }
                 },
                 _ => {}
@@ -461,20 +658,20 @@ impl Work<'_> {
     }
 
     /// `None` when the user stopped the turn.
-    async fn carry_out(&mut self, about: &Value, cwd: &Path, call: &Value) -> Option<Result<String, String>> {
-        self.count += 1;
+    async fn carry_out(&mut self, line: &Line, about: &Value, cwd: &Path, call: &Value) -> Option<Result<String, String>> {
         let id = format!("muse-{}", uuid::Uuid::new_v4().simple());
         let text = |key: &str| call[key].as_str().unwrap_or_default();
         let tool = text("tool").to_owned();
         let path = match (tool.as_str(), call["path"].as_str()) {
-            ("read" | "list" | "edit" | "write", Some(path)) => match muse::real(cwd, path) { Ok(path) => Some(path), Err(e) => return Some(Err(e)) },
+            ("read" | "list" | "edit" | "write" | "upload" | "download", Some(path)) => match muse::real(cwd, path) { Ok(path) => Some(path), Err(e) => return Some(Err(e)) },
             _ => None,
         };
         let shown = muse::step(&id, call, path.as_deref());
         self.both(&shown);
         let mut own: Vec<PathBuf> = folders(about).into_iter().map(PathBuf::from).collect();
         own.push(cwd.to_owned());
-        let wish = wish(about["mode"].as_str().unwrap_or(DEFAULT), &tool, text("command"), path.as_deref(), &own);
+        let mode = about["mode"].as_str().unwrap_or(DEFAULT);
+        let wish = wish(mode, &tool, text("command"), path.as_deref(), &own);
         let result = match wish {
             Wish::Free => Ok(()),
             Wish::Never => Err("The user chose the read-only mode, so nothing may be changed or run.".to_owned()),
@@ -491,12 +688,41 @@ impl Work<'_> {
             },
         };
         let mut exit = None;
+        let mut pictures = Vec::new();
+        let mut stopped = self.stopped.clone();
         let result = match result {
             Err(e) => Err(e),
             Ok(()) if tool == "run" => {
                 let (out, code) = self.run(cwd, &id, text("command")).await?;
                 exit = Some(code);
                 out
+            }
+            Ok(()) if tool == "upload" => {
+                let path = path.clone().unwrap_or_default();
+                if path.is_file() {
+                    self.files.push(enclosed(&path));
+                    Ok(format!("{} is attached to this message.", path.file_name().unwrap_or_default().to_string_lossy()))
+                } else {
+                    Err("There is no such file. A folder has to be packed into an archive first.".into())
+                }
+            }
+            Ok(()) if tool == "download" => {
+                let shelf = shelf(self.app, self.id).unwrap_or_else(|_| std::env::temp_dir());
+                tokio::select! {
+                    saved = download(line, &shelf, text("from"), path.as_deref().unwrap_or(cwd)) => saved,
+                    _ = stopped.changed() => return self.halted(&id),
+                }
+            }
+            Ok(()) if tool == "tools" => self.look_up(about, text("server")),
+            Ok(()) if tool == "use" => {
+                let used = tokio::select! {
+                    used = self.employ(about, cwd, call, mode == "plan") => used,
+                    _ = stopped.changed() => return self.halted(&id),
+                };
+                used.map(|(said, shown)| {
+                    pictures = shown;
+                    said
+                })
             }
             Ok(()) => {
                 let files = if tool == "search" { crate::workspace::list_files(cwd.to_owned()).await.unwrap_or_default() } else { Vec::new() };
@@ -507,13 +733,59 @@ impl Work<'_> {
         let mut over = json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": if result.is_ok() { "completed" } else { "failed" } });
         let said = match &result { Ok(text) | Err(text) => text };
         if result.is_err() || !matches!(tool.as_str(), "edit" | "write") {
-            over["content"] = json!([{ "type": "content", "content": { "type": "text", "text": said } }]);
+            over["content"] = std::iter::once(json!({ "type": "text", "text": said })).chain(pictures.iter().cloned()).map(|content| json!({ "type": "content", "content": content })).collect();
         }
+        self.files.extend(pictures.iter().filter_map(|image| picture(image).ok()));
         if let Some(code) = exit {
             over["_meta"] = json!({ "terminal_exit": { "terminal_id": id, "exit_code": code, "signal": null } });
         }
         self.both(&over);
         Some(result)
+    }
+
+    /// The user stopped the turn during this step.
+    fn halted<T>(&self, id: &str) -> Option<T> {
+        self.both(&json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "failed" }));
+        None
+    }
+
+    fn look_up(&self, about: &Value, server: &str) -> Result<String, String> {
+        let all = if about["helper"] == true { Vec::new() } else { servers::for_muse(self.app) };
+        if server.is_empty() {
+            return Ok(listed(&all));
+        }
+        let known = all.iter().find(|(name, _)| *name == server).and_then(|_| relay::describe(self.app, server, about["cwd"].as_str().unwrap_or_default()));
+        let (guide, tools) = known.ok_or_else(|| format!("There is no server called {server}. There are:\n{}", listed(&all)))?;
+        let one = |tool: &Value| format!("- {}: {}\n  args: {}", tool["name"].as_str().unwrap_or_default(), tool["description"].as_str().unwrap_or_default(), tool["inputSchema"]);
+        Ok(muse::cut(&format!("{guide}\n\nTools:\n{}", tools.as_array().into_iter().flatten().map(one).collect::<Vec<_>>().join("\n")), MOST))
+    }
+
+    /// Uses a tool of the app: what it says, and the pictures it gives. The interface asks the user where that is needed, as for every agent.
+    async fn employ(&self, about: &Value, cwd: &Path, call: &Value, looking: bool) -> Result<(String, Vec<Value>), String> {
+        let (server, name) = (call["server"].as_str().unwrap_or_default(), call["name"].as_str().unwrap_or_default());
+        if about["helper"] == true || !servers::for_muse(self.app).iter().any(|(known, _)| *known == server) {
+            return Err(format!("There is no server called {server}. Use tools to see which there are."));
+        }
+        let folder = cwd.to_string_lossy();
+        let (_, tools) = relay::describe(self.app, server, &folder).ok_or("This server is not available now.")?;
+        let tool = tools.as_array().into_iter().flatten().find(|tool| tool["name"] == name).ok_or_else(|| format!("{server} has no tool called {name}. Use tools to see what it has."))?;
+        if looking && tool["annotations"]["readOnlyHint"] != true {
+            return Err("The user chose the read-only mode, so only tools that change nothing can be used.".into());
+        }
+        let args = if call["args"].is_object() { call["args"].clone() } else { json!({}) };
+        let result = relay::pass(self.app, server.into(), folder.as_ref().into(), &named(self.id), name.into(), args).await;
+        let parts = result["content"].as_array().cloned().unwrap_or_default();
+        let said = muse::cut(&parts.iter().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n"), MOST);
+        if result["isError"] == true {
+            return Err(said);
+        }
+        let shown: Vec<_> = parts.into_iter().filter(|part| part["type"] == "image").take(4).collect();
+        let said = match (said.is_empty(), shown.is_empty()) {
+            (false, _) => said,
+            (_, true) => "Done.".into(),
+            _ => "The picture is attached to this message.".into(),
+        };
+        Ok((said, shown))
     }
 
     /// The outer `None` means stopped.
@@ -599,6 +871,10 @@ impl Work<'_> {
     }
 }
 
+fn listed(servers: &[(&str, &str)]) -> String {
+    servers.iter().map(|(name, about)| format!("- {name}: {about}")).collect::<Vec<_>>().join("\n")
+}
+
 /// The end of an output, where the outcome is.
 fn ending(out: &[u8], most: usize) -> String {
     let text = String::from_utf8_lossy(out);
@@ -632,11 +908,11 @@ enum Wish {
 
 /// Whether a step needs the user. Everything Muse reads leaves this computer, so files with secrets are asked about too.
 fn wish(mode: &str, tool: &str, command: &str, path: Option<&Path>, own: &[PathBuf]) -> Wish {
-    let changes = matches!(tool, "edit" | "write");
+    let changes = matches!(tool, "edit" | "write" | "download");
     if mode == "plan" && (changes || tool == "run") {
         return Wish::Never;
     }
-    if mode == BYPASS || tool == "search" {
+    if mode == BYPASS || matches!(tool, "search" | "tools" | "use") {
         return Wish::Free;
     }
     if tool == "run" {
@@ -645,7 +921,7 @@ fn wish(mode: &str, tool: &str, command: &str, path: Option<&Path>, own: &[PathB
     let Some(path) = path else { return Wish::Free };
     let name = path.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
     let (inside, secret) = (muse::within(path, own), muse::secret(path));
-    let (verb, special) = if changes { ("change", !inside || secret || muse::delicate(path)) } else { ("send to Muse", !inside || (secret && tool == "read")) };
+    let (verb, special) = if changes { ("change", !inside || secret || muse::delicate(path)) } else { ("send to Muse", !inside || (secret && matches!(tool, "read" | "upload"))) };
     if special {
         return Wish::Ask(format!("{verb} {name}"), format!("{verb} {name}"));
     }
@@ -653,20 +929,28 @@ fn wish(mode: &str, tool: &str, command: &str, path: Option<&Path>, own: &[PathB
 }
 
 /// The first message of a chat: how to work here, then what the user wants.
-fn opening(cwd: &Path, text: &str) -> String {
+fn opening(cwd: &Path, text: &str, servers: &[(&str, &str)]) -> String {
     let notes = ["AGENTS.md", "CLAUDE.md"].iter().find_map(|name| std::fs::read_to_string(cwd.join(name)).ok()).filter(|notes| !notes.trim().is_empty());
     let notes = notes.map(|notes| format!("\n\nInstructions of this project:\n{}", muse::cut(notes.trim(), 8000))).unwrap_or_default();
+    let servers = if servers.is_empty() { String::new() } else { format!("\n\nThe app's servers:\n{}", listed(servers)) };
     let name = cwd.file_name().unwrap_or_default().to_string_lossy();
-    format!("{GUIDE}\n\nThe project folder is called “{name}”. The computer runs {}.{notes}\n\nThe user's message:\n{text}", if cfg!(windows) { "Windows" } else { "Linux" })
+    format!("{GUIDE}{servers}\n\nThe project folder is called “{name}”. The computer runs {}.{notes}\n\nThe user's message:\n{text}", if cfg!(windows) { "Windows" } else { "Linux" })
 }
 
-fn input(blocks: &[Value]) -> String {
+/// The user's message. Text files of the project are only named, because Muse can read them there; everything else is sent along.
+fn input(cwd: &Path, blocks: &[Value]) -> Result<Say, String> {
     let mut out: Vec<_> = blocks.iter().filter_map(|b| b["text"].as_str()).map(str::to_owned).collect();
     let files: Vec<_> = blocks.iter().filter(|b| b["type"] == "resource_link").map(|b| path(b["uri"].as_str().unwrap_or_default())).collect();
+    let readable_there = |path: &Path| muse::is_text(path) && path.canonicalize().is_ok_and(|real| muse::within(&real, &[cwd.to_owned()]));
+    let enclosures: Vec<_> = files.iter().map(Path::new).filter(|path| path.is_file() && !readable_there(path)).map(enclosed).collect();
     if !files.is_empty() {
         out.push(format!("Files mentioned above:\n{}", files.join("\n")));
     }
-    out.join("\n")
+    let mut say = Say { text: out.join("\n"), files: enclosures };
+    for image in blocks.iter().filter(|b| b["type"] == "image") {
+        say.files.push(picture(image)?);
+    }
+    Ok(say)
 }
 
 fn options(about: &Value) -> Value {
@@ -695,6 +979,7 @@ mod tests {
         assert_eq!((asks(DEFAULT, "read", "a.js"), asks(DEFAULT, "edit", "a.js"), asks("acceptEdits", "edit", "a.js"), asks("plan", "write", "a.js")), ("free", "ask", "free", "never"));
         assert_eq!((asks(DEFAULT, "read", ".env"), asks(DEFAULT, "read", "../x.txt"), asks("acceptEdits", "write", "../x.txt"), asks("acceptEdits", "write", ".git/config")), ("ask", "ask", "ask", "ask"));
         assert_eq!((asks("acceptEdits", "run", "."), asks("plan", "run", "."), asks(BYPASS, "run", "."), asks(BYPASS, "read", ".env")), ("ask", "never", "free", "free"));
+        assert_eq!((asks(DEFAULT, "upload", "a.png"), asks(DEFAULT, "upload", ".env"), asks(DEFAULT, "upload", "../a.png"), asks(DEFAULT, "download", "a.png"), asks("plan", "download", "a.png")), ("free", "ask", "ask", "ask", "never"));
         // One allowed command does not allow another.
         assert_ne!(wish(DEFAULT, "run", "ls", None, &own), wish(DEFAULT, "run", "ls; rm x", None, &own));
     }
@@ -703,9 +988,28 @@ mod tests {
     fn the_first_message_explains_the_work() {
         let room = tempfile::tempdir().unwrap();
         std::fs::write(room.path().join("AGENTS.md"), "Use tabs.").unwrap();
-        let text = opening(room.path(), "fix it");
-        assert!(text.contains("```tool") && text.contains("Use tabs.") && text.ends_with("The user's message:\nfix it"));
-        assert_eq!(input(&[json!({ "type": "text", "text": "look" }), json!({ "type": "resource_link", "uri": "file:///D:/a%20b.txt" })]), "look\nFiles mentioned above:\nD:/a b.txt");
+        let text = opening(room.path(), "fix it", &[("notes", "what is known")]);
+        assert!(text.contains("```tool") && text.contains("Use tabs.") && text.contains("- notes: what is known") && text.ends_with("The user's message:\nfix it"));
+        assert_eq!(input(room.path(), &[json!({ "type": "text", "text": "look" }), json!({ "type": "resource_link", "uri": "file:///D:/a%20b.txt" })]).unwrap().text, "look\nFiles mentioned above:\nD:/a b.txt");
+    }
+
+    #[test]
+    fn what_muse_cannot_read_itself_is_sent_along() {
+        let (room, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let link = |path: &Path| json!({ "type": "resource_link", "uri": path.to_string_lossy() });
+        let file = |folder: &Path, name: &str, data: &[u8]| {
+            let path = folder.join(name);
+            std::fs::write(&path, data).unwrap();
+            link(&path)
+        };
+        let say = input(room.path(), &[file(room.path(), "a.js", b"x"), file(room.path(), "b.pdf", b"%PDF\0"), file(other.path(), "c.txt", b"x"), link(room.path()), json!({ "type": "image", "mimeType": "image/png", "data": "AQI=" })]).unwrap();
+        assert_eq!(say.files.iter().map(|file| file["name"].as_str().unwrap()).collect::<Vec<_>>(), ["b.pdf", "c.txt", "picture.png"]);
+        let temp = PathBuf::from(say.files[2]["path"].as_str().unwrap());
+        assert_eq!(std::fs::read(&temp).unwrap(), [1, 2]);
+        let joined = Say::join([say, Say::default()]);
+        assert!(temp.exists());
+        drop(joined);
+        assert!(!temp.exists() && room.path().join("b.pdf").exists());
     }
 
     #[test]

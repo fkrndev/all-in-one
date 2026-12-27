@@ -6,6 +6,7 @@ import { icon } from './icons.js';
 import { langOf, tokens, paint, MAX } from './highlight.js';
 import { menu, clipboard } from './ui.js';
 import { agents, agentOf } from './agents.js';
+import { outward } from './place.js';
 import { describe, isAuto, isBackground } from './tasks.js';
 import { questionCard } from './questions.js';
 import { unrelay } from './crossing.js';
@@ -16,7 +17,7 @@ const DONE = new Set(['completed', 'failed', 'stopped']);
 const plain = (text) => text.replace(/\s+/g, ' ').trim();
 
 /** `scroller(s)`: the scrolling element where this session is visible, or `null`. `expanded()`: steps start unfolded. */
-export function chat({ openSession = () => {}, scroller, expanded = () => false, watched, answered, fork, revert, restore, readImage = async () => { throw 'none'; } }) {
+export function chat({ openSession = () => {}, scroller, expanded = () => false, watched, answered, fork, revert, restore, readImage = async () => { throw 'none'; }, files = null }) {
   const thumbs = thumbnails(readImage);
   function reset(s) {
     s.log ??= el('div', { className: 'log' });
@@ -52,13 +53,40 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
   }
   const note = (s, text, kind = '') => { split(s); add(s, el('div', { className: `note ${kind}`, textContent: text })); };
 
-  /** A remark with one button, for example to sign in. */
-  /** The button is only bright when it is a way on, not when it takes something back. */
-  /** A file an agent shows: `image` is `{ mimeType, data }`, anything else opens with `open`. */
-  function file(s, { path, caption, image, open }) {
-    const name = path.split(/[\\/]/).pop(), src = image && `data:${image.mimeType};base64,${image.data}`;
+  /** Inline pictures have no path. Save the same bytes that are on screen. */
+  function figure({ path, caption, image, open, data = image?.data }) {
+    const extension = { 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }[image?.mimeType] ?? 'png';
+    const name = path?.split(/[\\/]/).pop() || 'picture.' + extension, src = image && addressOf(image);
+    const act = (shape, title, run) => el('button', { type: 'button', className: 'tool-button', title, ariaLabel: title, onclick: run }, icon(shape));
+    const save = () => files.save(path || name, data ?? null);
+    const body = image
+      ? el('button', { type: 'button', className: 'shown-picture', title: 'Open large', onclick: () => view([{ address: () => src, name }]) }, el('img', { src, alt: caption || name }))
+      : el('button', { type: 'button', className: 'shown-card', title: path, onclick: open ?? save }, icon('file'), el('strong', { textContent: name }));
+    const foot = el('div', { className: 'shown-foot' }, el('figcaption', { textContent: caption || (image ? name : open ? 'Click to open' : 'Click to save') }));
+    if (files) {
+      foot.append(act('save', 'Save as\u2026', save));
+      if (path && open) foot.append(act('folder', 'Show in its folder', () => files.reveal(path)));
+    }
+    return el('figure', { className: 'shown-file' }, body, foot);
+  }
+  function file(s, about) { split(s); add(s, figure(about)); }
+
+  /** Resolve a local attachment relative to its own session, even if another project is in front. */
+  function made(s, { uri, name }) {
+    if (/^https?:\/\//i.test(uri)) return stream(s, 'agent', { type: 'text', text: '\n\n' + uri + '\n\n' });
+    if (/^file:/i.test(uri)) {
+      try {
+        const url = new URL(uri);
+        if (url.host) return note(s, 'This file is on another computer.');
+        uri = decodeURIComponent(url.pathname).replace(/^\/([a-z]:\/)/i, '$1');
+      } catch { return note(s, 'This file link could not be read.'); }
+    }
+    if (/^[a-z][\w+.-]+:/i.test(uri) || /^[\\/]{2}[^?]/.test(uri)) return note(s, 'This attachment is unavailable here: ' + (name || uri));
+    const local = outward(s.cwd, uri), path = /^([a-z]:|[\\/])/i.test(local) ? local : s.cwd + '\\' + local;
+    const about = { path, caption: name, open: () => files?.open(s, path) }, node = figure(about);
     split(s);
-    add(s, el('figure', { className: 'shown-file' }, image ? el('button', { type: 'button', className: 'shown-picture', title: 'Open large', onclick: () => view([{ address: () => src, name }]) }, el('img', { src, alt: caption || name })) : el('button', { type: 'button', className: 'shown-card', title: path, onclick: open }, icon('file'), el('strong', { textContent: name })), el('figcaption', { textContent: caption || (image ? name : 'Click to open') })));
+    add(s, node);
+    if (/\.(png|jpe?g|gif|webp)$/i.test(path)) readImage(path).then((image) => edit(s, () => node.replaceWith(figure({ ...about, image }))), () => {});
   }
   /** A chart or drawing. It comes from the tool and again from the step in the history, so each is only drawn once. */
   function visual(s, name, args) {
@@ -157,6 +185,22 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
       if (content?.type === 'image' && content.data) edit(s, () => s.block.body.parentNode.append(picture(content)));
       return;
     }
+    if (kind === 'agent') {
+      if (content?.type === 'resource_link' && content.uri) return made(s, content);
+      if (content?.type === 'image' && content.data) return file(s, { image: content, caption: content.name });
+      if (content?.type === 'resource' && content.resource) {
+        const { blob, mimeType, uri, text } = content.resource;
+        if (typeof blob === 'string' && /^image\/(png|jpeg|webp|gif)$/i.test(mimeType)) return file(s, { image: { data: blob, mimeType } });
+        const path = uri?.split(/[\\/]/).pop()?.replace(/[^\w. -]/g, '_') || 'attachment';
+        if (typeof blob === 'string') return file(s, { path, data: blob });
+        if (typeof text === 'string') {
+          const bytes = new TextEncoder().encode(text);
+          let binary = '';
+          for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+          return file(s, { path, data: btoa(binary) });
+        }
+      }
+    }
     const text = content?.type === 'text' ? content.text : `[${content?.type ?? 'content'}]`;
     if (s.block?.kind !== kind) {
       // A blank line between steps does not split their summary.
@@ -226,6 +270,14 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     t.background ||= isBackground(update);
     const shows = t.data.status === 'completed' && /\bshow_(?:chart|drawing)\b/.exec(t.data.title ?? '')?.[0], drawn = t.data.rawInput?.html || t.data.rawInput?.series ? t.data.rawInput : t.data.rawInput?.arguments;
     if (shows && drawn) queueMicrotask(() => visual(s, shows, drawn));
+    // Live show_file calls draw their own card. Rebuild it from the recorded step on replay.
+    if (s.loading && !t.restored && t.data.status === 'completed' && /\bshow_file from app\b/.test(t.data.title ?? '')) {
+      const args = t.data.rawInput?.arguments ?? t.data.rawInput;
+      if (typeof args?.path === 'string' && args.path) {
+        t.restored = true;
+        made(s, { uri: args.path, name: args.caption });
+      }
+    }
     const { text, detail } = step(t.data);
     edit(s, () => {
       t.node.className = `tool ${t.data.status ?? 'pending'}`;

@@ -93,7 +93,7 @@ function connector(c, { agent, claude, guard, signIn, signedIn, changed, tools, 
     e.preventDefault();
     if (await confirmAction(`Remove ${c.name}?`, `${agent.name} can no longer use it in any project. You can add it again later.`, 'Remove')) guard(async () => { await invoke('remove_connector', { agent: agent.id, name: c.name }); row.remove(); await removed(); });
   };
-  const row = el('details', { className: 'connector' }, el('summary', {}, el('div', {}, el('strong', { textContent: c.name }), el('p', { textContent: c.detail })), status, power, bin, icon('right')), list);
+  const row = el('details', { className: 'connector' }, el('summary', {}, el('div', {}, el('strong', { textContent: c.name }), el('p', { textContent: c.detail })), status, ...(agent === agents.muse ? [] : [power, bin]), icon('right')), list);
   if (c.enabled && (waiting || (!mine && c.status === 'failed'))) {
     const again = el('button', { type: 'button', textContent: 'Reconnect' });
     again.onclick = async (e) => {
@@ -191,6 +191,12 @@ export async function page(kind, options) {
   if (kind === 'connectors') {
     // The app itself is this connector. It has a page of its own, and agents get it once it is linked.
     const phone = await options.whatsapp.about(), chats = el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: 'WhatsApp' }), el('p', { textContent: phone.linked ? 'Your chats, for you and for every agent. New sessions can read them and answer when you ask.' : 'Read and answer your chats, yourself or by telling an agent. Unofficial.' })), el('small', { textContent: phone.on ? 'Connected' : phone.linked ? 'Linked, not connected' : 'Not connected' }), el('button', { type: 'button', textContent: phone.linked ? 'Open' : 'Connect', onclick: () => options.guard(() => options.whatsapp.open()) }));
+    if (options.agent === agents.muse) {
+      const cloud = el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: 'Muse cloud' }), el('p', { textContent: 'Manage cloud connectors and approve pending actions on muse.ai.' })), el('button', { type: 'button', textContent: 'Open muse.ai', onclick: options.openMuse }));
+      const local = (await options.connectors()).filter((c) => c.name !== 'whatsapp');
+      const note = local.length ? 'Muse receives results from these local tools, including files and screenshots.' : 'Open a Muse session to see the local tools available to it.';
+      return frame(chats, cloud, el('h3', { textContent: 'On this computer' }), el('p', { className: 'note', textContent: note }), ...local.map((c) => connector(c, options)));
+    }
     const list = (await options.connectors()).filter((c) => c.name !== 'whatsapp' || !/^http:\/\/127\.0\.0\.1/.test(c.detail ?? '')), add = el('button', { className: 'primary', textContent: 'Add connector' }), news = el('div');
     const node = frame(news, chats, ...(list.length ? list.map((c) => connector(c, options)) : [el('p', { textContent: 'No connectors yet.' })]));
     const head = el('div', { className: 'page-head' }, node.firstChild.cloneNode(true), add);

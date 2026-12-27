@@ -72,6 +72,7 @@ pub async fn whatsapp_read(app: AppHandle, what: String, args: Value) -> Answer 
         let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
         let limit = args["limit"].as_u64().unwrap_or(40).clamp(1, 500) as usize;
         Ok(match what.as_str() {
+            "unread" => book.unread()?.into(),
             "chats" => book.chats(&text("search"), limit, args["unread"] == true, args["archived"] == true)?.into(),
             "messages" => { let chat = book.find(&text("chat"))?; json!({ "chat": chat, "name": book.name(&chat), "messages": book.messages(&chat, limit, args["before"].as_i64())? }) }
             "search" => { let chat = args["chat"].as_str().map(|chat| book.find(chat)).transpose()?; book.search(&text("text"), chat.as_deref(), limit)?.into() }

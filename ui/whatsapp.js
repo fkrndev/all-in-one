@@ -24,9 +24,9 @@ export const draftAsk = (name, lines, wish) => `Write my next WhatsApp message i
 
 /**
  * `shown(node)` puts the page on the screen. `think(agent)` opens a hidden conversation for drafts. `permit(session, title, details)` asks the
- * user, unless their mode says otherwise. `heard(message)` tells about a new message.
+ * user, unless their mode says otherwise. `heard(message)` tells about a new message, `changed({ linked, on, unread })` about what waits.
  */
-export function whatsapp({ invoke, listen, guard, agents, chosen, think, find, permit, note, heard, pickFiles, reveal, openUrl, shown }) {
+export function whatsapp({ invoke, listen, guard, agents, chosen, think, find, permit, note, heard, changed = () => {}, pickFiles, reveal, openUrl, shown }) {
   const page = el('div', { className: 'page wa' }), list = el('div', { className: 'wa-list', role: 'list' }), log = el('div', { className: 'wa-log' }), side = el('div', { className: 'wa-side' }), main = el('div', { className: 'wa-main' });
   const find1 = el('input', { type: 'search', placeholder: 'Search chats and messages', ariaLabel: 'Search chats and messages' });
   let state = { state: 'off' }, chats = [], open = null, messages = [], archived = false, answering = null, editing = null, typing = new Map(), planned = null, drafting = false, more = true;
@@ -192,9 +192,21 @@ export function whatsapp({ invoke, listen, guard, agents, chosen, think, find, p
 
   // ---- News ----
 
+  let counting = null, revision = 0;
+  /** Counts what is unread, also while the page is closed. Muted and archived chats stay quiet. */
+  function count() {
+    counting ??= setTimeout(async () => {
+      counting = null;
+      const linked = Boolean(state.linked), mine = ++revision;
+      const unread = linked ? await read('unread').catch(() => 0) : 0;
+      if (mine === revision && linked === Boolean(state.linked)) changed({ linked, on: state.state === 'on', unread });
+    }, 200);
+  }
+
   const soon = (chat = null) => { if (chat === open?.chat && page.isConnected) reload().then(seen, () => {}); planned ??= setTimeout(() => { planned = null; if (page.isConnected) loadChats().then(seen, () => {}); }, 250); };
   const ready = listen('whatsapp', ({ payload: n }) => {
-    if (n.news === 'state') invoke('whatsapp_state').then(async (next) => { const was = state.state; state = next; if (next.state === 'on' && was !== 'on') await loadChats().catch(() => {}); if (page.isConnected) { draw(); if (open) log.scrollTop = log.scrollHeight; } });
+    if (n.news === 'state') invoke('whatsapp_state').then(async (next) => { const was = state.state; state = next; count(); if (next.state === 'on' && was !== 'on') await loadChats().catch(() => {}); if (page.isConnected) { draw(); if (open) log.scrollTop = log.scrollHeight; } });
+    if (['chats', 'chat', 'message'].includes(n.news)) count();
     if (n.news === 'chats') soon();
     if (n.news === 'chat') soon(n.chat);
     if (n.news === 'alert') guard(() => { throw n.text; });
@@ -202,13 +214,13 @@ export function whatsapp({ invoke, listen, guard, agents, chosen, think, find, p
     if (n.news === 'message') { typing.delete(n.chat); soon(n.chat); if (!n.me) heard({ ...n, brief: brief(n), muted: Boolean(chats.find((c) => c.chat === n.chat)?.muted), open: page.isConnected && open?.chat === n.chat }); }
     if (n.news === 'call') heard({ ...n, chat: '', brief: 'Is calling you. Answer on your phone.', group: false });
   });
-  addEventListener('focus', () => seen());
+  addEventListener('focus', () => { seen(); count(); });
 
   const say = (text, bad = false) => ({ content: [{ type: 'text', text }], ...(bad ? { isError: true } : {}) });
   return {
     /** For the list of connectors. */
     about: async () => { state = await invoke('whatsapp_state'); return { linked: Boolean(state.linked), on: state.state === 'on' }; },
-    async start() { await ready; state = await invoke('whatsapp_state'); if (state.linked && state.state === 'off') { chats = await read('chats', { limit: 200 }).catch(() => []); connect(); } },
+    async start() { await ready; state = await invoke('whatsapp_state'); count(); if (state.linked && state.state === 'off') { chats = await read('chats', { limit: 200 }).catch(() => []); connect(); } },
     async open(chat = null) { shown(page); state = await invoke('whatsapp_state'); if (state.linked) await loadChats().catch(() => {}); if (chat) await show(chat); else draw(); if (open) { log.scrollTop = log.scrollHeight; seen(); } },
     /** The tools of the agents. */
     async answer({ caller, tool: name, args }) {

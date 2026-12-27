@@ -60,6 +60,7 @@ import { providers } from './providers.js';
 import { measured, roomOf } from './room.js';
 import { assistant, quick } from './assist.js';
 import { whatsapp } from './whatsapp.js';
+import { logo } from './logos.js';
 import { setup } from './setup.js';
 import { floating } from './windows.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
@@ -120,7 +121,7 @@ function setLimits(s, next, key = limitsKey(s), agent = agentOf(s)) {
   refresh();
 }
 let focused = true;
-const talk = chat({ readImage(path) { const home = current?.cwd ?? folder(), full = outward(home, path); return invoke('read_image', { path: /^([a-z]:|[\\/])/i.test(full) ? full : `${home}\\${full.replaceAll('/', '\\')}` }); }, openSession: (mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark || x.id === mark); if (s) select(s); else guard(() => { throw 'That session is no longer here.'; }); }, scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
+const talk = chat({ files: { open: (s, path) => select(s).then(() => dock.openFile(path)), save: (path, data) => guard(() => invoke('save_copy', { path, data })), reveal: (path) => guard(() => invoke('reveal', { path })) }, readImage(path) { const home = current?.cwd ?? folder(), full = outward(home, path); return invoke('read_image', { path: /^([a-z]:|[\\/])/i.test(full) ? full : `${home}\\${full.replaceAll('/', '\\')}` }); }, openSession: (mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark || x.id === mark); if (s) select(s); else guard(() => { throw 'That session is no longer here.'; }); }, scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
 /** During a call nothing rings, and while the app is hidden from screen sharing its notifications would still be seen. */
 const bells = (name) => (name === 'sound' && helping.on()) || (name === 'toast' && (helping.on() || store.get('hide-from-sharing', false))) ? false : preference(name);
@@ -401,6 +402,7 @@ const helping = assistant({
 // ---- WhatsApp ----
 
 const talks = whatsapp({
+  changed: (now) => { Object.assign(rail, now); whichPage(); },
   invoke, listen, guard, agents: () => [agents.claude, agents.codex, agents.devin], chosen, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, note: (s, text) => talk.note(s, text),
   think: (id) => think(id, quick(store.get('offers', {})[id]?.model ?? [])), pickFiles: () => invoke('pick_files'), reveal: (path) => invoke('reveal', { path }), openUrl: (url) => guard(() => invoke('open_url', { url })), shown: (node) => { scroll.replaceChildren(node); scroll.scrollTop = 0; },
   async permit(s, what, details) {
@@ -416,6 +418,20 @@ const talks = whatsapp({
   },
 });
 $('open-whatsapp').onclick = () => guard(() => talks.open());
+/** The bar at the right edge, with what is linked. Its number is what waits there unread. */
+const rail = { linked: false, on: false, unread: 0 };
+function drawRail() {
+  const b = $('rail-whatsapp'), { linked, on, unread } = rail, text = `WhatsApp${unread ? `, ${unread} unread` : ''}${on ? '' : ', not connected'}`;
+  $('rail').hidden = !linked;
+  b.title = b.ariaLabel = text;
+  b.classList.toggle('faint', !on);
+  b.ariaPressed = String(Boolean(scroll.querySelector(':scope > .page.wa')));
+  b.dataset.unread = !unread ? '' : unread > 99 ? '99+' : unread;
+}
+$('rail-whatsapp').onclick = () => (scroll.querySelector(':scope > .page.wa') ? closePage() : guard(() => talks.open()));
+const openMuse = () => guard(() => invoke('muse_window'));
+$('open-muse').append(logo('muse'));
+$('open-muse').onclick = openMuse;
 function openAssist() { scroll.replaceChildren(helping.show()); scroll.scrollTop = 0; }
 $('open-assist').onclick = openAssist;
 const callPage = callView({ language, languageName: () => LANGUAGES.find(([id]) => id === language())?.[1] ?? language(), guard, attach: (path) => { if (current) box.addPaths([path]); }, reveal: (path) => invoke('reveal', { path }), changed: () => { queueMicrotask(() => { $('calling').hidden = !callPage.on(); }); } });
@@ -945,7 +961,7 @@ async function reconnected() {
 function openPage(kind) {
   guard(async () => {
     if (['permissions', 'hooks', 'plugins'].includes(kind) && (current ? agentOf(current) : chosen()) === agents.codex) throw 'Codex keeps these settings in its own app and in ~/.codex/config.toml. This page does not change them yet.';
-    if (['permissions', 'hooks', 'plugins', 'connectors', 'skills'].includes(kind) && (current ? agentOf(current) : chosen()) === agents.muse) throw 'Muse has these on muse.ai, not in this app. Choose another agent to change its settings here.';
+    if (['permissions', 'hooks', 'plugins', 'skills'].includes(kind) && (current ? agentOf(current) : chosen()) === agents.muse) throw 'Muse has these on muse.ai, not in this app. Choose another agent to change its settings here.';
     if (kind === 'permissions' || kind === 'hooks') {
       if (!folder()) throw 'Open a project folder first.';
       if (placeOf(current?.cwd ?? folder())) throw `This page changes the settings of this computer. For ${placeOf(current?.cwd ?? folder()).name}, use the agent’s own commands in the terminal there.`;
@@ -957,7 +973,7 @@ function openPage(kind) {
     scroll.replaceChildren(waitScreen('Loading…'));
     const node = await page(kind, {
       guard, removed: reconnected, added: reconnected, signIn: env.signIn, signedIn: (name) => env.needsSignIn(name, false), changed: () => env.loadConnectors().then(() => env.draw(current)),
-      cwd: current?.cwd, connectors: listConnectors, whatsapp: talks, agent: agentOf(current), claude: (request) => invoke('claude_control', { session: current.id, request }), tools: !agentOf(current).extras ? async (c) => c.known : current?.ready ? async (c) => (await extra(current, 'mcp/listTools', { serverId: c.name })).tools : null,
+      cwd: current?.cwd, connectors: listConnectors, whatsapp: talks, openMuse, agent: current ? agentOf(current) : chosen(), claude: (request) => invoke('claude_control', { session: current.id, request }), tools: !agentOf(current).extras ? async (c) => c.known : current?.ready ? async (c) => (await extra(current, 'mcp/listTools', { serverId: c.name })).tools : null,
       toggleTool: (c, toolName) => extra(current, 'mcp/toggleTool', { serverId: c.name, toolName, sourcePath: c.source }),
       skills: () => (commands.get(current?.id) ?? []).map((c) => ({ name: c.name, detail: c.description })),
       useSkill: (name) => { if (!current) return; show(current); box.start('/'); input.setRangeText(`/${name} `, 0, input.value.length, 'end'); input.dispatchEvent(new Event('input')); },
@@ -1087,7 +1103,7 @@ const fresh = selfUpdate({
   leave: () => store.set('come-back', current && !current.empty ? markOf(current) : null),
 });
 const spent = spendingPage({
-  invoke, agents: [agents.claude, agents.devin, agents.codex],
+  invoke, agents: [agents.claude, agents.devin, agents.codex, agents.muse],
   limits: () => Object.entries(limits).filter(([, list]) => list.length).map(([key, list]) => ({ name: accounts.get(key)?.email || agents[key.split(':')[0]].name, list: list.map((x) => ({ ...x, reset: resetText(x.resets) })) })),
 });
 const serve = services({
@@ -1409,7 +1425,7 @@ const connectAgents = (tools) => providers({
   // Muse is set up when it is connected.
   lacks: (agent) => agent !== agents.muse && fitting.lacks(agent), says: fitting.says, busy: fitting.busy, install: (agent) => { fitting.install(agent); refresh(); },
   signIn, signOut, connecting: () => connecting, use: useAccount, add: addAccount, remove: removeAccount,
-  openPage: { devin: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) },
+  openPage: { muse: openMuse, devin: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) },
 });
 // Pages such as Settings take the place of the conversation. All of them close the same way, back to where the user was reading.
 let readAt = 0;
@@ -1425,12 +1441,16 @@ function closePage() {
 $('close-page').onclick = $('leave').onclick = closePage;
 $('open-settings').onclick = () => openSettings();
 $('open-usage').onclick = () => openUsage();
-new MutationObserver(() => {
+function whichPage() {
   $('close-page').hidden = !onPage();
   const on = Boolean(scroll.querySelector(':scope > :is(.settings, .spending)'));
   $('leave').hidden = !on;
   $('open-settings').hidden = $('open-usage').hidden = $('open-assist').hidden = $('open-whatsapp').hidden = on;
-}).observe(scroll, { childList: true });
+  // Once linked, it is at the right edge.
+  if (rail.linked) $('open-whatsapp').hidden = true;
+  drawRail();
+}
+new MutationObserver(whichPage).observe(scroll, { childList: true });
 
 let planned = false;
 function refresh() {
@@ -1472,6 +1492,7 @@ function draw() {
   overview.draw();
   $('title').textContent = s ? s.title || 'New session' : 'All in One Code';
   $('chapters').hidden = !s || !notes.list(s).length;
+  $('open-muse').hidden = (s ? agentOf(s) : chosen()) !== agents.muse;
   $('title-menu').hidden = $('share').disabled = !s || s.empty;
   $('share').disabled = !s || s.empty;
   $('back').disabled = reachable(-1) < 0;
@@ -2296,6 +2317,7 @@ async function report1(s, name) {
 
 /** Live status from Devin when it is connected; before that from its CLI command. */
 async function listConnectors() {
+  if (!current && chosen() === agents.muse) return [];
   if (current && !agentOf(current).extras) return current.ready ? connectorsOf(await invoke('claude_control', { session: current.id, request: { subtype: 'mcp_status' } })) : [];
   if (!current?.ready) return (await invoke('devin_info', { kind: 'connectors', cwd: current?.cwd ?? null }).then(parseConnectors)).map((c) => ({ ...c, off: [] }));
   const { servers } = await extra(current, 'mcp/listServers');

@@ -175,8 +175,12 @@ impl WhatsApp {
 
     fn pretend(&self, file: &Path, name: &str, args: &Value) -> Outcome<Value> {
         use std::io::Write;
-        let note = std::fs::OpenOptions::new().append(true).create(true).open(file).and_then(|mut file| writeln!(file, "{}", json!({ "name": name, "args": args })));
+        let note = std::fs::OpenOptions::new().append(true).create(true).open(file).and_then(|mut file| file.write_all(format!("{}\n", json!({ "name": name, "args": args })).as_bytes()));
         note.map_err(|e| e.to_string())?;
+        if let Some(chat) = args["chat"].as_str().filter(|_| name == "read") {
+            self.book().mark(chat, "unread", 0)?;
+            self.shared.tell(json!({ "news": "chat", "chat": chat }));
+        }
         if name != "send" {
             return Ok(json!({ "done": true }));
         }

@@ -7,6 +7,10 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 /// Whether the windows of this app are left out of what others see when the user shares the screen.
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 
+pub fn hidden() -> bool {
+    HIDDEN.load(Ordering::Relaxed)
+}
+
 pub fn open(app: &AppHandle) -> tauri::Result<()> {
     let config = app.config().app.windows.first().cloned().unwrap_or_default();
     let (handle, main) = (app.clone(), config.clone());

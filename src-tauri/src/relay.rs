@@ -134,7 +134,7 @@ async fn answer(app: AppHandle, stream: TcpStream, expected: String) {
 }
 
 /// Has the interface do one tool request.
-async fn pass(app: &AppHandle, kind: Value, folder: Value, caller: &str, tool: Value, args: Value) -> Value {
+pub async fn pass(app: &AppHandle, kind: Value, folder: Value, caller: &str, tool: Value, args: Value) -> Value {
     let relay = app.state::<Relay>();
     let id = relay.next.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = oneshot::channel();
@@ -261,7 +261,7 @@ pub fn tool(name: &str, description: &str, properties: Value, required: &[&str],
     json!({ "name": name, "description": description, "inputSchema": { "type": "object", "properties": properties, "required": required }, "annotations": { "readOnlyHint": safe } })
 }
 
-fn tools(kind: &str) -> Value {
+pub(crate) fn tools(kind: &str) -> Value {
     match kind {
         preview::SERVER => preview::tools(),
         agenda::SERVER => agenda::tools(),
@@ -275,6 +275,13 @@ fn tools(kind: &str) -> Value {
         notebook::SERVER => notebook::tools(),
         _ => team::tools(kind),
     }
+}
+
+/// What one server tells an agent about itself, and its tools. For agents that cannot speak MCP.
+pub fn describe(app: &AppHandle, kind: &str, folder: &str) -> Option<(String, Value)> {
+    let seat = Seat::new(app, kind, folder, "")?;
+    let hello = respond(&seat, &json!({ "id": 1, "method": "initialize" }), &|_, _| Err(String::new()))?;
+    Some((hello["result"]["instructions"].as_str().unwrap_or_default().to_owned(), tools(kind)))
 }
 
 /// The names of all tools of one server.

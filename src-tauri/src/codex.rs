@@ -202,6 +202,7 @@ impl Translator {
             "dynamicToolCall" => json!({ "title": format!("Used {}", item["tool"].as_str().unwrap_or("a tool")), "kind": "other", "rawInput": item["arguments"] }),
             "webSearch" => json!({ "title": format!("Searched the web for {}", item["query"].as_str().unwrap_or_default()), "kind": "fetch" }),
             "imageView" => json!({ "title": "Read file", "kind": "read", "locations": [{ "path": item["path"] }] }),
+            "imageGeneration" => json!({ "title": "Made a picture", "kind": "other" }),
             _ => return,
         };
         if child.is_none() {
@@ -241,7 +242,7 @@ impl Translator {
             "fileChange" => json!({ "content": diffs(item) }),
             "mcpToolCall" => json!({ "content": answered(item) }),
             "webSearch" => json!({ "title": format!("Searched the web for {}", text("query")) }),
-            "dynamicToolCall" | "imageView" => json!({}),
+            "imageGeneration" | "dynamicToolCall" | "imageView" => json!({}),
             "subAgentActivity" => return self.agent(item, out),
             "collabAgentToolCall" => return self.spawned(item, out),
             _ => return,
@@ -251,6 +252,17 @@ impl Translator {
         // An exit code other than 0 is a result, not a failure of the step.
         update["status"] = if good || item["exitCode"].is_i64() { "completed" } else { "failed" }.into();
         self.both(out, Self::owned(update, child));
+        if good && item["type"] == "imageGeneration" {
+            let name: String = item["revisedPrompt"].as_str().and_then(|text| text.lines().next()).unwrap_or("Picture").chars().take(120).collect();
+            let content = if !text("savedPath").is_empty() {
+                json!({ "type": "resource_link", "uri": item["savedPath"], "name": name })
+            } else if !text("result").is_empty() {
+                json!({ "type": "image", "mimeType": "image/png", "data": item["result"], "name": name })
+            } else {
+                return;
+            };
+            self.both(out, Self::owned(json!({ "sessionUpdate": "agent_message_chunk", "content": content }), child));
+        }
     }
 
     fn agent(&mut self, item: &Value, out: &mut Vec<Out>) {
@@ -386,6 +398,20 @@ mod tests {
 
     fn shown(outs: &[Out]) -> Vec<Value> {
         outs.iter().filter_map(|out| match out { Out::Event(Event::Update(params)) => Some(params["update"].clone()), _ => None }).collect()
+    }
+
+    #[test]
+    fn generated_pictures_appear_once_in_the_answer_and_in_history() {
+        let mut t = Translator::new("codex:s".into());
+        for (path, kind) in [(json!("cat.png"), "resource_link"), (Value::Null, "image")] {
+            let item = json!({ "type": "imageGeneration", "id": "g", "savedPath": path, "result": "AQID", "status": "completed" });
+            let out = t.feed("item/completed", &json!({ "item": item }), None);
+            let updates = shown(&out);
+            assert_eq!(updates.len(), 2);
+            assert_eq!(updates[1]["sessionUpdate"], "agent_message_chunk");
+            assert_eq!(updates[1]["content"]["type"], kind);
+            assert_eq!(out.last(), Some(&Out::Record(updates[1].clone())));
+        }
     }
 
     /// Recorded from Codex 0.180.

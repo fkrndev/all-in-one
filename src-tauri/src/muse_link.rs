@@ -24,6 +24,11 @@ const UV: Archive = Archive {
     members: &["uv.exe"],
 };
 const WINDOW: &str = "muse-login";
+const SITE_WINDOW: &str = "muse-site";
+/// The bridge of `muse-cli`, which the app extends so that files go to Muse as well.
+const BRIDGE: &str = "muse_cli.bridge";
+/// Files can be large, and a home connection slow.
+pub const TRANSFER: u64 = 900;
 const SESSION: &str = "hatch_sess";
 const GONE: &str = "The connection to Muse ended";
 pub const SIGNED_OUT: &str = "Muse is not connected. Open Settings → Providers → Muse and press Connect.";
@@ -65,12 +70,16 @@ fn command(app: &AppHandle, module: &str) -> Result<Command, String> {
         Some(program) => Command::new(program),
         None => {
             let mut command = Command::new(python(&place(app)?));
-            command.args(["-I", "-m"]);
+            command.arg("-I");
+            if module == BRIDGE { command.args(["-c", include_str!("muse_bridge.py")]) } else { command.args(["-m", module]) };
             command
         }
     };
+    if stand_in().is_some() {
+        command.arg(module);
+    }
     let home = data(app)?;
-    command.arg(module).env("USERPROFILE", &home).env("HOME", &home).env("PYTHONUTF8", "1").env("MUSE_NO_UPDATE_CHECK", "1");
+    command.env("USERPROFILE", &home).env("HOME", &home).env("PYTHONUTF8", "1").env("MUSE_NO_UPDATE_CHECK", "1");
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -134,16 +143,13 @@ fn jar(cookies: &[tauri::webview::Cookie<'static>], host: &str) -> Option<String
     Some(out)
 }
 
-/// Opens muse.ai in a window of its own and waits until the user has signed in there. `false` when they closed it.
-async fn sign_in(app: &AppHandle) -> Result<bool, String> {
-    let site = std::env::var("AIO_MUSE_SITE").unwrap_or_else(|_| "https://muse.ai/".into());
-    let address: tauri::Url = site.parse().map_err(|_| "Unknown address".to_owned())?;
-    let host = address.host_str().unwrap_or_default().to_owned();
-    if let Some(old) = app.get_webview_window(WINDOW) {
-        let _ = old.set_focus();
-        return Err("The sign-in window is already open.".into());
-    }
-    let mut builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(address.clone())).title("Sign in to Muse").inner_size(1000.0, 760.0).data_directory(data(app)?.join("browser"));
+fn address() -> Result<tauri::Url, String> {
+    std::env::var("AIO_MUSE_SITE").unwrap_or_else(|_| "https://muse.ai/".into()).parse().map_err(|_| "Unknown address".to_owned())
+}
+
+/// A window on muse.ai. All of them share one profile, so signing in counts for each.
+fn window(app: &AppHandle, label: &str, title: &str) -> Result<(), String> {
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(address()?)).title(title).inner_size(1000.0, 760.0).data_directory(data(app)?.join("browser")).content_protected(crate::windows::hidden());
     // Tests run outside the screen.
     if let Some(main) = app.config().app.windows.first().filter(|main| main.x.is_some_and(|x| x < 0.0)) {
         builder = builder.position(main.x.unwrap_or_default(), 0.0).focused(false).skip_taskbar(true);
@@ -152,7 +158,32 @@ async fn sign_in(app: &AppHandle) -> Result<bool, String> {
             builder = builder.additional_browser_args(args);
         }
     }
-    builder.build().map_err(|e| e.to_string())?;
+    builder.build().map(drop).map_err(|e| e.to_string())
+}
+
+/// muse.ai itself, for what only works there, such as connecting an account or approving an action.
+#[tauri::command]
+pub async fn muse_window(app: AppHandle) -> Result<(), String> {
+    match app.get_webview_window(SITE_WINDOW) {
+        Some(open) => open.unminimize().and_then(|()| open.set_focus()).map_err(|e| e.to_string()),
+        None => window(&app, SITE_WINDOW, "Muse"),
+    }
+}
+
+/// Whether a link leads to muse.ai, where the user is signed in with the window of this app.
+pub fn leads_there(url: &str) -> bool {
+    url.parse::<tauri::Url>().is_ok_and(|url| url.host_str().is_some_and(|host| host.trim_start_matches("www.") == "muse.ai"))
+}
+
+/// Opens muse.ai in a window of its own and waits until the user has signed in there. `false` when they closed it.
+async fn sign_in(app: &AppHandle) -> Result<bool, String> {
+    let address = address()?;
+    let host = address.host_str().unwrap_or_default().to_owned();
+    if let Some(old) = app.get_webview_window(WINDOW) {
+        let _ = old.set_focus();
+        return Err("The sign-in window is already open.".into());
+    }
+    window(app, WINDOW, "Sign in to Muse")?;
     let mut seen = 0;
     loop {
         tokio::time::sleep(Duration::from_millis(700)).await;
@@ -181,6 +212,11 @@ pub async fn muse_connect(app: AppHandle, again: bool) -> Answer {
     if !installed(&app) {
         tell("Setting up…");
         install(&app).await?;
+    }
+    if let Some(open) = app.get_webview_window(SITE_WINDOW).filter(|_| again) {
+        let _ = open.destroy();
+        // Its profile is only free once the window is really gone.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
     }
     if again && app.get_webview_window(WINDOW).is_none() {
         let _ = std::fs::remove_dir_all(data(&app)?.join("browser"));
@@ -211,7 +247,13 @@ pub async fn account(app: &AppHandle) -> Answer {
 }
 
 /// Forgets the sign-in on this computer.
-pub fn sign_out(app: &AppHandle) -> Result<(), String> {
+pub async fn sign_out(app: &AppHandle) -> Result<(), String> {
+    // A site window left open would retain access even after signing out of the provider.
+    for label in [SITE_WINDOW, WINDOW] {
+        if let Some(window) = app.get_webview_window(label) {
+            window.destroy().map_err(|e| e.to_string())?;
+        }
+    }
     let folder = settings(app)?;
     for name in ["cookies.txt", "cookies.txt.bak", "tokens.json"] {
         match std::fs::remove_file(folder.join(name)) {
@@ -219,7 +261,16 @@ pub fn sign_out(app: &AppHandle) -> Result<(), String> {
             _ => {}
         }
     }
-    let _ = std::fs::remove_dir_all(data(app)?.join("browser"));
+    let profile = data(app)?.join("browser");
+    // WebView2 releases the profile asynchronously.
+    for attempt in 0..=15 {
+        match std::fs::remove_dir_all(&profile) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if attempt == 15 => return Err(format!("Could not clear the Muse window profile. Close Muse and try again. {e}")),
+            Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+        }
+    }
     Ok(())
 }
 
@@ -248,7 +299,7 @@ pub type News = mpsc::UnboundedReceiver<(String, Value)>;
 
 impl Line {
     pub async fn open(app: &AppHandle) -> Result<(Self, News), String> {
-        let mut child = command(app, "muse_cli.bridge")?.stdin(Stdio::piped()).spawn().map_err(|e| format!("Could not start the connection to Muse: {e}"))?;
+        let mut child = command(app, BRIDGE)?.stdin(Stdio::piped()).spawn().map_err(|e| format!("Could not start the connection to Muse: {e}"))?;
         crate::tied::tie(&child);
         let (mut stdin, stdout) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
         let (out, mut lines) = mpsc::unbounded_channel::<String>();
@@ -286,6 +337,10 @@ impl Line {
     }
 
     pub async fn call(&self, method: &str, params: Value) -> Answer {
+        self.call_within(method, params, 90).await
+    }
+
+    pub async fn call_within(&self, method: &str, params: Value, seconds: u64) -> Answer {
         let (tx, rx) = oneshot::channel();
         {
             let mut calls = self.calls.lock().unwrap();
@@ -297,9 +352,9 @@ impl Line {
             calls.waiting.insert(id, tx);
             let _ = self.out.send(json!({ "id": id, "method": method, "params": params }).to_string());
         }
-        match tokio::time::timeout(Duration::from_secs(90), rx).await {
+        match tokio::time::timeout(Duration::from_secs(seconds), rx).await {
             Ok(answer) => answer.unwrap_or_else(|_| Err(GONE.into())),
-            Err(_) => Err("Muse did not answer within 90 seconds.".into()),
+            Err(_) => Err(format!("Muse did not answer within {seconds} seconds.")),
         }
     }
 
@@ -340,6 +395,12 @@ mod tests {
         assert_eq!(jar(&[one(SESSION, "x", "muse.ai.example.com")], "muse.ai"), None);
         let text = jar(&[one(SESSION, "x", ".muse.ai"), one("other", "y", "example.com")], "muse.ai").unwrap();
         assert_eq!(text, "# Netscape HTTP Cookie File\nmuse.ai\tFALSE\t/\tTRUE\t0\thatch_sess\tx\n");
+    }
+
+    #[test]
+    fn only_links_to_muse_open_its_window() {
+        assert!(leads_there("https://muse.ai/") && leads_there("https://www.muse.ai/x"));
+        assert!(!leads_there("https://muse.ai.example.com/") && !leads_there("https://example.com/?muse.ai") && !leads_there("muse.ai"));
     }
 
     #[test]

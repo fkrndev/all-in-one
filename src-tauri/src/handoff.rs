@@ -215,11 +215,12 @@ fn summarize(updates: &[Value], cwd: &str) -> Summary {
                 if out.turns.is_empty() {
                     out.turns.push(Turn::default());
                 }
-                let (Some(turn), Some(said)) = (out.turns.last_mut(), text(update)) else { continue };
+                let said = text(update).map_or_else(|| format!("\n{}\n", attached(update).replace("[attached:", "[made a file:")), str::to_owned);
+                let Some(turn) = out.turns.last_mut() else { continue };
                 if std::mem::take(&mut stepped) {
                     turn.answer.clear();
                 }
-                turn.answer.push_str(said);
+                turn.answer.push_str(&said);
             }
             "tool_call" => {
                 stepped = true;

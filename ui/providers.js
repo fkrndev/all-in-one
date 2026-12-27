@@ -36,7 +36,7 @@ export function providers({ agents, accounts, tools, chosen, load, signIn, signO
       else {
         if (several && !now) buttons.push(button('Use', 'For the open conversation and new ones. Other sessions keep their account', () => use(id), 'primary'));
         buttons.push(button(x.key ? 'Use a subscription' : 'Switch account', agent.warning ? 'Opens muse.ai in a window where you sign in' : 'Opens the official sign-in in your browser and replaces this account', () => signIn(agent, id)));
-        if (openPage[agent.id]) buttons.push(button('Account page', 'Opens in your browser', openPage[agent.id]));
+        if (openPage[agent.id]) buttons.push(button(agent.warning ? 'Open muse.ai' : 'Account page', agent.warning ? 'Opens in a window of this app, where you are signed in' : 'Opens in your browser', openPage[agent.id]));
         if (!id && !x.key) buttons.push(button('Sign out', '', () => signOut(agent), 'danger'));
       }
       if (id) buttons.push(button('Remove', 'Signs this account out in this app', () => remove(id), 'danger'));

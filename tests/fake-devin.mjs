@@ -125,6 +125,14 @@ async function turn(id, whole) {
   }
   if (text.includes('AUTH')) send({ method: '_cognition.ai/mcp/authorizationRequired', params: { serverName: 'example_server', authorizationUrl: 'https://example.com' } });
   // Reads a picture file, and looks at one that comes with the result.
+  if (text.includes('INLINE_OUTPUT')) {
+    const shot = s.cwd + '\\shot.png';
+    for (const content of [
+      { type: 'image', data: readFileSync(shot).toString('base64'), mimeType: 'image/png' },
+      { type: 'resource_link', uri: 'file:///' + shot.replaceAll('\\', '/'), name: 'Linked image' },
+      { type: 'resource', resource: { uri: 'report.txt', text: 'report' } },
+    ]) update(id, { sessionUpdate: 'agent_message_chunk', content });
+  }
   if (text.includes('PICTURE')) {
     await tool(randomUUID(), { title: 'Read shot.png', kind: 'read', locations: [{ path: `${s.cwd}\\shot.png` }] });
     await tool(randomUUID(), { title: 'Calling screenshot from preview', kind: 'other', content: [{ type: 'content', content: { type: 'image', mimeType: 'image/png', data: readFileSync(`${s.cwd}\\shot.png`).toString('base64') } }] });

@@ -218,6 +218,11 @@ impl Translator {
         let seen = parent.is_none() && message["message"]["id"].as_str().is_some_and(|id| self.streamed.contains(id));
         for block in message["message"]["content"].as_array().into_iter().flatten() {
             let (kind, text) = match block["type"].as_str() {
+                Some("image") if block["source"]["data"].is_string() => {
+                    let image = json!({ "type": "image", "mimeType": block["source"]["media_type"], "data": block["source"]["data"] });
+                    self.both(out, owned(json!({ "sessionUpdate": "agent_message_chunk", "content": image }), parent.as_deref()));
+                    continue;
+                }
                 Some("text") => ("agent_message_chunk", &block["text"]),
                 Some("thinking") => (if note { "agent_message_chunk" } else { "agent_thought_chunk" }, &block["thinking"]),
                 Some("tool_use") => {
@@ -800,6 +805,16 @@ fn answers(input: &Value, content: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assistant_images_are_shown_and_kept() {
+        let mut t = Translator::new("s");
+        let image = json!({ "type": "image", "source": { "media_type": "image/webp", "data": "AQID" } });
+        let out = t.feed(json!({ "type": "assistant", "message": { "content": [image] } }));
+        let expected = json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "image", "mimeType": "image/webp", "data": "AQID" } });
+        assert!(out.iter().any(|o| matches!(o, Out::Record(u) if u == &expected)));
+        assert!(out.iter().any(|o| matches!(o, Out::Event(Event::Update(p)) if p["update"] == expected)));
+    }
 
     #[test]
     fn a_note_between_two_steps_is_not_hidden_as_a_thought() {

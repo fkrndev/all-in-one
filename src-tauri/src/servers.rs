@@ -19,6 +19,23 @@ enum Way {
     Program(PathBuf, Vec<String>, Vec<(&'static str, String)>),
 }
 
+/// The servers Muse may use, each with a few words about it. It runs on a computer of Meta, so the app passes its requests on.
+pub fn for_muse(app: &AppHandle) -> Vec<(&'static str, &'static str)> {
+    let all = [
+        (app.state::<preview::Preview>().usable(), preview::SERVER, "a browser the user sees: open pages, read, click, take screenshots, start the dev server"),
+        (true, extras::SERVER, "show a file, chart or drawing in the conversation, read the user's terminal, services"),
+        (chats::linked(app), chats::SERVER, "the user's own WhatsApp: read, search and send"),
+        (true, agenda::SERVER, "scheduled tasks"),
+        (true, env_file::SERVER, "ask the user for keys and other values with a form"),
+        (app.state::<notebook::Notebook>().on(), notebook::SERVER, "notes about this project that all agents share"),
+        (app.state::<crossing::Crossing>().on(), crossing::SERVER, "the user's other sessions"),
+        (true, lsp::SERVER, "definitions, references and problems in the code"),
+        (app.state::<computer::Computer>().on(), computer::SERVER, "see and use other programs on this computer"),
+        (app.state::<Team>().on(), "devin", "ask Devin, another coding agent, for help"),
+    ];
+    all.into_iter().filter(|(on, ..)| *on).map(|(_, name, about)| (name, about)).collect()
+}
+
 /// `caller` is the session that asks; `team` the name of the other agent it may ask for help.
 async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static str>) -> Vec<Entry> {
     let place = Place::of(cwd);

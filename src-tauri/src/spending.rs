@@ -75,7 +75,7 @@ impl Ledger {
 
     fn count(&mut self, agent: &str, model: &str, at: i64, id: Option<u64>, tokens: Tokens) {
         let day = self.day(at);
-        if day <= self.day(now()) - DAYS || tokens.iter().all(|n| *n == 0) {
+        if day <= self.day(now()) - DAYS || (agent != "muse" && tokens.iter().all(|n| *n == 0)) {
             return;
         }
         if let Some(id) = id {
@@ -247,6 +247,19 @@ fn devin(ledger: &mut Ledger, database: &Path, until: Instant) -> rusqlite::Resu
     Ok(false)
 }
 
+/// muse.ai does not tell how many tokens an answer took, so only the answers are counted, from the app's own record.
+fn muse(ledger: &mut Ledger, path: &Path, place: &mut Place, until: Instant) -> std::io::Result<bool> {
+    let mut found = Vec::new();
+    let done = lines(path, place, until, |line, _| {
+        if has(line, "\"turn_end\"") && let Ok(line) = serde_json::from_slice::<Value>(line) && line["update"]["sessionUpdate"] == "turn_end" {
+            found.extend(line["at"].as_str().and_then(seconds));
+        }
+        true
+    })?;
+    found.into_iter().for_each(|at| ledger.count("muse", "Muse", at, None, [0; 4]));
+    Ok(done)
+}
+
 /// All `.jsonl` files below `folder` changed within the period.
 fn histories(folder: &Path, out: &mut Vec<PathBuf>, depth: u8) {
     let recent = SystemTime::now() - Duration::from_secs((DAYS as u64 + 1) * 86_400);
@@ -264,13 +277,14 @@ struct Sources {
     claude: PathBuf,
     codex: PathBuf,
     devin: PathBuf,
+    muse: PathBuf,
 }
 
 /// Reads for a while. Answers whether everything has been read.
 fn read(ledger: &mut Ledger, sources: &Sources, until: Instant) -> bool {
     ledger.forget();
     let mut whole = true;
-    for (agent, folder) in [("codex", &sources.codex), ("claude", &sources.claude)] {
+    for (agent, folder) in [("codex", &sources.codex), ("claude", &sources.claude), ("muse", &sources.muse)] {
         let mut files = Vec::new();
         histories(folder, &mut files, 5);
         for path in files {
@@ -283,7 +297,11 @@ fn read(ledger: &mut Ledger, sources: &Sources, until: Instant) -> bool {
             if size < place.at {
                 place = Place::default();
             }
-            let done = if agent == "claude" { claude(ledger, &path, &mut place, until) } else { codex(ledger, &path, &mut place, until) };
+            let done = match agent {
+                "claude" => claude(ledger, &path, &mut place, until),
+                "codex" => codex(ledger, &path, &mut place, until),
+                _ => muse(ledger, &path, &mut place, until),
+            };
             ledger.files.insert(key, place);
             whole &= done.unwrap_or(true);
             if Instant::now() > until {
@@ -301,7 +319,9 @@ pub async fn spending(app: AppHandle, spending: State<'_, Spending>, zone: i64) 
     let file = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("spending.json");
     let home = |agent: &str| rules::home(&app, agent);
     let codex = std::env::var_os("AIO_CODEX_HOME").or_else(|| std::env::var_os("CODEX_HOME")).map_or_else(|| app.path().home_dir().map(|home| home.join(".codex")).map_err(|e| e.to_string()), |path| Ok(path.into()))?;
-    let sources = Sources { claude: home("claude")?.join("projects"), codex: codex.join("sessions"), devin: home("devin")?.join("cli/sessions.db") };
+    // Tests have a folder of their own, so that the conversations of the user do not count there.
+    let muse = std::env::var_os("AIO_MUSE_HOME").map_or_else(|| file.with_file_name("muse-sessions"), |home| PathBuf::from(home).join("sessions"));
+    let sources = Sources { claude: home("claude")?.join("projects"), codex: codex.join("sessions"), devin: home("devin")?.join("cli/sessions.db"), muse };
     let kept = spending.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
@@ -351,7 +371,7 @@ mod tests {
     #[test]
     fn every_answer_counts_once_with_its_final_numbers() {
         let room = tempfile::tempdir().unwrap();
-        let sources = Sources { claude: room.path().join("claude"), codex: room.path().join("codex"), devin: room.path().join("none.db") };
+        let sources = Sources { claude: room.path().join("claude"), codex: room.path().join("codex"), devin: room.path().join("none.db"), muse: room.path().join("muse") };
         std::fs::create_dir_all(sources.claude.join("p")).unwrap();
         std::fs::create_dir_all(sources.codex.join("2026/12")).unwrap();
         let said = |id: &str, output: u64, ago: i64| format!("{}\n", json!({ "type": "assistant", "timestamp": iso(ago), "message": { "id": id, "model": "claude-x", "content": [{ "text": "hi" }], "usage": { "input_tokens": 1, "cache_read_input_tokens": 10, "output_tokens": output } } }));
@@ -363,12 +383,16 @@ mod tests {
         let told = |total: Value, last: Value| format!("{}\n", json!({ "timestamp": iso(30), "type": "event_msg", "payload": { "type": "token_count", "info": { "total_token_usage": total, "last_token_usage": last } } }));
         std::fs::write(sources.codex.join("2026/12/r.jsonl"), format!("{}\n", json!({ "type": "turn_context", "payload": { "model": "gpt-y" } })) + &told(count(100, 60, 5), count(100, 60, 5)) + &told(count(100, 60, 5), count(100, 60, 5)) + &told(count(300, 200, 9), count(200, 140, 4))).unwrap();
 
+        std::fs::create_dir_all(&sources.muse).unwrap();
+        let ended = json!({ "at": iso(5), "update": { "sessionUpdate": "turn_end" } });
+        std::fs::write(sources.muse.join("m.jsonl"), format!("{ended}\n{}\n{ended}\n", json!({ "at": iso(5), "update": { "sessionUpdate": "agent_message_chunk", "content": { "text": "turn_end" } } }))).unwrap();
         let mut ledger = Ledger::default();
         let soon = || Instant::now() + Duration::from_secs(20);
         assert!(read(&mut ledger, &sources, soon()));
         let sum = |ledger: &Ledger, who: &str| ledger.days.values().filter_map(|day| day.get(who)).fold(([0; 4], 0), |(all, n), (tokens, answers)| (std::array::from_fn(|i| all[i] + tokens[i]), n + answers));
         assert_eq!(sum(&ledger, "claude|claude-x"), ([3, 30, 0, 58], 3));
         assert_eq!(sum(&ledger, "codex|gpt-y"), ([100, 200, 0, 9], 2));
+        assert_eq!(sum(&ledger, "muse|Muse"), ([0; 4], 2));
         // Reading again adds only what is new.
         std::fs::OpenOptions::new().append(true).open(&one).unwrap().write_all(said("d", 4, 10).as_bytes()).unwrap();
         assert!(read(&mut ledger, &sources, soon()));

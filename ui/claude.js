@@ -55,7 +55,7 @@ export function limitText(info, now = Date.now()) {
 
 export const connectorsOf = (r) => r.mcpServers.map((c) => ({
   name: c.name, enabled: c.status !== 'disabled', status: c.status, off: [], known: c.tools ?? [],
-  detail: c.config?.url ?? [c.config?.command, ...(c.config?.args ?? [])].filter(Boolean).join(' '),
+  detail: c.description ?? c.config?.url ?? [c.config?.command, ...(c.config?.args ?? [])].filter(Boolean).join(' '),
 }));
 
 /** The account from `claude auth status`. */

@@ -196,6 +196,13 @@ impl Book {
         self.db().execute_batch("DELETE FROM chats; DELETE FROM people; DELETE FROM aliases; DELETE FROM messages; DELETE FROM reactions; VACUUM;").map_err(told)
     }
 
+    /// The badge needs only a count, even for accounts with more than one page of chats.
+    pub fn unread(&self) -> Outcome<i64> {
+        self.db().query_row("SELECT coalesce(sum(max(1, unread)), 0) FROM chats
+            WHERE unread <> 0 AND at > 0 AND archived = 0 AND muted >= 0 AND muted <= unixepoch() * 1000",
+            [], |row| row.get(0)).map_err(told)
+    }
+
     pub fn chats(&self, search: &str, limit: usize, unread: bool, archived: bool) -> Outcome<Vec<Value>> {
         let found = {
             let db = self.db();
@@ -344,6 +351,19 @@ mod tests {
         book.mark("1@s.whatsapp.net", "pinned", 1).unwrap();
         assert_eq!(book.chats("", 10, false, false).unwrap()[0]["name"], "Budi");
         assert!(book.mark("x", "unread = 1; --", 1).is_err());
+    }
+
+    #[test]
+    fn the_badge_counts_messages_and_manual_marks_but_skips_quiet_chats() {
+        let (_room, book) = book();
+        assert_eq!(book.unread().unwrap(), 0);
+        for (jid, unread, muted, archived) in [("a", 3, 0, 0), ("b", -1, 0, 0), ("c", 2, -1, 0), ("d", 7, 0, 1), ("e", 4, 1, 0), ("f", 8, i64::MAX, 0)] {
+            book.add(&said(jid, "1", jid, 10, "hello")).unwrap();
+            book.mark(jid, "unread", unread).unwrap();
+            book.mark(jid, "muted", muted).unwrap();
+            book.mark(jid, "archived", archived).unwrap();
+        }
+        assert_eq!(book.unread().unwrap(), 8);
     }
 
     #[test]
