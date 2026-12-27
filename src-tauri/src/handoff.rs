@@ -5,10 +5,16 @@ use serde_json::{Value, json};
 
 const OPEN: &str = "<handoff id=\"";
 const CLOSE: &str = "</handoff>";
-/// Limits that keep switching cheap; the rest is in the file with the full conversation.
-const MAX_USER: usize = 1500;
-const MAX_ANSWER: usize = 2000;
-const MAX_TURNS: usize = 14_000;
+/// Limits in bytes that keep switching cheap; the rest is in the file with the full conversation. The latest exchange is what
+/// the next agent goes on with and the first one names the goal, so these two get more room than the others.
+const MAX_LATEST: usize = 9000;
+const MAX_FIRST: usize = 5000;
+const MAX_OTHER: usize = 3000;
+const MAX_TURNS: usize = 48_000;
+/// The outcome of a command is at the end of what it printed.
+const MAX_OUTPUT: usize = 2000;
+/// Where the app notes which files a message named.
+pub const FILES: &str = "aio/files";
 
 pub fn name(agent: &str) -> &'static str {
     match agent { "claude" => "Claude", "codex" => "Codex", "muse" => "Muse", _ => "Devin" }
@@ -30,6 +36,24 @@ fn is_report(update: &Value) -> bool {
         Some("user_message_chunk") => matches!(said, "/context" | "/session-stats"),
         Some("agent_message_chunk") => !meta["cognition.ai/contextUsage"].is_null() || !meta["cognition.ai/sessionStats"].is_null() || said.starts_with("**Context Usage"),
         _ => false,
+    }
+}
+
+/// A message of the user for the app's record. Files are only named, because their content is not kept.
+pub fn said(blocks: &[Value], mark: &str) -> Vec<Value> {
+    let is_file = |block: &&Value| block["type"] == "resource_link";
+    let files: Vec<_> = blocks.iter().filter(is_file).filter_map(|block| block["uri"].as_str()).map(crate::claude_sessions::path).collect();
+    let mut meta = json!({ "cognition.ai/clientMessageId": mark });
+    if !files.is_empty() {
+        meta[FILES] = files.into();
+    }
+    blocks.iter().filter(|block| !is_file(block)).map(|block| json!({ "sessionUpdate": "user_message_chunk", "content": block, "_meta": meta })).collect()
+}
+
+/// What each agent has seen of the record, once `from` hands over. One that never got its own note does not know what came before it.
+pub fn seen(state: &mut Value, from: &str, all: usize) {
+    if !state["handoff"]["text"].is_string() {
+        state["seen"][from] = all.into();
     }
 }
 
@@ -94,6 +118,16 @@ struct Turn {
     agent: String,
     user: String,
     answer: String,
+    /// What was done, for a turn that ended without an answer.
+    steps: Vec<String>,
+}
+
+/// A command with what it printed, and whether it went well.
+struct Ran {
+    id: String,
+    command: String,
+    output: String,
+    good: Option<bool>,
 }
 
 #[derive(Default)]
@@ -101,6 +135,12 @@ struct Summary {
     turns: Vec<Turn>,
     tasks: Vec<Value>,
     files: Vec<String>,
+    last: Option<Ran>,
+}
+
+/// Orders to the previous agent alone, and what the app wrote by itself: nothing in them for the next one.
+fn is_order(said: &str) -> bool {
+    said.trim() == "/compact" || said.starts_with("[Automatic message from ")
 }
 
 fn summarize(updates: &[Value], cwd: &str) -> Summary {
@@ -108,16 +148,21 @@ fn summarize(updates: &[Value], cwd: &str) -> Summary {
     let mut edits: Vec<(String, Vec<String>)> = Vec::new();
     // Only final answers are passed on: the text after the last step.
     let mut stepped = true;
+    // The pieces of one message, such as its text and a picture, come one after another.
+    let mut open = false;
+    let mut ran: Vec<Ran> = Vec::new();
     for update in updates {
         let kind = update["sessionUpdate"].as_str().unwrap_or_default();
         if kind == "agent_switch" {
             let agent = name(update["from"].as_str().unwrap_or_default());
             out.turns.iter_mut().filter(|t| t.agent.is_empty()).for_each(|t| t.agent = agent.to_owned());
+            open = false;
             continue;
         }
         if kind.starts_with("tool_call") {
             let id = update["toolCallId"].as_str().unwrap_or_default();
             if update["status"] == "failed" {
+                follow(&mut ran, update);
                 edits.retain(|(other, _)| other != id);
                 continue;
             }
@@ -126,17 +171,33 @@ fn summarize(updates: &[Value], cwd: &str) -> Summary {
                 edits.push((id.to_owned(), paths));
             }
         }
+        if kind.starts_with("tool_call") && update["_meta"]["cognition.ai/subagent_context"].is_null() {
+            follow(&mut ran, update);
+        }
         if !update["_meta"]["cognition.ai/subagent_context"].is_null() {
             continue;
         }
         match kind {
-            "user_message_chunk" => match text(update) {
-                Some(said) if said.starts_with("[Automatic message from ") => stepped = true,
-                said => {
-                    out.turns.push(Turn { user: said.unwrap_or("[attachment]").to_owned(), ..Turn::default() });
-                    stepped = true;
+            "user_message_chunk" => {
+                let said = text(update).map_or_else(|| attached(update), str::to_owned);
+                stepped = true;
+                if is_order(&said) {
+                    open = false;
+                    continue;
                 }
-            },
+                match out.turns.last_mut().filter(|_| open) {
+                    Some(turn) => turn.user = format!("{}\n{said}", turn.user.trim_end()),
+                    None => out.turns.push(Turn { user: said, ..Turn::default() }),
+                }
+                open = true;
+                let named: Vec<_> = update["_meta"][FILES].as_array().into_iter().flatten().filter_map(Value::as_str).map(|path| short(path, cwd)).collect();
+                // Every piece of the message carries the same list.
+                let named = format!("\n[attached: {}]", named.join(", "));
+                if let Some(turn) = out.turns.last_mut().filter(|turn| named.len() > 13 && !turn.user.contains(&named)) {
+                    turn.user.push_str(&named);
+                }
+                continue;
+            }
             "agent_message_chunk" => {
                 if out.turns.is_empty() {
                     out.turns.push(Turn::default());
@@ -147,11 +208,19 @@ fn summarize(updates: &[Value], cwd: &str) -> Summary {
                 }
                 turn.answer.push_str(said);
             }
-            "tool_call" => stepped = true,
+            "tool_call" => {
+                stepped = true;
+                if let (Some(turn), Some(title)) = (out.turns.last_mut(), update["title"].as_str()) {
+                    let detail = update["rawInput"]["command"].as_str().map(|command| format!(": {}", cut(command, 160))).or_else(|| update["locations"][0]["path"].as_str().map(|path| format!(": {}", short(path, cwd)))).unwrap_or_default();
+                    turn.steps.push(format!("{title}{detail}"));
+                }
+            }
             "plan" => out.tasks = update["entries"].as_array().cloned().unwrap_or_default(),
             _ => {}
         }
+        open = false;
     }
+    out.last = ran.pop();
     for path in edits.into_iter().flat_map(|(_, paths)| paths) {
         if !out.files.contains(&path) {
             out.files.push(path);
@@ -160,14 +229,68 @@ fn summarize(updates: &[Value], cwd: &str) -> Summary {
     out
 }
 
+/// A part of a message that is not text.
+fn attached(update: &Value) -> String {
+    let content = &update["content"];
+    match content["uri"].as_str().or(content["name"].as_str()).filter(|_| content["type"] == "resource_link") {
+        Some(file) => format!("[attached: {}]", crate::claude_sessions::path(file)),
+        None if content["type"] == "image" => "[a picture, which is not passed on]".into(),
+        None => "[attachment]".into(),
+    }
+}
+
+/// Keeps the latest command with its outcome.
+fn follow(ran: &mut Vec<Ran>, update: &Value) {
+    let id = update["toolCallId"].as_str().unwrap_or_default();
+    if let Some(command) = update["rawInput"]["command"].as_str().filter(|_| update["sessionUpdate"] == "tool_call") {
+        ran.clear();
+        ran.push(Ran { id: id.to_owned(), command: command.to_owned(), output: String::new(), good: None });
+    }
+    let Some(last) = ran.last_mut().filter(|last| last.id == id) else { return };
+    let said: Vec<_> = update["content"].as_array().into_iter().flatten().filter_map(|part| part["content"]["text"].as_str()).collect();
+    if !said.is_empty() {
+        last.output = said.join("\n");
+    }
+    let code = update["_meta"]["terminal_exit"]["exit_code"].as_i64();
+    match update["status"].as_str() {
+        Some("failed") => last.good = Some(false),
+        Some("completed") => last.good = Some(code.is_none_or(|code| code == 0) && !last.output.contains("Exited with code ")),
+        _ => {}
+    }
+}
+
+/// The end of a text, from a whole character on.
+fn end(text: &str, max: usize) -> String {
+    let text = text.trim_end();
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut from = text.len() - max;
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    format!("[beginning left out]\n{}", &text[from..])
+}
+
 fn short(path: &str, cwd: &str) -> String {
     let inside = path.get(..cwd.len()).is_some_and(|start| start.eq_ignore_ascii_case(cwd)) && path[cwd.len()..].starts_with(['\\', '/']);
     if inside { path[cwd.len() + 1..].to_owned() } else { path.to_owned() }
 }
 
+/// At most `max` bytes. Of a longer text the beginning and the end stay, because a request often ends with what matters most.
 fn cut(text: &str, max: usize) -> String {
     let text = text.trim();
-    if text.chars().count() <= max { text.to_owned() } else { format!("{} [shortened]", text.chars().take(max).collect::<String>()) }
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let (mut head, mut tail) = (max / 3 * 2, text.len() - max / 3);
+    while !text.is_char_boundary(head) {
+        head -= 1;
+    }
+    while !text.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!("{} [… shortened, the whole text is in the transcript …] {}", &text[..head], &text[tail..])
 }
 
 pub struct Note<'a> {
@@ -206,26 +329,41 @@ pub fn compose(note: &Note, updates: &[Value]) -> String {
          - Do not repeat finished work, and do not summarize this note back to the user.\n"
     ));
 
-    let shown: Vec<String> = known
-        .turns
-        .iter()
-        .map(|turn| {
-            let agent = if turn.agent.is_empty() { from } else { &turn.agent };
-            let answer = if turn.answer.trim().is_empty() { "(no final answer)".to_owned() } else { cut(&turn.answer, MAX_ANSWER) };
-            format!("User: {}\n{agent}: {answer}\n", cut(&turn.user, MAX_USER))
-        })
-        .collect();
-    // The first request usually explains the goal, so it is always included; the rest starts from the newest.
-    let (first, rest) = shown.split_first().expect("there is at least one");
-    let mut room = MAX_TURNS.saturating_sub(first.len());
-    let fitting = rest.iter().rev().take_while(|turn| { let fits = turn.len() <= room; room = room.saturating_sub(turn.len()); fits }).count();
-    let skipped = rest.len() - fitting;
-    out.push_str("\n## Conversation\n");
-    out.push_str(first);
-    if skipped > 0 {
-        out.push_str(&format!("({skipped} more exchanges are only in the full transcript)\n"));
+    let show = |turn: &Turn, max: usize| {
+        let agent = if turn.agent.is_empty() { from } else { &turn.agent };
+        let answer = if !turn.answer.trim().is_empty() {
+            cut(&turn.answer, max)
+        } else if turn.steps.is_empty() {
+            "(no final answer)".to_owned()
+        } else {
+            format!("(no final answer; the last steps were {})", turn.steps[turn.steps.len().saturating_sub(5)..].join("; "))
+        };
+        format!("User: {}\n{agent}: {answer}\n", cut(&turn.user, max))
+    };
+    // The latest exchange and the first one always go along. The others follow from the newest on, as long as there is room;
+    // one that is too long does not keep out shorter ones before it.
+    let last = known.turns.len() - 1;
+    let mut chosen = std::collections::BTreeMap::from([(last, show(&known.turns[last], MAX_LATEST))]);
+    chosen.entry(0).or_insert_with(|| show(&known.turns[0], MAX_FIRST));
+    // A chat of muse.ai is not made for messages this long.
+    let most = if note.to == "muse" { MAX_TURNS / 3 } else { MAX_TURNS };
+    let mut room = most.saturating_sub(chosen.values().map(String::len).sum());
+    for i in (1..last).rev() {
+        let text = show(&known.turns[i], MAX_OTHER);
+        if text.len() <= room {
+            room -= text.len();
+            chosen.insert(i, text);
+        }
     }
-    rest[skipped..].iter().for_each(|turn| out.push_str(turn));
+    out.push_str("\n## Conversation\n");
+    let mut next = 0;
+    for (i, text) in &chosen {
+        if *i > next {
+            out.push_str(&format!("({} more exchanges are only in the full transcript)\n", i - next));
+        }
+        out.push_str(text);
+        next = i + 1;
+    }
     if note.unfinished {
         out.push_str(&format!("\n{from} stopped before finishing the user's last message above. Some of it may already be done.\n"));
     }
@@ -235,6 +373,10 @@ pub fn compose(note: &Note, updates: &[Value]) -> String {
         for task in &known.tasks {
             out.push_str(&format!("- [{}] {}\n", task["status"].as_str().unwrap_or("pending"), task["content"].as_str().unwrap_or_default()));
         }
+    }
+    if let Some(ran) = &known.last {
+        let outcome = match ran.good { Some(true) => "it went well", Some(false) => "it failed", None => "its end was not seen" };
+        out.push_str(&format!("\n## Last command\n{} ({outcome})\n{}\n", cut(&ran.command, 1000), end(&ran.output, MAX_OUTPUT)));
     }
     if !known.files.is_empty() {
         out.push_str("\n## Files changed\n");
@@ -335,7 +477,60 @@ mod tests {
         let text = compose(&NOTE, &updates);
         assert!(text.len() < MAX_TURNS + 3000, "{}", text.len());
         assert!(text.contains("ask-0.") && text.contains("ask-59.") && !text.contains("ask-20."));
+        assert!(compose(&Note { to: "muse", ..NOTE }, &updates).len() < MAX_TURNS / 3 + 3000);
         assert!(text.contains("more exchanges are only in the full transcript"));
+    }
+
+    #[test]
+    fn the_latest_request_is_whole_and_a_long_exchange_does_not_hide_shorter_ones() {
+        let long = format!("BEGIN {} END-OF-REQUEST", "word ".repeat(1500));
+        let mut updates = vec![said("user", "the goal"), said("agent", "ok"), said("user", "short-one"), said("agent", "fine")];
+        updates.extend((0..20).flat_map(|i| [said("user", &format!("big-{i} {}", "x".repeat(2900))), said("agent", &"y".repeat(2900))]));
+        updates.extend([said("user", &long), said("agent", "done")]);
+        let text = compose(&NOTE, &updates);
+        assert!(text.contains(&long) && text.contains("the goal") && text.contains("short-one") && !text.contains("big-3 "), "{}", text.len());
+        let huge = compose(&NOTE, &[said("user", &format!("BEGIN {} the-real-question", "é".repeat(20_000)))]);
+        assert!(huge.contains("BEGIN") && huge.contains("the-real-question") && huge.contains("shortened"));
+    }
+
+    #[test]
+    fn a_message_with_a_picture_and_files_is_one_exchange() {
+        let mut first = said("user", "look at this");
+        first["_meta"] = json!({ FILES: ["D:\\p\\a.txt", "E:\\b.txt"] });
+        let updates = [first, json!({ "sessionUpdate": "user_message_chunk", "content": { "type": "image", "data": "" } }), json!({ "sessionUpdate": "user_message_chunk", "content": { "type": "resource_link", "uri": "file:///D:/p/c%20d.txt" } }), said("agent", "I see")];
+        let text = compose(&NOTE, &updates);
+        assert!(text.contains("User: look at this\n[attached: a.txt, E:\\b.txt]\n[a picture, which is not passed on]\n[attached: D:/p/c d.txt]\nDevin: I see"), "{text}");
+    }
+
+    #[test]
+    fn files_of_a_message_are_named_once_and_the_note_is_still_hidden() {
+        let link = json!({ "type": "resource_link", "uri": "file:///D:/p/a%20b.txt" });
+        let blocks = [json!({ "type": "text", "text": compose(&NOTE, &[]) }), json!({ "type": "text", "text": "read it" }), json!({ "type": "image", "data": "" }), link];
+        let history = hide(join(super::said(&blocks, "m")));
+        assert_eq!((history.len(), text(&history[0])), (2, Some("read it")));
+        let text = compose(&NOTE, &history);
+        assert_eq!(text.matches("[attached: a b.txt]").count() + text.matches("[attached: D:/p/a b.txt]").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn an_agent_that_never_got_its_note_is_not_taken_for_informed() {
+        let mut state = json!({ "seen": { "devin": 4 }, "handoff": { "id": "h", "text": "waiting" } });
+        seen(&mut state, "claude", 9);
+        assert!(state["seen"]["claude"].is_null());
+        state["handoff"]["text"] = Value::Null;
+        seen(&mut state, "claude", 9);
+        assert_eq!(state["seen"], json!({ "devin": 4, "claude": 9 }));
+    }
+
+    #[test]
+    fn the_last_command_and_unanswered_work_are_passed_on() {
+        let run = |id: &str, command: &str| json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": format!("Ran {command}"), "rawInput": { "command": command } });
+        let over = |id: &str, output: &str, code: i32| json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed", "content": [{ "type": "content", "content": { "type": "text", "text": output } }], "_meta": { "terminal_exit": { "exit_code": code } } });
+        let updates = [said("user", "test it"), run("1", "npm install"), over("1", "added", 0), run("2", "npm test"), over("2", &format!("{}\nTypeError: x is not a function", "noise ".repeat(900)), 1), said("user", "/compact")];
+        let text = compose(&NOTE, &updates);
+        assert!(text.contains("## Last command\nnpm test (it failed)") && text.contains("TypeError: x is not a function") && !text.contains("added"), "{text}");
+        assert!(text.contains("(no final answer; the last steps were Ran npm install: npm install; Ran npm test: npm test)") && !text.contains("/compact"), "{text}");
+        assert!(text.len() < 5000);
     }
 
     #[test]

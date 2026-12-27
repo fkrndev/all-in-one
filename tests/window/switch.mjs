@@ -3,9 +3,9 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { start } from './lib.mjs';
 
-for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(file, { force: true });
+for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE, process.env.FAKE_CODEX_STATE]) rmSync(file, { force: true });
 const h = await start('test p'), { until, js, id, key, type, shot, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const ok = (name, yes) => { if (!yes) throw new Error(`FAILED: ${name}`); console.log('OK  ', name); };
+const ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
 const send = async (t) => { await type(t); await key('Enter'); }, log = `document.querySelector('#scroll .log').innerText`, app = `${h.repo}\\src\\app.js`, code = () => readFileSync(app, 'utf8');
 const last = `[...document.querySelectorAll('#scroll .log > .agent')].at(-1)?.innerText ?? ''`, lines = `[...document.querySelectorAll('.switched span')].map((x) => x.textContent).join()`;
 const users = `[...document.querySelectorAll('#scroll .user .text')].map((x) => x.innerText.trim()).join('|')`, mode = `document.querySelector('#mode button').textContent`;
@@ -50,7 +50,9 @@ await h.run(async () => {
   await press('.offer', 'Continue with Claude'); await until('Claude takes over the waiting message', `${idle} && ${id('agent-name')}.textContent === 'Claude' && (${last}).includes('Claude echo: Continue where Devin stopped.')`);
   const rest = await js(last); ok('Claude knows what is unfinished', /User: QUOTA please finish/.test(rest) && /stopped before finishing/.test(rest) && /Conversation\s+User: SHOWNOTE reverse/.test(rest));
 
-  await to('Devin', 4); await send('BACKGROUND'); await until('background tasks running', `${idle} && document.querySelectorAll('#environment .stop').length >= 1`); await click('#agent'); await h.item('Claude'); await until('asked to stop the background task', `/Only one agent works on the files/.test(document.querySelector('.dialog')?.innerText)`); await js(`document.querySelector('.dialog .danger-fill').click()`);
+  await to('Devin', 4); await to('Codex', 5); await to('Claude', 6); await to('Codex', 7); await send('SHOWNOTE codex'); await until('an agent passed over without a message is told everything', `${idle} && /Echo|echo/.test(${last}) && ${log}.includes('SHOWNOTE codex')`);
+  const codex = Object.values(JSON.parse(readFileSync(process.env.FAKE_CODEX_STATE, 'utf8'))).map((x) => x.told ?? '').find((x) => x.includes('SHOWNOTE codex')) ?? ''; ok('not only what is new', /what happened before you joined/.test(codex) && /User: WORK/.test(codex) && !/You already know/.test(codex.split('## Conversation')[0]), codex.slice(0, 700));
+  await to('Devin', 8); await send('BACKGROUND'); await until('background tasks running', `${idle} && document.querySelectorAll('#environment .stop').length >= 1`); await click('#agent'); await h.item('Claude'); await until('asked to stop the background task', `/Only one agent works on the files/.test(document.querySelector('.dialog')?.innerText)`); await js(`document.querySelector('.dialog .danger-fill').click()`);
   await until('stops first, then switches', `${idle} && ${id('agent-name')}.textContent === 'Claude' && !document.querySelector('#environment .stop')`, 15000);
 
   await js(`${id('title-menu')}.click()`); await h.item('Rename'); await until('rename', `!!document.querySelector('.dialog input')`); await js(`document.querySelector('.dialog input').value = 'Combined'`); await js(`document.querySelector('.dialog [type=submit]').click()`); await until('new name', `${id('title')}.textContent === 'Combined'`);

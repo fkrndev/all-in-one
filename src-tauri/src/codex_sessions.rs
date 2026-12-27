@@ -397,9 +397,7 @@ impl Codex {
         let server = self.ensure(app, id).await?;
         let store = self.store(app)?;
         let mark = uuid::Uuid::new_v4().to_string();
-        for block in blocks.iter().filter(|b| b["type"] != "resource_link") {
-            store.append(id, &json!({ "sessionUpdate": "user_message_chunk", "content": block, "_meta": { "cognition.ai/clientMessageId": mark } }))?;
-        }
+        store.append_all(id, &crate::handoff::said(blocks, &mark))?;
         let about = self.change(app, id, |about| {
             if about["title"].as_str().is_none_or(str::is_empty) {
                 let text = blocks.iter().find_map(|b| b["text"].as_str()).unwrap_or("Attachment");

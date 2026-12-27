@@ -166,7 +166,16 @@ pub async fn switch_agent(
         handoff::keep_unfinished(&mut done, message);
     }
     // The other agent is prepared before anything is written down, so a failure here leaves no half-moved session.
-    let target = open(&app, &devin, &claude, &to, &state).await?;
+    let target = match open(&app, &devin, &claude, &to, &state).await {
+        Ok(target) => target,
+        // Its earlier session is gone, for example deleted elsewhere. A new one is told everything instead.
+        Err(e) if state["parts"][&to].is_string() => {
+            let made = create(&app, &devin, &claude, &to, &state).await.map_err(|_| e)?;
+            state["seen"][&to] = Value::Null;
+            made
+        }
+        Err(e) => return Err(e),
+    };
     // A folder that is not a git repository has no safe point; the switch happens anyway.
     let point = snapshot::take(&cwd, &id).await.ok();
     let divider = json!({ "sessionUpdate": "agent_switch", "from": from, "to": to, "point": point });
@@ -188,7 +197,7 @@ pub async fn switch_agent(
         },
         news,
     );
-    state["seen"][from] = all.len().into();
+    handoff::seen(&mut state, from, all.len());
     state["parts"][&to] = target.session.clone().into();
     state["active"] = to.clone().into();
     state["handoff"] = json!({ "id": mark, "text": note });
