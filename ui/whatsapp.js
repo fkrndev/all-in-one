@@ -178,7 +178,11 @@ export function whatsapp({ invoke, listen, guard, agents, chosen, think, find, p
   async function poll() { const text = await askText('Question, then the options, separated by /', ''); if (!text) return; const [question, ...options] = text.split('/').map((x) => x.trim()).filter(Boolean); if (options.length < 2) throw 'Write a question and at least two options, for example: Lunch? / 12:00 / 13:00'; await act('poll', { to: open.chat, question, options }); }
   async function fresh() { const who = await askText('Name, or number with country code', ''); if (who) guard(async () => show((await read('find', { chat: who })).chat)); }
 
+  // Taking a list off the page for a moment puts it back at its beginning, so its place is remembered.
+  let listAt = 0;
+  list.addEventListener('scroll', () => { if (list.isConnected) listAt = list.scrollTop; }, { passive: true });
   function draw() {
+    const place = listAt, logAt = log.scrollTop, end = log.scrollHeight - logAt - log.clientHeight < 90, held = page.contains(document.activeElement) ? document.activeElement : null;
     if (state.state !== 'on' && !(state.linked && chats.length)) { page.classList.add('plain'); page.replaceChildren(connecting()); return; }
     page.classList.remove('plain');
     const settings = tool('more', 'More', () => menu(settings, [{ label: 'Archived chats', checked: archived, run: () => { archived = !archived; loadChats(); } }, ...(state.state === 'on' ? [{ label: 'Disconnect', run: () => guard(() => invoke('whatsapp_stop', { forget: false })) }] : [{ label: 'Connect', run: () => connect() }]), '-', { label: 'Unlink and delete the history here…', danger: true, run: forget }]));
@@ -188,6 +192,10 @@ export function whatsapp({ invoke, listen, guard, agents, chosen, think, find, p
     if (!side.isConnected || !main.isConnected) page.replaceChildren(side, main);
     drawList();
     if (open) { drawLog(); drawFoot(); }
+    list.scrollTop = listAt = place;
+    log.scrollTop = end ? log.scrollHeight : logAt;
+    // A field that is being typed in stays the one.
+    if (held?.isConnected && document.activeElement !== held) held.focus({ preventScroll: true });
   }
 
   // ---- News ----
@@ -205,7 +213,7 @@ export function whatsapp({ invoke, listen, guard, agents, chosen, think, find, p
 
   const soon = (chat = null) => { if (chat === open?.chat && page.isConnected) reload().then(seen, () => {}); planned ??= setTimeout(() => { planned = null; if (page.isConnected) loadChats().then(seen, () => {}); }, 250); };
   const ready = listen('whatsapp', ({ payload: n }) => {
-    if (n.news === 'state') invoke('whatsapp_state').then(async (next) => { const was = state.state; state = next; count(); if (next.state === 'on' && was !== 'on') await loadChats().catch(() => {}); if (page.isConnected) { draw(); if (open) log.scrollTop = log.scrollHeight; } });
+    if (n.news === 'state') invoke('whatsapp_state').then(async (next) => { const was = state.state; state = next; count(); if (next.state === 'on' && was !== 'on') await loadChats().catch(() => {}); if (page.isConnected) draw(); });
     if (['chats', 'chat', 'message'].includes(n.news)) count();
     if (n.news === 'chats') soon();
     if (n.news === 'chat') soon(n.chat);
