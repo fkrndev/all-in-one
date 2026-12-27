@@ -57,6 +57,8 @@ import { backdrop } from './backdrop.js';
 import { callView } from './call.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
 import { providers } from './providers.js';
+import { assistant } from './assist.js';
+import { floating } from './windows.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -117,13 +119,15 @@ function setLimits(s, next, key = limitsKey(s), agent = agentOf(s)) {
 let focused = true;
 const talk = chat({ readImage(path) { const home = current?.cwd ?? folder(), full = outward(home, path); return invoke('read_image', { path: /^([a-z]:|[\\/])/i.test(full) ? full : `${home}\\${full.replaceAll('/', '\\')}` }); }, openSession: (mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark || x.id === mark); if (s) select(s); else guard(() => { throw 'That session is no longer here.'; }); }, scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
+/** During a call nothing rings, and while the app is hidden from screen sharing its notifications would still be seen. */
+const bells = (name) => (name === 'sound' && helping.on()) || (name === 'toast' && (helping.on() || store.get('hide-from-sharing', false))) ? false : preference(name);
 // When All in One Code is open but untouched for this long, the user counts as away.
 const AWAY = 60_000;
 let touched = Date.now();
 const present = () => focused && Date.now() - touched < AWAY;
 /** The user is just using the conversation of this session, so what happens in it needs no sound. */
 const watching = (s) => { const x = front(s); return present() && Date.now() - touched < 8000 && (x === current || x === second) && Boolean(x.log?.isConnected); };
-const bell = alarm({ setting: preference, present, watching, failed: (error) => guard(() => { throw error; }) });
+const bell = alarm({ setting: bells, present, watching, failed: (error) => guard(() => { throw error; }) });
 // Commands this app runs itself instead of sending them as a message.
 const LOCAL = [
   { name: 'btw', description: 'Ask a side question without interrupting the work' }, { name: 'recap', description: 'Summarize this session so far, in the side chat' }, { name: 'fork', description: 'Continue from here in a new session' },
@@ -362,6 +366,37 @@ function holdWindow(names) {
   });
   else { holding.then((off) => off()); holding = null; }
 }
+// ---- The call assistant ----
+
+/** Its conversation is not a session of the user: `thoughts` holds who listens to it, by session. */
+const thoughts = new Map();
+async function think(id, model) {
+  const agent = agents[id], cwd = await invoke('loose_folder'), made = await invoke('new_session', { cwd, agent: id, helper: true }), x = { id: made.sessionId, options: made.configOptions ?? [] };
+  store.set('helpers', [...store.get('helpers', []), x.id]);
+  thoughts.set(x.id, () => {});
+  if (model) await applyOptions(x, [{ id: 'model', currentValue: model }, { id: 'thought_level', currentValue: 'low' }]);
+  return {
+    async ask(text, onText) {
+      thoughts.set(x.id, onText);
+      try { await invoke('prompt', { session: x.id, blocks: [{ type: 'text', text }], side: false, link: null }); } finally { if (thoughts.has(x.id)) thoughts.set(x.id, () => {}); }
+    },
+    cancel: () => invoke('cancel', { session: x.id }).catch(() => {}),
+    async close() {
+      thoughts.delete(x.id);
+      await invoke('cancel', { session: x.id }).catch(() => {});
+      await invoke('delete_session', { session: x.id }).then(() => store.set('helpers', store.get('helpers', []).filter((y) => y !== x.id)), () => {});
+      invoke('loose_drop', { folder: cwd }).catch(() => {});
+    },
+  };
+}
+async function hideFromSharing(on) { store.set('hide-from-sharing', on); const works = await invoke('hide_from_sharing', { on }); refresh(); return works; }
+const helping = assistant({
+  profile: () => store.get('assist', {}), save: (p) => store.set('assist', p), agents: [agents.claude, agents.codex, agents.devin], offers: () => store.get('offers', {}), invoke, Channel: window.__TAURI__.core.Channel, guard, think,
+  hiding: { on: () => store.get('hide-from-sharing', false), set: hideFromSharing }, busy: () => callPage.on(), changed: () => refresh(), pickFile: async () => (await invoke('pick_files'))[0], reveal: (path) => invoke('reveal', { path }),
+  open(node, closed) { const win = floating({ title: 'Assistant', node, size: [480, 640], ready() {}, zoom: () => zoom, closed }); setTimeout(() => invoke('keep_on_top', { label: win.label }).catch(() => {}), 300); return win; },
+});
+function openAssist() { scroll.replaceChildren(helping.show()); scroll.scrollTop = 0; }
+$('open-assist').onclick = openAssist;
 const callPage = callView({ language, languageName: () => LANGUAGES.find(([id]) => id === language())?.[1] ?? language(), guard, attach: (path) => { if (current) box.addPaths([path]); }, reveal: (path) => invoke('reveal', { path }), changed: () => { queueMicrotask(() => { $('calling').hidden = !callPage.on(); }); } });
 const dock = sidePanel({
   preview: (cwd) => browser.tab(cwd),
@@ -1045,6 +1080,7 @@ let settingsPage = null, shownAgent = null;
 function openSettings(start = settingsPage?.section(), agent = null) {
   shownAgent = agent;
   settingsPage = settings({
+    hidden: () => store.get('hide-from-sharing', false), setHidden: (on) => guard(async () => { if (!await hideFromSharing(on) && on) throw 'Windows could not hide the app on this computer. Share a single window instead of the whole screen.'; }),
     start: typeof start === 'string' ? start : undefined, connect: connectAgents,
     own: { list: () => invoke('own_sounds'), add: () => guard(async () => { const [path] = await invoke('pick_files'); return path ? invoke('add_sound', { path }) : null; }), remove: async (name) => await confirmAction('Remove this sound?', `“${name}” is deleted from this app. Your original file stays.`, 'Remove') && (await guard(() => invoke('remove_sound', { name })), true), update: appUpdateItem },
     get: preference, set: (name, value) => store.set(`notify-${name}`, value), preview: bell.preview,
@@ -1358,7 +1394,7 @@ new MutationObserver(() => {
   $('close-page').hidden = !onPage();
   const on = Boolean(scroll.querySelector(':scope > :is(.settings, .spending)'));
   $('leave').hidden = !on;
-  $('open-settings').hidden = $('open-usage').hidden = on;
+  $('open-settings').hidden = $('open-usage').hidden = $('open-assist').hidden = on;
 }).observe(scroll, { childList: true });
 
 let planned = false;
@@ -2330,6 +2366,7 @@ function draw1(view, u) {
 
 await listen('update', ({ payload: { sessionId, update: u, _meta: about } }) => {
   if (u.sessionUpdate === 'available_commands_update') { commands.set(sessionId, u.availableCommands); return; }
+  if (thoughts.has(sessionId)) { if (u.sessionUpdate === 'agent_message_chunk') thoughts.get(sessionId)(u.content?.text ?? ''); return; }
   const s = sessions.get(sessionId);
   // A session just made or just deleted; what matters is already in the answer to `new_session`.
   if (s) receive(s, u, about);
@@ -2411,6 +2448,8 @@ function receive(s, u, about) {
 await listen('permission', ({ payload: { id, params } }) => {
   const s = sessions.get(params.sessionId);
   const reply = (option, command = null) => invoke('answer_permission', { session: params.sessionId, id, option, command }).catch((e) => s && talk.note(s, String(e), 'error'));
+  // The call assistant only talks.
+  if (thoughts.has(params.sessionId)) return reply(params.options.find((o) => o.kind === 'reject_once')?.optionId ?? null);
   if (!s) return reply(null);
   const command = params.toolCall?._meta?.['cognition.ai/editableCommand'];
   const once = params.options.find((o) => o.kind === 'allow_once');
@@ -2597,7 +2636,7 @@ const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: () => openSettings() }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
-  { label: 'Usage', icon: 'chart', run: () => openUsage() }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
+  { label: 'Call assistant', icon: 'headset', run: openAssist }, { label: 'Usage', icon: 'chart', run: () => openUsage() }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
   { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
 
 $('new').onclick = () => startIn(folder());
@@ -2650,6 +2689,7 @@ $('attach').onclick = () => menu($('attach'), [
   { label: 'Commands and skills', icon: 'skill', run: () => box.start('/') },
   { label: 'Send to several models…', icon: 'agent', detail: 'Compare how they solve it, each in its own copy of the project', run: compareModels },
   { label: 'Add to .env', icon: 'lock', detail: 'Keys and passwords, saved in this project without going through the chat', run: () => secrets.add(folder()) },
+  { label: 'Call assistant', icon: 'headset', detail: 'Suggests what you can say while you talk with a client', run: openAssist },
   { label: 'Write down a call', icon: 'mic', detail: 'Google Meet, Zoom, or anything this computer plays', run: () => { dock.open('call'); if (!callPage.on()) callPage.start(); } }]);
 $('calling').onclick = () => dock.open('call');
 $('composer').onsubmit = (e) => { e.preventDefault(); if (stops()) stop(current); else submit(); };
@@ -2727,6 +2767,7 @@ showMovement();
 added = await invoke('list_claude_accounts').catch(() => []);
 if (!added.includes(store.get('claude-account', null))) store.set('claude-account', null);
 await invoke('use_claude_account', { account: store.get('claude-account', null), session: null }).catch(() => {});
+if (store.get('hide-from-sharing', false)) invoke('hide_from_sharing', { on: true }).catch(() => {});
 if (folder()) { starting = chosen(); show(null, 'Starting a session…'); input.focus(); }
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 await tellPreview();

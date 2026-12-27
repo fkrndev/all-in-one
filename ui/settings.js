@@ -8,7 +8,7 @@ import { LOOKS } from './themes.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, same: false, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, waitsOut, setWaitsOut, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions, connect, start }) {
+export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, waitsOut, setWaitsOut, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions, connect, start, hidden, setHidden }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -132,7 +132,8 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
       ['general', 'General', 'gear', [
         item('Suggest the next message', 'Claude guesses what you might ask next and shows it below its answer. Click it to put it in the message box. Applies to sessions you open from now on.', toggle('Suggest the next message', suggestions, setSuggestions)),
         item('Archive sessions when their pull request is done', 'After the pull request made in a session is merged or closed, the session moves to the archive. Its files stay. The session you have open is left alone.', toggle('Archive sessions when their pull request is done', archives, setArchives)),
-        outsideItem]],
+        outsideItem,
+        item('Hide this app when you share your screen', 'Others then see what is behind it, in meetings, recordings and screenshots. You still see it. Its notifications are not shown meanwhile; its button in the taskbar stays visible.', toggle('Hide this app when you share your screen', hidden, setHidden))]],
       ['appearance', 'Appearance', 'palette', [
         item('Theme', 'Follow Windows, or always light or dark.', look), looksItem, backdrop(),
         item('Interface size', 'You can also use Ctrl + and Ctrl −.', size),

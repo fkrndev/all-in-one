@@ -50,5 +50,5 @@ export function floating({ title, node, size = [900, 720], ready, zoom, resized,
   win.addEventListener('focus', () => { stage.doc = doc; });
   // A safeguard for when the window disappears without a word.
   const timer = setInterval(() => { if (win.closed) end(); }, 1000);
-  return { rename, follow, focus: () => win.focus(), close: () => { end(); win.close(); } };
+  return { label, rename, follow, focus: () => win.focus(), close: () => { end(); win.close(); } };
 }

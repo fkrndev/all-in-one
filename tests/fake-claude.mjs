@@ -155,6 +155,9 @@ async function answer(text) {
   if (text.includes('CHART')) await use('mcp__app__show_chart', { kind: 'line', title: 'Kept chart', labels: ['a', 'b', 'c'], series: [{ name: 'x', values: [1, 4, 2] }] }, { done: () => ['The user sees it in the conversation.'] });
   for (let i = 0; text.includes('SLOW') && i < 100 && !turn.stopped; i++) { await say(`${i} `); await sleep(80); }
   if (turn.stopped) return end({ subtype: 'error_during_execution', is_error: true, errors: [] });
+  // The call assistant: told once what to do, then asked for words.
+  if (text.startsWith('You help me during a live conversation')) { await say(text.includes('Five years of React') ? 'ready' : 'no CV'); return end(); }
+  if (/^(Them|Me|\(nothing new)/.test(text)) { await say(/shorter/.test(text) ? 'Q: Rilis hari Kamis?\nA: Thursday is fine.\nT: Kamis bisa.' : `Q: Rilis hari Kamis?\nA: Yes, Thursday works well for me. I heard ${text.split('\n').filter((x) => x.startsWith('Them')).length} of them.\nT: Ya, Kamis cocok untuk saya.`, 'Quick.'); return end(); }
   await say(`**Claude echo:** ${text}${shownNote}`, 'Thinking about it.');
   end();
 }
