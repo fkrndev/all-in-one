@@ -3,7 +3,7 @@
 import { isAuto } from './tasks.js';
 
 const TEXT = new Set(['agent_message_chunk', 'agent_thought_chunk']);
-export const KINDS = new Set(['user_message_chunk', ...TEXT, 'tool_call', 'tool_call_update', 'plan', 'agent_switch']);
+export const KINDS = new Set(['user_message_chunk', ...TEXT, 'tool_call', 'tool_call_update', 'plan', 'agent_switch', 'choices']);
 
 /** The message ID from the agent, or the app's own mark for a message just sent. */
 export const markIn = (u) => u._meta?.['cognition.ai/clientMessageId'] ?? u._meta?.mark ?? null;
@@ -19,13 +19,22 @@ export function past() {
     if (user && !auto && !(last?.user && last.id === idOf(u))) turns.push({ live: [], sealed: [] });
     const { live } = turns.at(-1), before = live.at(-1);
     // Answers arrive in pieces; the pieces are joined.
-    if (TEXT.has(u.sessionUpdate) && before?.sessionUpdate === u.sessionUpdate && before.content?.type === 'text' && u.content?.type === 'text') before.content.text += u.content.text;
-    else live.push(TEXT.has(u.sessionUpdate) ? { sessionUpdate: u.sessionUpdate, content: { ...u.content } } : u);
+    if (TEXT.has(u.sessionUpdate) && before?.sessionUpdate === u.sessionUpdate && before.content?.type === 'text' && u.content?.type === 'text') { before.content.text += u.content.text; if (u.at) before.at = u.at; }
+    else live.push(TEXT.has(u.sessionUpdate) ? { sessionUpdate: u.sessionUpdate, content: { ...u.content }, ...(u.at ? { at: u.at } : {}) } : u);
     last = { user: user && !auto, id: idOf(u) };
   }
   return {
     add,
     get count() { return turns.length - 1; },
+    /** Adds when messages were sent and answered: { message: [sent, answered] }. Only for what is not sealed yet. */
+    stamp(times) {
+      for (const t of turns) {
+        let done = null;
+        for (const u of t.live) {
+          if (u.sessionUpdate === 'user_message_chunk') { const known = times[idOf(u)]; done = known?.[1] ?? null; if (known) u.at = known[0]; } else if (done && u.sessionUpdate === 'agent_message_chunk') u.at = done;
+        }
+      }
+    },
     /** Moves what is finished out of the page's memory. */
     seal() { for (const t of turns) if (t.live.length) { t.sealed.push(new Blob([JSON.stringify(t.live)])); t.live = []; } },
     async read(from, to) {

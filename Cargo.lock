@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "all-in-one-code"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "acp",
  "base64 0.22.1",

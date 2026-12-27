@@ -96,6 +96,31 @@ impl Store {
             .collect())
     }
 
+    /// `{ message: [sent, answered or null] }` in milliseconds since 1970, by the ID of the user's message. A conversation that was copied
+    /// here was written at one moment, which says nothing about its messages, so those are left out.
+    pub fn times(&self, id: &str) -> Outcome<serde_json::Map<String, Value>> {
+        let mut found: Vec<(String, String, Option<String>)> = Vec::new();
+        let Ok(file) = File::open(self.file(id, "jsonl")?) else { return Ok(Default::default()) };
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            // Large outputs of tools need not be read for this.
+            if !line.contains("_message_chunk") {
+                continue;
+            }
+            let Ok(line) = serde_json::from_str::<Value>(&line) else { continue };
+            let Some(at) = line["at"].as_str() else { continue };
+            match line["update"]["sessionUpdate"].as_str() {
+                Some("user_message_chunk") => match line["update"]["_meta"]["cognition.ai/clientMessageId"].as_str() {
+                    Some(id) if found.last().is_none_or(|last| last.0 != id) => found.push((id.to_owned(), at.to_owned(), None)),
+                    _ => {}
+                },
+                Some("agent_message_chunk") => if let Some(last) = found.last_mut() { last.2 = Some(at.to_owned()) },
+                _ => {}
+            }
+        }
+        let once = |at: &str| found.iter().filter(|x| x.1 == at).count() == 1;
+        Ok(found.iter().filter(|x| once(&x.1)).filter_map(|(id, sent, done)| Some((id.clone(), json!([millis(sent)?, done.as_deref().filter(|done| done != sent).and_then(millis)])))).collect())
+    }
+
     pub fn delete(&self, id: &str) -> Outcome<()> {
         for extension in ["jsonl", "json"] {
             match fs::remove_file(self.file(id, extension)?) {
@@ -135,9 +160,32 @@ fn iso(seconds: u64, millis: u32) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millis:03}Z", rest / 3600, rest / 60 % 60, rest % 60)
 }
 
+/// The reverse of [`iso`].
+fn millis(iso: &str) -> Option<i64> {
+    let part = |from: usize, to: usize| iso.get(from..to)?.parse::<i64>().ok();
+    let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let (yoe, doy) = (y - era * 400, (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1);
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    Some((days * 86_400 + part(11, 13)? * 3600 + part(14, 16)? * 60 + part(17, 19)?) * 1000 + part(20, 23).unwrap_or(0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_of_messages() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        let said = |at: &str, kind: &str, id: &str| json!({ "at": at, "update": { "sessionUpdate": kind, "content": { "type": "text", "text": "x" }, "_meta": { "cognition.ai/clientMessageId": id } } }).to_string();
+        let (user, agent) = ("user_message_chunk", "agent_message_chunk");
+        let lines = [said("2026-01-01T00:00:00.000Z", user, "old1"), said("2026-01-01T00:00:00.000Z", user, "old2"), said("1970-01-01T00:00:01.000Z", user, "a"), said("1970-01-01T00:00:02.005Z", agent, ""), said("1970-01-01T00:00:03.000Z", agent, ""), said("1970-01-01T00:00:04.000Z", user, "b")];
+        std::fs::write(folder.path().join("s.jsonl"), lines.join("\n")).unwrap();
+        assert_eq!(Value::from(store.times("s").unwrap()), json!({ "a": [1000, 3000], "b": [4000, null] }));
+        assert_eq!(millis(&iso(1_798_070_399, 999)), Some(1_798_070_399_999));
+    }
 
     #[test]
     fn dates_are_iso() {

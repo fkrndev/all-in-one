@@ -62,6 +62,9 @@ import { assistant, quick } from './assist.js';
 import { whatsapp } from './whatsapp.js';
 import { logo } from './logos.js';
 import { setup } from './setup.js';
+import { finder } from './find.js';
+import { drafts } from './drafts.js';
+import { taskManager } from './machine.js';
 import { floating } from './windows.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
 
@@ -121,7 +124,7 @@ function setLimits(s, next, key = limitsKey(s), agent = agentOf(s)) {
   refresh();
 }
 let focused = true;
-const talk = chat({ files: { open: (s, path) => select(s).then(() => dock.openFile(path)), save: (path, data) => guard(() => invoke('save_copy', { path, data })), reveal: (path) => guard(() => invoke('reveal', { path })) }, readImage(path) { const home = current?.cwd ?? folder(), full = outward(home, path); return invoke('read_image', { path: /^([a-z]:|[\\/])/i.test(full) ? full : `${home}\\${full.replaceAll('/', '\\')}` }); }, openSession: (mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark || x.id === mark); if (s) select(s); else guard(() => { throw 'That session is no longer here.'; }); }, scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
+const talk = chat({ pick: (s, text) => sendText(s, text), files: { open: (s, path) => select(s).then(() => dock.openFile(path)), save: (path, data) => guard(() => invoke('save_copy', { path, data })), reveal: (path) => guard(() => invoke('reveal', { path })) }, readImage(path) { const home = current?.cwd ?? folder(), full = outward(home, path); return invoke('read_image', { path: /^([a-z]:|[\\/])/i.test(full) ? full : `${home}\\${full.replaceAll('/', '\\')}` }); }, openSession: (mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark || x.id === mark); if (s) select(s); else guard(() => { throw 'That session is no longer here.'; }); }, scroller: (s) => scrollerOf(s), expanded: () => store.get('view', 'normal') === 'verbose', watched: (s) => Boolean(scrollerOf(s)) && present(), fork, revert, restore, answered: (s) => { if (!s.asks.size) bell.answered(s); refresh(); } });
 const preference = (name) => store.get(`notify-${name}`, PREFERENCES[name]);
 /** During a call nothing rings, and while the app is hidden from screen sharing its notifications would still be seen. */
 const bells = (name) => (name === 'sound' && helping.on()) || (name === 'toast' && (helping.on() || store.get('hide-from-sharing', false))) ? false : preference(name);
@@ -164,13 +167,18 @@ async function keepKeys({ keys, rest }, whole) {
   });
   return answer;
 }
+let unsent = null;
 const box = composer({
   input, menu: $('menu'), chips: $('chips'), shown: $('shown-text'), look: $('look'), submit,
   folder: () => current?.cwd, folders: () => current?.folders ?? [], commands: () => { const mine = LOCAL; return [...mine, ...(commands.get(current?.id) ?? []).filter((c) => !mine.some((x) => x.name === c.name))]; },
-  changed: refreshSend, failed: (message) => guard(() => { throw message; }), secure: keepKeys,
+  changed() { refreshSend(); unsent?.changed(); }, failed: (message) => guard(() => { throw message; }), secure: keepKeys,
   async bulky(text) { if (placeOf(folder() ?? '')?.kind === 'ssh') return null; const path = await invoke('keep_paste', { text }).catch(() => null); return path && { name: `Pasted text, ${text.split('\n').length.toLocaleString('en-US')} lines`, path }; },
   async history() { const s = current; if (!s?.past) return []; const said = (await s.past.read(0, Infinity)).filter((u) => u.sessionUpdate === 'user_message_chunk' && u.content?.type === 'text').map((u) => u.content.text.trim()).filter((x) => x && !isAuto(x) && !x.startsWith('<handoff') && !unrelay(x)); return said.filter((x, i) => x !== said[i + 1]); },
 });
+unsent = drafts({ store, box });
+/** A session without messages is made anew every time, so what is typed there belongs to its project. */
+const draftKey = (s) => (s.empty ? `new:${s.home}` : markOf(s));
+for (const name of ['blur', 'pagehide']) window.addEventListener(name, () => unsent.flush());
 const aside = stash({ store, box, button: $('stashed'), failed: (message) => guard(() => { throw message; }) });
 const mic = dictation({
   button: $('dictate'), box: $('box'), canvas: $('wave'), input, updated: () => box.update(), language, local: hearsHere, failed: (message) => guard(() => { throw message; }, () => mic.toggle()), blocked: openMicrophone,
@@ -417,12 +425,18 @@ const talks = whatsapp({
     bell.finished({ id: 'whatsapp' }, m.group ? `${m.from} in ${m.name}` : m.name, m.brief);
   },
 });
-$('open-whatsapp').onclick = () => guard(() => talks.open());
-/** The bar at the right edge, with what is linked. Its number is what waits there unread. */
+const finding = finder({
+  node: $('find-bar'), session: () => (current && !current.empty && !onPage() ? current : null), closed: () => input.focus(),
+  show: (s, hit, words) => notes.show(s, hit.n, hit, words),
+});
+$('find').onclick = () => { if (onPage()) closePage(); finding.open(); };
+const manager = taskManager({ invoke, guard, confirm: confirmAction, shown: (node) => { scroll.replaceChildren(node); scroll.scrollTop = 0; } });
+/** The bar at the right edge: WhatsApp once it is linked, with what waits there unread, the task manager and the call assistant. */
 const rail = { linked: false, on: false, unread: 0 };
 function drawRail() {
   const b = $('rail-whatsapp'), { linked, on, unread } = rail, text = `WhatsApp${unread ? `, ${unread} unread` : ''}${on ? '' : ', not connected'}`;
-  $('rail').hidden = !linked;
+  b.hidden = !linked;
+  for (const [id, page] of [['open-machine', '.machine'], ['open-assist', '.assist-page']]) $(id).ariaPressed = String(Boolean(scroll.querySelector(`:scope > .page${page}`)));
   b.title = b.ariaLabel = text;
   b.classList.toggle('faint', !on);
   b.ariaPressed = String(Boolean(scroll.querySelector(':scope > .page.wa')));
@@ -433,7 +447,9 @@ const openMuse = () => guard(() => invoke('muse_window'));
 $('open-muse').append(logo('muse'));
 $('open-muse').onclick = openMuse;
 function openAssist() { scroll.replaceChildren(helping.show()); scroll.scrollTop = 0; }
-$('open-assist').onclick = openAssist;
+$('open-assist').onclick = () => (scroll.querySelector(':scope > .assist-page') ? closePage() : openAssist());
+$('open-machine').onclick = () => (manager.on() ? closePage() : manager.open());
+manager.hint($('open-machine'));
 const callPage = callView({ language, languageName: () => LANGUAGES.find(([id]) => id === language())?.[1] ?? language(), guard, attach: (path) => { if (current) box.addPaths([path]); }, reveal: (path) => invoke('reveal', { path }), changed: () => { queueMicrotask(() => { $('calling').hidden = !callPage.on(); }); } });
 const dock = sidePanel({
   preview: (cwd) => browser.tab(cwd),
@@ -570,6 +586,7 @@ async function remove(s) {
   for (const name of ['pinned', 'archived']) if (marked(name, s)) setMark(name, s, false);
   await s.closing;
   notes.drop(markOf(s));
+  if (!s.empty) unsent.drop(markOf(s));
   for (const room of turnsOf.drop(markOf(s))) await invoke('turn_forget', { cwd: s.cwd, session: room }).catch(() => {});
   sessions.delete(s.id);
   // Only when nothing is in it.
@@ -622,6 +639,7 @@ function startIn(cwd, agent = chosen()) {
     // A new project on this computer with an agent that is not installed: install it, instead of only saying that it is missing.
     if (!placeOf(cwd) && agent !== agents.muse && fitting.lacks(agent) && (await fitting.look()).has(agent.id)) { starting = null; store.set('folder', cwd); show(null, `${agent.name} is not installed.`); return fitting.open(false); }
     await leave();
+    unsent.use(`new:${cwd}`);
     store.set('folder', cwd);
     if (cwd !== loose) store.set('recent', [cwd, ...store.get('recent', []).filter((x) => x !== cwd)].slice(0, 8));
     side.reveal(cwd);
@@ -655,6 +673,7 @@ function adopt(s, { link, session: id, configOptions }) {
   turnsOf.move(markOf(s), link.id);
   notes.move(markOf(s), link.id);
   side.moved(markOf(s), link.id);
+  if (!s.empty) unsent.move(markOf(s), link.id);
   const marks = ['pinned', 'archived'].filter((name) => link.id !== markOf(s) && marked(name, s));
   for (const name of marks) setMark(name, s, false);
   s.outside = false;
@@ -708,7 +727,7 @@ function paintOne(s, u, known) {
     // Two messages in a row without an answer in between stay two bubbles.
     if (known.mark !== markIn(u)) s.block = null;
     known.mark = markIn(u);
-    talk.stream(s, 'user', u.content, u._meta?.['cognition.ai/clientMessageId'] ?? null);
+    talk.stream(s, 'user', u.content, u._meta?.['cognition.ai/clientMessageId'] ?? null, u.at);
   } else if (u.sessionUpdate === 'agent_switch') talk.switched(s, u);
   else if (u.sessionUpdate !== 'tool_call_update' || known.has(u.toolCallId)) { if (u.toolCallId) known.add(u.toolCallId); draw1(s, u); }
 }
@@ -816,7 +835,13 @@ async function load(s) {
   s.tasks.clear();
   s.agents.clear();
   Object.assign(s, { past: past(), kept: new Map(), outputs: new Set(), hidden: 0, folded: false, filling: true, seenAt: Date.now() });
-  try { await fetchPast(s); } finally { await openPast(s); }
+  try { await fetchPast(s); await datePast(s).catch(() => {}); } finally { await openPast(s); }
+}
+
+/** When the messages of a repeated conversation were sent. It can have parts with several agents. */
+async function datePast(s) {
+  if (placeOf(s.cwd) && !s.link) return;
+  s.past?.stamp(await invoke('message_times', { sessions: [...new Set([s.id, ...Object.values(s.link?.parts ?? {})])] }));
 }
 
 async function fetchPast(s) {
@@ -946,6 +971,8 @@ function show(s, message = '') {
   banner.hidden = true;
   scroll.replaceChildren(s ? s.log : waitScreen(message));
   scroll.scrollTop = scroll.scrollHeight;
+  // While a session is being prepared, the box already belongs to it.
+  if (s) unsent.use(draftKey(s)); else if (!starting) unsent.use(null);
   if (s) { input.focus(); changes.refresh(); }
   refresh();
 }
@@ -1232,6 +1259,7 @@ async function removeOriginal(s) {
     await invoke('delete_outside', { session: s.id, cwd: s.cwd });
     for (const name of ['pinned', 'archived']) setMark(name, s, false);
     turnsOf.drop(markOf(s));
+    unsent.drop(markOf(s));
     notes.drop(markOf(s));
     sessions.delete(s.id);
     if (s === current) { current = null; await startIn(home); }
@@ -1445,9 +1473,7 @@ function whichPage() {
   $('close-page').hidden = !onPage();
   const on = Boolean(scroll.querySelector(':scope > :is(.settings, .spending)'));
   $('leave').hidden = !on;
-  $('open-settings').hidden = $('open-usage').hidden = $('open-assist').hidden = $('open-whatsapp').hidden = on;
-  // Once linked, it is at the right edge.
-  if (rail.linked) $('open-whatsapp').hidden = true;
+  $('open-settings').hidden = $('open-usage').hidden = on;
   drawRail();
 }
 new MutationObserver(whichPage).observe(scroll, { childList: true });
@@ -1491,6 +1517,8 @@ function draw() {
   for (const x of [s, second]) if (x?.log) x.log.dataset.agent = x.link ? 'both' : agentOf(x).id;
   overview.draw();
   $('title').textContent = s ? s.title || 'New session' : 'All in One Code';
+  $('find').hidden = !s || s.empty;
+  finding.left(s);
   $('chapters').hidden = !s || !notes.list(s).length;
   $('open-muse').hidden = (s ? agentOf(s) : chosen()) !== agents.muse;
   $('title-menu').hidden = $('share').disabled = !s || s.empty;
@@ -1670,6 +1698,7 @@ async function branchOff(s) {
   if (folders.length) await setFolders(next, folders, []);
   current = null;
   await remove(s).catch(() => {});
+  unsent.move(draftKey(s), draftKey(next));
   show(next);
   return next;
 }
@@ -1688,6 +1717,15 @@ async function whenReady(s, message) {
 
 function showMovement() { document.body.classList.toggle('still', !store.get('movement', true)); }
 
+/** Sends a text without the message box, so that what is being typed stays. */
+function sendText(s, text) {
+  return guard(async () => {
+    const message = { text, images: [], files: [], blocks: [{ type: 'text', text }] };
+    if (!await whenReady(s, message)) return;
+    deliver(s, message);
+    refresh();
+  });
+}
 let eager = false;
 async function submit(queue = false) {
   let s = current;
@@ -2036,14 +2074,14 @@ async function deliver(s, message) {
   if (!message.auto) { s.cuts = 0; s.comebacks = 0; wake.forget(s); }
   if (message.auto) s.autoTurns++;
   else { goOn(s); s.hops = message.hops ?? 0; }
-  if (s.empty) { s.empty = false; unused.remove(s.id); s.title ||= (message.text || 'Attachment').slice(0, 80); trail.list.splice(++trail.at, Infinity, s.id); }
+  if (s.empty) { const typed = draftKey(s); s.empty = false; if (s === current) unsent.move(typed, draftKey(s)); unused.remove(s.id); s.title ||= (message.text || 'Attachment').slice(0, 80); trail.list.splice(++trail.at, Infinity, s.id); }
   s.updatedAt = new Date().toISOString();
   s.outside = false;
   if (marked('archived', s)) setMark('archived', s, false);
   s.past ??= past();
   s.usedAt = s.seenAt = Date.now();
   s.asleep = false;
-  for (const block of message.blocks) if (block.type === 'text' || block.type === 'image') s.past.add({ sessionUpdate: 'user_message_chunk', content: block, _meta: { mark: message.mark ??= crypto.randomUUID() } });
+  for (const block of message.blocks) if (block.type === 'text' || block.type === 'image') s.past.add({ sessionUpdate: 'user_message_chunk', content: block, at: message.at ??= Date.now(), _meta: { mark: message.mark ??= crypto.randomUUID() } });
   if (message.auto) talk.note(s, describe(message.text)); else talk.user(s, message);
   talk.begin(s);
   { const box = scrollerOf(s); if (box) box.scrollTop = box.scrollHeight; }
@@ -2470,14 +2508,17 @@ function receive(s, u, about) {
   if (KINDS.has(u.sessionUpdate)) {
     stir(s, u);
     s.past ??= past();
+    // What arrives now is said now; what is repeated from earlier gets its time later.
+    if (!s.filling) u.at ??= Date.now();
     s.past.add(u);
     // History is recorded first; only its last turns are drawn, once everything has arrived.
     if (s.filling) return note(s, u);
   }
   switch (u.sessionUpdate) {
     // Devin only sends user messages when an old session loads, not for new ones.
-    case 'user_message_chunk': return talk.stream(s, 'user', u.content, u._meta?.['cognition.ai/clientMessageId']);
-    case 'agent_message_chunk': return talk.stream(s, 'agent', u.content);
+    case 'user_message_chunk': return talk.stream(s, 'user', u.content, u._meta?.['cognition.ai/clientMessageId'], u.at);
+    case 'agent_message_chunk': return talk.stream(s, 'agent', u.content, null, u.at);
+    case 'choices': return talk.choices(s, u.options ?? []);
     case 'agent_thought_chunk': return talk.stream(s, 'thought', u.content);
     case 'tool_call':
     case 'tool_call_update':
@@ -2696,7 +2737,7 @@ const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: () => openSettings() }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
-  { label: 'WhatsApp', icon: 'bubble', run: () => guard(() => talks.open()) }, { label: 'Call assistant', icon: 'headset', run: openAssist }, { label: 'Usage', icon: 'chart', run: () => openUsage() }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
+  { label: 'WhatsApp', icon: 'bubble', run: () => guard(() => talks.open()) }, { label: 'Task manager', icon: 'pulse', run: () => manager.open() }, { label: 'Call assistant', icon: 'headset', run: openAssist }, { label: 'Usage', icon: 'chart', run: () => openUsage() }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
   { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
 
 $('new').onclick = () => startIn(folder());
@@ -2753,7 +2794,7 @@ $('attach').onclick = () => menu($('attach'), [
   { label: 'Write down a call', icon: 'mic', detail: 'Google Meet, Zoom, or anything this computer plays', run: () => { dock.open('call'); if (!callPage.on()) callPage.start(); } }]);
 $('calling').onclick = () => dock.open('call');
 $('composer').onsubmit = (e) => { e.preventDefault(); if (stops()) stop(current); else submit(); };
-for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => appWindow[b.dataset.window]();
+for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => { unsent.flush(); appWindow[b.dataset.window](); };
 
 /** The next or previous session in the order the sidebar shows. */
 function step(by) {
@@ -2775,6 +2816,7 @@ function effortMenu() {
 const keysOf = shortcuts([
   { group: 'Sessions', keys: ['Ctrl+N'], label: 'New session', run: () => startIn(folder()) },
   { group: 'Sessions', keys: ['Ctrl+K'], label: 'Search sessions', run: search },
+  { group: 'Sessions', keys: ['Ctrl+F'], label: 'Find in this session', when: () => !onPage() && Boolean(current) && !current.empty, run: () => finding.open() },
   { group: 'Sessions', keys: ['Ctrl+Tab', 'Ctrl+Shift+]'], label: 'Next session', anywhere: true, repeats: true, run: () => step(1) },
   { group: 'Sessions', keys: ['Ctrl+Shift+Tab', 'Ctrl+Shift+['], label: 'Previous session', anywhere: true, repeats: true, run: () => step(-1) },
   { group: 'Sessions', keys: ['Ctrl+B'], label: 'Show or hide the sidebar', run: () => toggleSidebar() },
@@ -2828,7 +2870,7 @@ added = await invoke('list_claude_accounts').catch(() => []);
 if (!added.includes(store.get('claude-account', null))) store.set('claude-account', null);
 await invoke('use_claude_account', { account: store.get('claude-account', null), session: null }).catch(() => {});
 if (store.get('hide-from-sharing', false)) invoke('hide_from_sharing', { on: true }).catch(() => {});
-if (folder()) { starting = chosen(); show(null, 'Starting a session…'); input.focus(); }
+if (folder()) { starting = chosen(); unsent.use(`new:${folder()}`); show(null, 'Starting a session…'); input.focus(); }
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
 await tellPreview();
 await invoke('team_for_agents', { on: teamwork() });

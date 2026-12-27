@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 globalThis.window = { __TAURI__: { core: {} } };
 globalThis.localStorage = { getItem: () => null };
-const { ago, bars, fromTools, turnStore } = await import('../ui/turns.js');
+const { stamp, bars, fromTools, turnStore } = await import('../ui/turns.js');
 
 test('files changed through tools, for folders without git', () => {
   const edit = (path, oldText, newText, status = 'completed') => ({ status, content: [{ type: 'diff', path, oldText, newText }] });
@@ -15,7 +15,16 @@ test('small changes stay visible next to large ones', () => {
   assert.deepEqual([bars({ added: 500, removed: 1 }, 500), bars({ added: 0, removed: 0 }, 5), bars({ added: null, removed: null }, 5)], [[28, 3], [0, 0], [0, 0]]);
 });
 
-test('time since', () => assert.deepEqual([10_000, 60_000, 4 * 60_000, 3_600_000, 50 * 3_600_000].map((x) => ago(0, x)), ['just now', '1 minute ago', '4 minutes ago', '1 hour ago', '2 days ago']));
+test('the time of a message says as much as is needed', () => {
+  const now = new Date(2026, 11, 28, 9, 0).getTime(), at = (...x) => stamp(new Date(...x).getTime(), now);
+  assert.equal(at(2026, 11, 28, 0, 5), '00:05');
+  assert.equal(at(2026, 11, 27, 23, 59), 'Yesterday, 23:59');
+  assert.equal(at(2026, 11, 25, 14, 5), 'Friday, 14:05');
+  assert.match(at(2026, 11, 20, 14, 5), /Sun,? 20 Dec, 14:05/);
+  assert.match(at(2026, 10, 30, 8, 0), /Mon,? 30 Nov, 08:00/);
+  assert.equal(at(2025, 11, 27, 8, 0), '27 Dec 2025, 08:00');
+  assert.equal(stamp(new Date(2027, 0, 1, 7, 0).getTime(), new Date(2027, 0, 1, 8, 0).getTime()), '07:00');
+});
 
 test('a later turn with the same number replaces what was undone', () => {
   let data = {};

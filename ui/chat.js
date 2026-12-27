@@ -2,6 +2,7 @@
 import { chart, chartOf, drawing, drawingOf } from './chart.js';
 import { el, markdown, markdownInto, diffView } from './render.js';
 import { addressOf, picturesOf, thumbnails, view } from './viewer.js';
+import { timed } from './turns.js';
 import { icon } from './icons.js';
 import { langOf, tokens, paint, MAX } from './highlight.js';
 import { menu, clipboard } from './ui.js';
@@ -17,7 +18,7 @@ const DONE = new Set(['completed', 'failed', 'stopped']);
 const plain = (text) => text.replace(/\s+/g, ' ').trim();
 
 /** `scroller(s)`: the scrolling element where this session is visible, or `null`. `expanded()`: steps start unfolded. */
-export function chat({ openSession = () => {}, scroller, expanded = () => false, watched, answered, fork, revert, restore, readImage = async () => { throw 'none'; }, files = null }) {
+export function chat({ pick, openSession = () => {}, scroller, expanded = () => false, watched, answered, fork, revert, restore, readImage = async () => { throw 'none'; }, files = null }) {
   const thumbs = thumbnails(readImage);
   function reset(s) {
     s.log ??= el('div', { className: 'log' });
@@ -152,8 +153,23 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     }
   }
 
-  function user(s, { text = '', images = [], files = [], id = null }) {
+  /** Options to choose from. The answer is an ordinary message, after which they only show what was picked. */
+  function choices(s, options) {
     split(s);
+    const row = el('div', { className: 'choices', role: 'group', ariaLabel: 'Choose an answer' }, ...options.map((text) => el('button', { type: 'button', textContent: text, onclick: () => pick(s, text) })));
+    s.group = null;
+    add(s, row);
+  }
+  function picked(s, text) {
+    const row = [...s.log.querySelectorAll(':scope > .choices')].at(-1);
+    if (!row || row.querySelector('[aria-pressed]')) return;
+    row.classList.add('over');
+    for (const b of row.children) { b.disabled = true; if (b.textContent.trim() === text.trim()) b.ariaPressed = 'true'; }
+  }
+
+  function user(s, { text = '', images = [], files = [], id = null, at = null }) {
+    split(s);
+    picked(s, text);
     // A follow-up message is still part of the same turn.
     if (!s.status) s.plan = null;
     s.marker?.remove();
@@ -170,7 +186,7 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     const steps = el('span', { className: 'step-actions', hidden: true }, act('fork', 'Fork: continue from here in a new session', () => fork(s, bubble.dataset.step)), act('revert', 'Revert: undo this message and everything after it', () => revert(s, bubble.dataset.step, s.said.get(bubble) ?? '')));
     s.said.set(bubble, text);
     if (id) bubble.dataset.step = id;
-    add(s, el('div', { className: 'message' }, bubble, el('div', { className: 'actions' }, copy, steps)));
+    add(s, el('div', { className: 'message' }, bubble, el('div', { className: 'actions' }, timed(el('time'), at), copy, steps)));
     mark(s);
     s.block = { kind: 'user', id, text, body, queued: false };
     body.replaceChildren(...markdown(relayed(body, text)));
@@ -178,9 +194,9 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
   }
 
   /** `id` tells two consecutive user messages apart while history loads. */
-  function stream(s, kind, content, id = null) {
+  function stream(s, kind, content, id = null, at = null) {
     if (kind === 'user' && content?.text && isAuto(content.text)) return note(s, describe(content.text));
-    if (kind === 'user' && (s.block?.kind !== 'user' || s.block.id !== id)) user(s, { id });
+    if (kind === 'user' && (s.block?.kind !== 'user' || s.block.id !== id)) user(s, { id, at });
     if (kind === 'user' && content?.type !== 'text') {
       if (content?.type === 'image' && content.data) edit(s, () => s.block.body.parentNode.append(picture(content)));
       return;
@@ -214,7 +230,8 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     }
     const block = s.block;
     block.text += text;
-    if (kind === 'user') s.said.set(block.body.parentNode, block.text);
+    if (kind === 'user') { s.said.set(block.body.parentNode, block.text); picked(s, block.text); }
+    if (kind === 'agent' && at) block.body.dataset.at = at;
     if (kind === 'agent') s.lastText = block.text;
     doing(s, kind === 'agent' ? 'Responding' : 'Thinking');
     if (block.queued) return;
@@ -397,5 +414,6 @@ export function chat({ openSession = () => {}, scroller, expanded = () => false,
     s.block = null;
   }
 
-  return { reset, add, after, suggest, suggestion, secrets, note, offer, file, visual, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
+  return {
+    choices, reset, add, after, suggest, suggestion, secrets, note, offer, file, visual, switched, user, mark, stream, tool, plan, ask, question, doing, begin, finish };
 }

@@ -551,6 +551,22 @@ impl<'a> Work<'a> {
 
     /// Fetches the files of a message, so that they are seen here.
     async fn receive(&mut self, line: &Line, message: &Value) {
+        // The user picks one with a button, which sends it as the next message.
+        for choice in message["choices"].as_array().into_iter().flatten().filter(|choice| choice["selected"].is_null()) {
+            if self.told.insert(format!("choice {} {}", choice["id"], message["seq"])) {
+                self.both(&json!({ "sessionUpdate": "choices", "options": choice["options"] }));
+            }
+        }
+        let card = &message["card"];
+        if let Some(title) = card["title"].as_str() {
+            let title = title.replace(['[', ']', '\n'], " ");
+            let about = card["subtitle"].as_str().map(|about| format!(" – {}", about.replace('\n', " "))).unwrap_or_default();
+            let text = match card["url"].as_str().filter(|url| url.starts_with("https://") && !url.contains([' ', ')', '<'])) {
+                Some(url) => format!("[{}]({url}){about}", title.trim()),
+                None => format!("{}{about}", title.trim()),
+            };
+            self.remark(&format!("card {} {title}", card["id"]), &text);
+        }
         for file in message["files"].as_array().into_iter().flatten() {
             let size = file["byte_len"].as_u64();
             // A message and its widget can both name the same file.

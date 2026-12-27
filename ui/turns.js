@@ -24,9 +24,22 @@ export function bars({ added, removed }, most) {
   return [width(added), width(removed)];
 }
 
-export function ago(at, now) {
-  const m = Math.floor((now - at) / 60_000), h = Math.floor(m / 60), d = Math.floor(h / 24), text = (n, one) => `${n} ${one}${n === 1 ? '' : 's'} ago`;
-  return m < 1 ? 'just now' : h < 1 ? text(m, 'minute') : d < 1 ? text(h, 'hour') : text(d, 'day');
+/** The time of a message: with the day when it was not today, with the date after a week or in another month, and with the year when that is another one. */
+export function stamp(at, now) {
+  const a = new Date(at), b = new Date(now), clock = `${String(a.getHours()).padStart(2, '0')}:${String(a.getMinutes()).padStart(2, '0')}`, part = (options) => a.toLocaleDateString('en-GB', options);
+  const midnight = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), days = Math.round((midnight(b) - midnight(a)) / 86_400_000);
+  if (days === 0) return clock;
+  if (a.getFullYear() !== b.getFullYear()) return `${part({ day: 'numeric', month: 'short', year: 'numeric' })}, ${clock}`;
+  if (a.getMonth() !== b.getMonth() || days > 6 || days < 0) return `${part({ weekday: 'short', day: 'numeric', month: 'short' })}, ${clock}`;
+  return `${days === 1 ? 'Yesterday' : part({ weekday: 'long' })}, ${clock}`;
+}
+/** Shows it in `node`, and keeps it right when the day changes. */
+export function timed(node, at) {
+  if (!at) return node;
+  node.dataset.at = at;
+  node.textContent = stamp(at, Date.now());
+  node.title = new Date(at).toLocaleString('en-GB', { dateStyle: 'full', timeStyle: 'short' });
+  return node;
 }
 
 /** Records of turns per conversation, so the cards are there again when a session reopens. `n` is the number of the user's message. */
@@ -79,8 +92,7 @@ export function turnView({ openFile, openChanges, swap, fork, speak, pins, aside
   /** The buttons below the last answer of a turn. */
   function foot(s, answer, at, step) {
     const act = (name, title, run) => { const b = el('button', { type: 'button', className: 'tool-button', title, ariaLabel: title }, icon(name)); b.onclick = () => run(b); return b; };
-    const time = el('small', at ? { textContent: ago(at, Date.now()), title: new Date(at).toLocaleString() } : {});
-    if (at) time.dataset.at = at;
+    const time = timed(el('small'), Number(answer.dataset.at) || at);
     return el('div', { className: 'foot' },
       act('copy', 'Copy this answer', (b) => clipboard().writeText(answer.raw?.text ?? answer.innerText).then(() => { b.replaceChildren(icon('check')); setTimeout(() => b.replaceChildren(icon('copy')), 1200); })),
       ...(s.link ? [] : [act('fork', 'Fork: continue from here in a new session', () => fork(s, step()))]),
@@ -89,7 +101,7 @@ export function turnView({ openFile, openChanges, swap, fork, speak, pins, aside
       act('chat', 'Ask about this in the side chat', () => aside(s, answer)), time);
   }
 
-  setInterval(() => { for (const x of document.querySelectorAll('.foot [data-at]')) x.textContent = ago(Number(x.dataset.at), Date.now()); }, 30_000);
+  setInterval(() => { for (const x of document.querySelectorAll('.foot small[data-at], .actions time[data-at]')) x.textContent = stamp(Number(x.dataset.at), Date.now()); }, 30_000);
   return { card, foot };
 }
 

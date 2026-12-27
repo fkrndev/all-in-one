@@ -32,8 +32,6 @@
     <div id="utility">
       <button id="open-settings" class="tool-button" data-icon="gear" title="Settings" aria-label="Settings"></button>
       <button id="open-usage" class="tool-button" data-icon="chart" title="Usage" aria-label="Usage"></button>
-      <button id="open-whatsapp" class="tool-button" data-icon="whatsapp" title="WhatsApp" aria-label="WhatsApp"></button>
-      <button id="open-assist" class="tool-button" data-icon="headset" title="Call assistant" aria-label="Call assistant"></button>
       <button id="leave" data-icon="left" hidden>Back</button>
     </div>
   </aside>
@@ -41,6 +39,7 @@
     <header class="bar" data-tauri-drag-region>
       <button id="show-sidebar" class="tool-button" data-icon="sidebar" title="Toggle sidebar (Ctrl+B)"></button>
       <h1 id="title">All in One Code</h1>
+      <button id="find" class="tool-button" data-icon="search" title="Find in this session (Ctrl+F)" hidden></button>
       <button id="chapters" class="tool-button" data-icon="pin" title="Chapters" hidden></button>
       <button id="title-menu" class="tool-button" data-icon="more" title="Session options" hidden></button>
       <span class="space" data-tauri-drag-region></span>
@@ -61,6 +60,7 @@
     <div id="middle">
       <div id="center">
         <div id="banner" role="alert" hidden></div>
+        <div id="find-bar" role="search" hidden></div>
         <div id="scroll"></div>
         <button id="close-page" class="tool-button" type="button" data-icon="close" title="Close (Esc)" aria-label="Close this page" hidden></button>
         <button id="down" type="button" data-icon="arrow-down" title="Go to the latest message" hidden></button>
@@ -97,7 +97,11 @@
       <section id="beside" aria-label="Second session" hidden></section>
       <section id="environment" aria-label="Environment"></section>
       <section id="side" aria-label="Side panel" hidden></section>
-      <section id="rail" aria-label="Apps" hidden><button id="rail-whatsapp" class="tool-button" data-icon="whatsapp" type="button"></button></section>
+      <section id="rail" aria-label="Apps">
+        <button id="rail-whatsapp" class="tool-button" data-icon="whatsapp" type="button" hidden></button>
+        <button id="open-machine" class="tool-button" data-icon="pulse" type="button" aria-label="Task manager"></button>
+        <button id="open-assist" class="tool-button" data-icon="headset" type="button" title="Call assistant" aria-label="Call assistant"></button>
+      </section>
     </div>
     <div id="terminal" role="region" aria-label="Terminal" hidden></div>
   </main>

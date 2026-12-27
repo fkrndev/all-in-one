@@ -30,6 +30,7 @@ async function answer(whole) {
   // One of this chat, and one of another.
   if (text.includes('APPROVE')) tell('approvals', { pending: [{ id: 'a1', session_id: chat, action: 'Send an email', title: 'Allow?' }, { id: 'a2', session_id: 'other', action: 'Post a story', title: 'Allow?' }] });
   if (text.includes('EDIT')) return say(`I change it.\n\n${block({ tool: 'read', path: 'src/app.js' })}\n${block({ tool: 'edit', path: 'src/app.js', old: 'let b = 2;', new: 'let b = 7;' })}`);
+  if (text.includes('OPTIONS')) return message('assistant', 'Which color? [[hatch_widget:w1]]', true, seq, { choices: [{ id: 'w1', options: ['Red wine', 'Blue sea'], selected: null }] });
   if (text.includes('SHELL')) return say(block({ tool: 'run', command: 'echo from-shell; exit 3' }));
   if (text.includes('OUTSIDE')) return say(block({ tool: 'read', path: '../secret.txt' }));
   if (text.includes('LOOK')) { message('assistant', 'Let me look.', true, seq, { commentary: true }); await sleep(5000); store.seq++; keep(); return message('assistant', 'Here it is: zebra', true, seq + 1); }
