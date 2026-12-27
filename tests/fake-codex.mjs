@@ -55,6 +55,7 @@ const methods = {
   'thread/revert': (p) => { const t = store[p.threadId]; if (!t.turns.includes(p.beforeTurnId)) throw new Error('unknown turn'); t.turns = t.turns.slice(0, t.turns.indexOf(p.beforeTurnId)); keep(); return {}; },
   'thread/delete': (p) => { delete store[p.threadId]; keep(); return {}; }, 'thread/name/set': () => ({}), 'thread/unsubscribe': () => ({}),
   'turn/start': (p) => { const turn = { id: randomUUID() }; store[p.threadId].told = `${store[p.threadId].told ?? ''}\n${words(p.input)}`; keep(); turns.set(p.threadId, turn); setTimeout(() => run(p.threadId, turn, words(p.input), p), 20); return { turn: { id: turn.id } }; },
+  'thread/inject_items': (p) => { store[p.threadId].told = `${store[p.threadId].told ?? ''}\n${p.items.map((x) => `${x.role}: ${x.content[0].text}`).join('\n')}`; keep(); return {}; },
   'turn/steer': (p) => { const turn = turns.get(p.threadId); if (turn?.id !== p.expectedTurnId) throw new Error('no active turn'); turn.extra = words(p.input); return { turnId: turn.id }; },
   'turn/interrupt': (p) => { const turn = turns.get(p.threadId); if (turn) turn.stopped = true; return {}; },
 };

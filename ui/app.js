@@ -57,6 +57,7 @@ import { backdrop } from './backdrop.js';
 import { callView } from './call.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
 import { providers } from './providers.js';
+import { measured, roomOf } from './room.js';
 import { assistant } from './assist.js';
 import { floating } from './windows.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
@@ -573,11 +574,14 @@ async function create(cwd, agent) {
 /** The agent a new session is being prepared with, or `null`. */
 let starting = null;
 /** A new session in `cwd`; an empty one already open in that folder is used again. */
+/** Counts new sessions: when another agent is chosen while one is still being made, only the last choice counts. */
+let starts = 0;
 function startIn(cwd, agent = chosen()) {
   if (!cwd) return pickFolder();
   if (current?.empty && (current.cwd === cwd || (cwd === loose && current.home === loose)) && agentOf(current) === agent) { if (!scroll.contains(current.log)) show(current); return input.focus(); }
   // The message box can already be typed in while the session is being prepared.
   starting = agent;
+  const mine = ++starts;
   return guard(async () => {
     await leave();
     store.set('folder', cwd);
@@ -585,10 +589,10 @@ function startIn(cwd, agent = chosen()) {
     side.reveal(cwd);
     show(null, 'Starting a session…');
     let s;
-    try { s = await create(cwd === loose ? await invoke('loose_folder') : cwd, agent); } finally { starting = null; refresh(); }
-    // The user may have opened another session while this one was being made.
+    try { s = await create(cwd === loose ? await invoke('loose_folder') : cwd, agent); } finally { if (mine === starts) starting = null; refresh(); }
+    // The user may have opened another session, or asked for another one, while this one was being made.
     if (agent === agents.devin) visit(cwd);
-    if (current) await remove(s); else { show(s); if (eager) { eager = false; submit(); } }
+    if (current || mine !== starts) await remove(s); else { show(s); if (eager) { eager = false; submit(); } }
   }, () => startIn(cwd, agent));
 }
 
@@ -1973,6 +1977,8 @@ function limitOver(s) {
   const full = (limitsFor(s) ?? []).filter((x) => x.percent >= 100 && x.resets).map((x) => x.resets), at = Math.max(s.limitedUntil ?? 0, ...full);
   return at > Date.now() && at < Date.now() + 8 * 86_400_000 ? at : null;
 }
+/** Whose room it is: see room.js. */
+const place = (s) => ({ agent: agentOf(s).id, model: s.options.find((o) => o.id === 'model')?.currentValue ?? '', id: s.id });
 async function deliver(s, message) {
   s.running++;
   if (!message.auto) { s.cuts = 0; s.comebacks = 0; wake.forget(s); }
@@ -2001,7 +2007,7 @@ async function deliver(s, message) {
     // Two calls to the app at the same moment can arrive in either order.
     else { await s.opening; if (Date.now() - s.openedAt < 150) await new Promise((r) => setTimeout(r, 150)); }
     // Devin merges a message sent while it works into the running turn.
-    const answer = invoke('prompt', { session: s.id, blocks: message.blocks, side: false, link: s.link?.id ?? null });
+    const answer = invoke('prompt', { session: s.id, blocks: message.blocks, side: false, link: s.link?.id ?? null, room: s.link?.pending ? roomOf(store.get('rooms', {}), place(s)) : null });
     // A moment later the agent has it.
     setTimeout(() => { s.unsent = null; keepTurns(); }, 300);
     // Stopped while the project was being recorded: the message still reaches the agent, which then stops.
@@ -2040,6 +2046,7 @@ async function deliver(s, message) {
   const next = !failed && reason !== 'cancelled' ? pull(s) : null;
   if (next) { deliver(s, next); return { reason, failed }; }
   s.usedAt = Date.now();
+  if (s.usage?.used && !s.shrunk) store.set('rooms', measured(store.get('rooms', {}), { ...place(s), used: s.usage.used, size: s.usage.size }));
   if (s.usage?.used && !s.shrunk) store.set('sizes', sized(store.get('sizes', {}), markOf(s), { used: s.usage.used, at: s.usedAt }));
   s.shrunk = false;
   setTimeout(() => trim(s), 600);
@@ -2499,7 +2506,7 @@ function claudeNotice(s, name, params) {
   if (name === 'rate_limit' && params.status === 'rejected' && params.resetsAt) s.limitedUntil = params.resetsAt * 1000;
   if (name === 'rate_limit') { setLimits(s, freshen(limitsFor(s), params)); const text = limitText(params); if (text && s.limit !== text) talk.note(s, text, 'error'); s.limit = text; }
   if (name === 'ask_canceled') s.asks.get(params.id)?.(null);
-  if (name === 'compacted') { const { [markOf(s)]: _, ...rest } = store.get('sizes', {}); store.set('sizes', rest); s.usage = null; s.shrunk = true; }
+  if (name === 'compacted') { const { [markOf(s)]: _, ...rest } = store.get('sizes', {}); store.set('sizes', rest); store.set('rooms', measured(store.get('rooms', {}), { ...place(s), used: 0, size: 0 })); s.usage = null; s.shrunk = true; }
   if (name === 'compacted') talk.note(s, 'The conversation was summarized to free up context.');
   if (name === 'retry') talk.doing(s, `Trying again (${params.attempt} of ${params.max})`);
   if (name === 'agent_task') { const a = s.agents.get(params.agent); if (a) Object.assign(a, { taskId: params.task, background: true }); }

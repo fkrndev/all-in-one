@@ -640,18 +640,22 @@ async fn devin_extra(app: AppHandle, devin: State<'_, Devin>, session: String, n
 
 /// Finishes when Devin's turn does. `side` means a side chat that does not enter the main conversation.
 #[tauri::command]
-async fn prompt(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, combined: State<'_, Combined>, session: String, blocks: Vec<Value>, side: bool, link: Option<String>) -> Answer {
+#[allow(clippy::too_many_arguments)]
+async fn prompt(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, combined: State<'_, Combined>, session: String, blocks: Vec<Value>, side: bool, link: Option<String>, room: Option<Value>) -> Answer {
     let note = match &link {
-        Some(link) => combined.note(&app, link)?,
+        Some(link) => combined.note(&app, link, &room.unwrap_or_default(), blocks.iter().map(|block| block.to_string().len().min(40_000)).sum())?,
         None => None,
     };
     let mut blocks = blocks;
-    if let Some((_, text)) = &note {
-        blocks.insert(0, json!({ "type": "text", "text": format!("{text}\n\n") }));
+    if let Some(note) = &note {
+        blocks.insert(0, json!({ "type": "text", "text": format!("{}\n\n", note.text) }));
     }
-    let answer = ask(&app, &devin, &claude, &session, blocks, side).await;
-    if let (Some(link), Some((id, _))) = (&link, &note) {
-        combined.delivered(&app, link, id, answer.is_ok())?;
+    let answer = match (&note, codex_own(&session)) {
+        (Some(note), Some(id)) => app.state::<Codex>().prompt(&app, id, &blocks, Some(note)).await,
+        _ => ask(&app, &devin, &claude, &session, blocks, side).await,
+    };
+    if let (Some(link), Some(note)) = (&link, &note) {
+        combined.delivered(&app, link, &note.id, answer.is_ok())?;
     }
     answer
 }
@@ -661,7 +665,7 @@ async fn ask(app: &AppHandle, devin: &Devin, claude: &Sessions, session: &str, b
         return claude.prompt(app, id, &blocks).await;
     }
     if let Some(id) = codex_own(session) {
-        return app.state::<Codex>().prompt(app, id, &blocks).await;
+        return app.state::<Codex>().prompt(app, id, &blocks, None).await;
     }
     if let Some(id) = muse_own(session) {
         return app.state::<Muse>().prompt(app, id, &blocks).await;

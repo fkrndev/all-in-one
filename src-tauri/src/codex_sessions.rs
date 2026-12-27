@@ -392,7 +392,8 @@ impl Codex {
         let _ = app.emit("notice", json!({ "name": "revert/stepsUpdated", "params": { "sessionId": named(id), "steps": steps } }));
     }
 
-    pub async fn prompt(&self, app: &AppHandle, id: &str, blocks: &[Value]) -> Answer {
+    /// `note`: the first block is a handover note, which Codex rather gets as earlier messages.
+    pub async fn prompt(&self, app: &AppHandle, id: &str, blocks: &[Value], note: Option<&crate::combined::Due>) -> Answer {
         let sending = self.sending.lock().await;
         let server = self.ensure(app, id).await?;
         let store = self.store(app)?;
@@ -422,6 +423,18 @@ impl Codex {
             patience -= 1;
             tokio::time::sleep(Duration::from_millis(50)).await;
         };
+        let mut blocks = blocks;
+        if let Some(note) = note.filter(|note| turn.is_none() && !note.messages.is_empty()) {
+            // After a failure the message is sent again, but not what already is in its history.
+            let mut knows = about["told"] == note.id.as_str();
+            if !knows && server.call("thread/inject_items", json!({ "threadId": thread, "items": note.messages })).await.is_ok() {
+                self.change(app, id, |about| about["told"] = note.id.clone().into())?;
+                knows = true;
+            }
+            if knows {
+                blocks = &blocks[1..];
+            }
+        }
         let input = input(blocks);
         if blocks.len() == 1 && blocks[0]["text"] == "/compact" && turn.is_none() {
             if let Err(e) = server.call("thread/compact/start", json!({ "threadId": thread })).await {

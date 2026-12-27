@@ -10,6 +10,7 @@ const pick = async (agent) => { await click('#agent'); await h.item(agent); awai
 
 await h.run(async () => {
   await js(`['panel', 'saved', 'agent', 'only'].forEach((k) => localStorage.removeItem(k)); location.reload()`); await sleep(1000);
+  await js(`localStorage.setItem('agent', '"devin"'); location.reload()`); await until('while the first session is being made', `${id('agent')}.onclick && /Starting/.test(document.querySelector('#scroll')?.innerText ?? '')`); await js(`${id('agent')}.click()`); await h.item('Claude'); await until('the last choice counts', `!${id('input')}.disabled && ${id('agent-name')}.textContent === 'Claude' && !!document.querySelector('#options .model')`); await sleep(1500); ok('and stays', await js(`${id('agent-name')}.textContent === 'Claude'`)); await js(`localStorage.removeItem('agent'); location.reload()`); await sleep(1000);
   await until('starts with Devin', `!${id('input')}.disabled && ${id('agent-name')}.textContent === 'Devin'`);
   await pick('Claude'); await until('Claude\'s default choices', `${opts} === 'Default (recommended) Default' && document.querySelector('#mode button').textContent === 'Ask'`);
   await h.settings('Providers', 'Claude'); await until('Claude\'s account', `/Pro/.test(document.querySelector('.provider .account p')?.textContent)`); await click('#leave'); ok('the title names Claude', await js(`getComputedStyle(document.body).getPropertyValue('--agent') === '"Claude"'`)); await shot('claude-added');

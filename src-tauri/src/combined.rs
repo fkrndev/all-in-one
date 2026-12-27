@@ -20,6 +20,14 @@ pub struct Combined {
     sending: Mutex<HashSet<String>>,
 }
 
+/// A handover note about to be sent.
+pub struct Due {
+    pub id: String,
+    pub text: String,
+    /// The same as earlier messages, for Codex.
+    pub messages: Vec<Value>,
+}
+
 /// The agent opened for this session: its own ID, its history and its choices.
 struct Opened {
     session: String,
@@ -41,8 +49,9 @@ impl Combined {
         Ok(self.store.get_or_init(|| store))
     }
 
-    /// The note that has to go with the next message, if it was not sent yet.
-    pub fn note(&self, app: &AppHandle, link: &str) -> Result<Option<(String, String)>, String> {
+    /// The note that has to go with the next message, if it was not sent yet. It is written only now, because the user may have
+    /// chosen another model since the switch; `room` holds its `window` and what is `used` of it.
+    pub fn note(&self, app: &AppHandle, link: &str, room: &Value, message: usize) -> Result<Option<Due>, String> {
         let store = self.store(app)?;
         let mut about = store.about(link)?;
         let active = about["active"].as_str().unwrap_or_default().to_owned();
@@ -50,7 +59,27 @@ impl Combined {
         store.describe(link, about.clone())?;
         let (Some(id), Some(text)) = (about["handoff"]["id"].as_str(), about["handoff"]["text"].as_str()) else { return Ok(None) };
         let first = self.sending.lock().unwrap().insert(id.to_owned());
-        Ok(first.then(|| (id.to_owned(), text.to_owned())))
+        if !first {
+            return Ok(None);
+        }
+        let mut due = Due { id: id.to_owned(), text: text.to_owned(), messages: Vec::new() };
+        let plan = &about["handoff"];
+        // Notes of earlier versions have no plan.
+        if let (Some(start), Some(end)) = (plan["start"].as_u64(), plan["end"].as_u64()) {
+            let all = store.read(link)?;
+            let end = (end as usize).min(all.len());
+            let word = |key: &str| plan[key].as_str().unwrap_or_default();
+            let note = handoff::Note {
+                id, from: word("from"), to: word("to"), cwd: word("cwd"), returning: plan["returning"] == true, unfinished: plan["unfinished"] == true, transcript: word("transcript"),
+                room: handoff::room(word("to"), room["window"].as_u64(), room["used"].as_u64().unwrap_or(0), message),
+            };
+            let news = &all[(start as usize).min(end)..end];
+            due.text = handoff::compose(&note, news);
+            if note.to == "codex" {
+                due.messages = handoff::messages(&note, news);
+            }
+        }
+        Ok(Some(due))
     }
 
     /// When it fails, the next message carries the note again.
@@ -184,23 +213,28 @@ pub async fn switch_agent(
 
     let all = store.read(&id)?;
     let returning = state["seen"][&to].as_u64();
-    let news = &all[(returning.unwrap_or(0) as usize).min(all.len())..];
+    let start = (returning.unwrap_or(0) as usize).min(all.len());
+    let news = &all[start..];
     let transcript = Combined::folder(&app)?.join(format!("{id}.md"));
     std::fs::write(&transcript, handoff::transcript(&all)).map_err(|e| format!("Could not save the transcript: {e}"))?;
     let place = crate::place::Place::of(&cwd);
     let reachable = crate::place::hand_over(&place, &transcript).await?;
     let mark = uuid::Uuid::new_v4().simple().to_string()[..8].to_owned();
+    let inside = place.inside(&cwd.to_string_lossy());
     let note = handoff::compose(
         &handoff::Note {
-            id: &mark, from, to: &to, cwd: &place.inside(&cwd.to_string_lossy()), returning: returning.is_some(),
-            unfinished: unfinished.is_some(), transcript: &reachable,
+            id: &mark, from, to: &to, cwd: &inside, returning: returning.is_some(), unfinished: unfinished.is_some(), transcript: &reachable,
+            room: handoff::room(&to, None, 0, 0),
         },
         news,
     );
     handoff::seen(&mut state, from, all.len());
     state["parts"][&to] = target.session.clone().into();
     state["active"] = to.clone().into();
-    state["handoff"] = json!({ "id": mark, "text": note });
+    state["handoff"] = json!({
+        "id": mark, "text": note, "from": from, "to": to, "cwd": inside, "returning": returning.is_some(), "unfinished": unfinished.is_some(),
+        "transcript": reachable, "start": start, "end": all.len(),
+    });
     store.describe(&id, state)?;
     // Only one agent may work, and Claude can start turns by itself as long as its process lives.
     if let Some(id) = own(&session) {
