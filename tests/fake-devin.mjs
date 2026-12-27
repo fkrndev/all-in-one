@@ -99,7 +99,7 @@ async function turn(id, whole) {
   if (text.startsWith('Review the code changes')) { s.seen = text; say('agent_message_chunk', text.includes('CLEAN') ? 'Nothing.\n```json\n[]\n```' : 'Here you go:\n```json\n[{"file":"src/app.js","line":2,"severity":"high","title":"b is off by one","detail":"It should be **3**."},{"file":"app.js","line":30,"severity":"low","title":"Old line is wrong","detail":""}]\n```'); return 'end_turn'; }
   if (text.includes('QUOTA')) throw new Error('Quota exhausted.');
   if (text.includes('SHOWNOTE')) say('agent_message_chunk', `Note: ${note || 'none'}\n\n`);
-  if (text.includes('SERVERS')) say('agent_message_chunk', `Servers: ${s.servers.map((x) => `${x.name} ${x.env.map((e) => e.name).join('+')}`).join() || 'none'}.\n\n`);
+  if (text.includes('SERVERS')) say('agent_message_chunk', `Servers: ${s.servers.map((x) => `${x.name} ${x.url ? 'web' : x.env.map((e) => e.name).join('+')}`).join() || 'none'}.\n\n`);
   if (text.includes('WORK')) {
     plan(0);
     await tool(randomUUID(), { title: 'Edit file', kind: 'edit', content: diff(at('app.js'), 'let a = 1;\nlet b = 2;\n', 'let a = 10;\nlet b = 2;\n') });

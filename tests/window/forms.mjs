@@ -1,6 +1,6 @@
 // Cards that ask the user for something: values for .env that no agent gets to see, and forms with any fields. And the sidebar's width.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { start, connect, disconnect } from './lib.mjs';
+import { start, connect } from './lib.mjs';
 
 for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(file, { force: true });
 const h = await start('test forms'), { until, js, id, key, type, idle, text } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
@@ -10,7 +10,7 @@ await h.run(async () => {
   writeFileSync(`${h.repo}\\.env`, '# mine\nPORT=1\nOLD=stays\n');
   await js(`['panel', 'saved', 'only', 'sidebar'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"devin"'); location.reload()`); await sleep(1000); await until('ready', `!${id('input')}.disabled && !!document.querySelector('#options .model')`);
   await type('forms'); await key('Enter'); await until('answered', `${idle} && ${text}.includes('Echo: forms')`, 15000);
-  const x = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'))).find((y) => y.title === 'forms').servers.find((y) => y.name === 'forms'), agent = connect({ ...x, env: Object.fromEntries(x.env.map((e) => [e.name, e.value])) });
+  const x = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'))).find((y) => y.title === 'forms').servers.find((y) => y.name === 'forms'), agent = connect(x);
 
   let r = await agent('ask_env', { reason: 'To send mail', variables: [{ name: 'MAIL_KEY', description: 'In your account under API keys' }, { name: 'PORT', secret: false }, { name: 'OLD' }] }); ok('the agent is told to wait', !r.bad && /sees a card for MAIL_KEY, PORT, OLD/.test(r.text), r.text); await until('a card in the conversation', `/MAIL_KEY and 2 more[^]*To send mail[^]*Not now[^]*Add/.test(${log})`); await h.shot('card');
   await press('Add', '.env-card'); await until('its form', `/Environment variables[^]*Devin asked for them[^]*MAIL_KEY[^]*In your account[^]*Add .env to .gitignore/.test(${dialog})`); ok('hidden, and says what is set', await js(`(() => { const [a, b, c] = ['MAIL_KEY', 'PORT', 'OLD'].map((n) => document.querySelector('.dialog [aria-label=' + n + ']')); return a.type === 'password' && b.type === 'text' && /Already set/.test(c.placeholder) && !document.querySelector('.dialog').innerText.includes('stays'); })()`)); await h.shot('env-form');
@@ -27,5 +27,5 @@ await h.run(async () => {
   const wide = `document.querySelector('aside').offsetWidth`, was = await js(wide), at = await js(`(() => { const r = ${id('sidebar-grip')}.getBoundingClientRect(); return [r.x + r.width / 2, 300]; })()`), mouse = (type, px, buttons) => h.cdp('Input.dispatchMouseEvent', { type, x: px, y: at[1], button: 'left', buttons, clickCount: 1 });
   await mouse('mouseMoved', at[0], 0); await mouse('mousePressed', at[0], 1); for (let i = 1; i <= 6; i++) { await mouse('mouseMoved', at[0] + i * 25, 1); await sleep(20); } await mouse('mouseReleased', at[0] + 150, 0); await sleep(100); const now = await js(wide); ok('the sidebar gets wider', Math.abs(now - was - 150) <= 3, `${was} ${now}`); await h.shot('sidebar');
   await js(`location.reload()`); await sleep(1000); await until('and stays so', `${wide} === ${now}`); await js(`${id('sidebar-grip')}.dispatchEvent(new MouseEvent('dblclick'))`); ok('a double click puts it back', await js(wide) === was);
-  disconnect(); await js(`['agent', 'sidebar'].forEach((k) => localStorage.removeItem(k))`);
+  await js(`['agent', 'sidebar'].forEach((k) => localStorage.removeItem(k))`);
 });

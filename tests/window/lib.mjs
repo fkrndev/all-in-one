@@ -1,6 +1,7 @@
 import { launch } from './cdp.mjs';
-import { execSync, spawn } from 'node:child_process';
-import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { execSync } from 'node:child_process';
+import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename } from 'node:path';
 export async function start(name) {
   const [exe, dir] = process.argv.slice(2), repo = `${dir}\\${name}`;
   rmSync(repo, { recursive: true, force: true }); mkdirSync(repo + '\\src', { recursive: true });
@@ -42,11 +43,17 @@ export async function start(name) {
   return h;
 }
 
-const children = [];
-/** Uses the app's built-in MCP servers the way agents do. */
-export function connect({ command, args, env: more }) {
-  const p = spawn(command, args, { env: { ...process.env, ...more }, windowsHide: true }); children.push(p); let b = '', n = 0; const wait = new Map();
-  p.stdout.on('data', (d) => { b += d; let i; while ((i = b.indexOf('\n')) >= 0) { const m = JSON.parse(b.slice(0, i)); b = b.slice(i + 1); wait.get(m.id)?.(m.result); } });
-  return (name, a) => new Promise((r) => { wait.set(++n, (x) => r({ bad: x.isError, text: x.content.map((c) => c.text).join('') })); p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: n, method: 'tools/call', params: { name, arguments: a } })}\n`); });
+/** One request to one of the app's built-in MCP servers, the way agents send it. The configuration of Devin has a list of headers, that of Claude an object. */
+export async function ask({ url, headers }, method, params = {}) {
+  const more = Array.isArray(headers) ? Object.fromEntries(headers.map((x) => [x.name, x.value])) : headers;
+  const answer = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...more }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }), text = await answer.text();
+  const m = JSON.parse(answer.headers.get('content-type') === 'text/event-stream' ? text.match(/^data: (.*)$/m)[1] : text);
+  return m.result ?? m.error;
 }
-export const disconnect = () => { for (const p of children) p.stdin.end(); };
+/** Uses the tools of such a server. */
+export const connect = (server) => async (name, args) => { const x = await ask(server, 'tools/call', { name, arguments: args }); return { bad: x.isError, text: x.content.map((c) => c.text).join('') }; };
+/** The newest configuration of Claude in this project that has the server. */
+export function claudeServer(name, repo) {
+  const dir = `${process.env.LOCALAPPDATA}\\local.duet.app\\servers`, project = `?project=${basename(repo).replaceAll(' ', '%20')}`;
+  return readdirSync(dir).map((f) => `${dir}\\${f}`).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs).map((f) => JSON.parse(readFileSync(f, 'utf8')).mcpServers[name]).find((x) => x?.url?.endsWith(project));
+}

@@ -1,6 +1,6 @@
 // The tools only Devin gets: monitoring a file, telling the user, a workflow with helpers, and the language server.
 import { appendFileSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { start, connect, disconnect } from './lib.mjs';
+import { start, connect } from './lib.mjs';
 
 rmSync(process.env.FAKE_DEVIN_STATE, { force: true }); rmSync(process.env.FAKE_LSP_LOG, { force: true });
 const h = await start('test helpers'), { until, js, id, key, type, idle, text } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
@@ -8,7 +8,7 @@ const log = `document.querySelector('#scroll .log').innerText`, dialog = `(docum
 await h.run(async () => {
   await js(`['panel', 'saved', 'only'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"devin"'); location.reload()`); await sleep(1000); await until('ready', `!${id('input')}.disabled && !!document.querySelector('#options .model')`);
   await type('helpers'); await key('Enter'); await until('answered', `${idle} && ${text}.includes('Echo: helpers')`, 15000);
-  const servers = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'))).find((x) => x.title === 'helpers').servers, to = (name) => { const x = servers.find((y) => y.name === name); return connect({ ...x, env: Object.fromEntries(x.env.map((e) => [e.name, e.value])) }); }, wake = to('wake'), code = to('language');
+  const servers = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'))).find((x) => x.title === 'helpers').servers, to = (name) => { const x = servers.find((y) => y.name === name); return connect(x); }, wake = to('wake'), code = to('language');
 
   const file = `${h.repo}\\web.log`; writeFileSync(file, 'error from before\n');
   let r = await wake('monitor', { file: 'web.log', pattern: 'ready|error', note: 'Say the kiwi' }); ok('monitors a file', !r.bad && /web\.log\. Only lines added/.test(r.text), r.text); await until('the user sees it', `/Monitoring web\\.log for ready\\|error[^]*Stop/.test(${log})`);
@@ -34,5 +34,5 @@ await h.run(async () => {
   r = await code('problems', { file: 'src/app.js' }); ok('no problems', /^No problems found/.test(r.text), r.text); appendFileSync(`${h.repo}\\src\\app.js`, 'WRONG();\n'); r = await code('problems', { file: 'src/app.js' }); ok('sees what was just saved', r.text === 'Error on line 3: WRONG is not defined', r.text);
   r = await code('definition', { file: 'src/app.js', line: 1, symbol: 'sum' }); ok('says where a symbol is instead', r.bad && /It is on line 2/.test(r.text), r.text); r = await code('problems', { file: 'note me.txt' }); ok('unknown files', r.bad && /No language server/.test(r.text), r.text); r = await code('problems', { file: '../../x.js' }); ok('nothing outside the project', r.bad, r.text);
   ok('one server for all of it', readFileSync(process.env.FAKE_LSP_LOG, 'utf8') === 'started\n');
-  disconnect(); await js(`localStorage.removeItem('agent')`);
+  await js(`localStorage.removeItem('agent')`);
 });

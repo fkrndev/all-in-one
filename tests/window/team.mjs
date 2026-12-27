@@ -1,6 +1,6 @@
 // Devin and Claude ask each other questions and give each other tasks, through the real MCP server.
 import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { connect, disconnect, start } from './lib.mjs';
+import { claudeServer, connect, start } from './lib.mjs';
 
 for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(file, { force: true });
 const h = await start('test m'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes) => { if (!yes) throw new Error(`FAILED: ${name}`); console.log('OK  ', name); };
@@ -9,7 +9,7 @@ const db = () => JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'));
 await h.run(async () => {
   await js(`['panel', 'saved', 'only', 'teamwork'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"claude"'); localStorage.setItem('team-within', '4000'); location.reload()`); await sleep(1000); await until('Claude\'s session', `${ready} && ${id('agent-name')}.textContent === 'Claude'`);
   await type('start'); await key('Enter'); await until('session running', `${idle} && ${log}.includes('Claude echo: start')`);
-  const dir = `${process.env.LOCALAPPDATA}\\local.duet.app\\servers`, config = readdirSync(dir).map((f) => `${dir}\\${f}`).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs).map((f) => JSON.parse(readFileSync(f, 'utf8')).mcpServers.devin).find((x) => x?.env.AIO_RELAY_FOLDER === h.repo); ok('Claude gets a tool named devin', Boolean(config)); const devin = connect(config);
+  const config = claudeServer('devin', h.repo); ok('Claude gets a tool named devin', Boolean(config)); const devin = connect(config);
 
   let asked = devin('ask', { question: 'hello SERVERS' }); await until('the user is asked once', `/Let Claude work with Devin\\?[^]*own quota/.test(${dialog})`); await js(`document.querySelector('.dialog [type=button]').click()`); let r = await asked; await until('the dialog is closed', `!document.querySelector('.dialog')`); ok('refused: nobody is called', r.bad && /did not allow/.test(r.text));
   asked = devin('ask', { question: 'hello SERVERS' }); await until('asked again', `!!${dialog}`); await js(`document.querySelector('.dialog [type=submit]').click()`); r = await asked;
@@ -28,9 +28,9 @@ await h.run(async () => {
   asked = devin('ask', { question: 'QUOTA' }); r = await asked; ok('an empty quota is passed on', r.bad && /Quota exhausted/.test(r.text)); ok('without a confusing offer', !await js(`/out of quota/.test(${log})`));
 
   await js(`localStorage.setItem('agent', '"devin"')`); await click('#new'); await until('Devin\'s session', `${ready} && ${id('agent-name')}.textContent === 'Devin' && document.querySelectorAll('#scroll .user').length === 0`); await type('start also'); await key('Enter'); await until('running', `${idle} && ${log}.includes('Echo: start also')`);
-  const mine = Object.values(db()).find((s) => s.title === 'start also').servers.find((x) => x.name === 'claude'); const claude = connect({ ...mine, env: Object.fromEntries(mine.env.map((e) => [e.name, e.value])) });
+  const mine = Object.values(db()).find((s) => s.title === 'start also').servers.find((x) => x.name === 'claude'); const claude = connect(mine);
   asked = claude('ask', { question: 'what news STATE' }); await until('the other direction asks too', `/Let Devin work with Claude/.test(${dialog})`); await js(`document.querySelector('.dialog [type=submit]').click()`); r = await asked; ok('Devin gets Claude\'s answer', /^Reply from Claude/.test(r.text) && /helping Devin/.test(r.text) && /"mode":"default"/.test(r.text) && !/"map":"[^"]*devin/.test(r.text));
 
   await js(`location.reload()`); await sleep(1500); await until('opened again: helpers are not in the list', `${ready} && (${h.mine})?.querySelectorAll('li').length === 2`); await sleep(1500); ok('and were deleted', Object.values(db()).length === 1); await js(`localStorage.removeItem('team-within')`);
-  disconnect();
+ 
 });

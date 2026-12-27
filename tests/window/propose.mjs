@@ -1,6 +1,6 @@
 // Devin and Claude propose schedules from a conversation; the user decides.
 import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { connect, disconnect, start } from './lib.mjs';
+import { claudeServer, connect, start } from './lib.mjs';
 
 for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(file, { force: true });
 const h = await start('test u'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
@@ -9,7 +9,7 @@ const submit = () => js(`document.querySelector('.dialog [type=submit]').click()
 await h.run(async () => {
   await js(`['panel', 'saved', 'only', 'schedules'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"claude"'); localStorage.setItem('team-within', '3000'); location.reload()`); await sleep(1000); await until('Claude\'s session', `${ready} && ${id('agent-name')}.textContent === 'Claude'`);
   await type('start'); await key('Enter'); await until('running', `${idle} && /Claude echo: start/.test(document.querySelector('#scroll .log').innerText)`);
-  const dir = `${process.env.LOCALAPPDATA}\\local.duet.app\\servers`, config = readdirSync(dir).map((f) => `${dir}\\${f}`).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs).map((f) => JSON.parse(readFileSync(f, 'utf8')).mcpServers.schedule).find((x) => x?.env.AIO_RELAY_FOLDER === h.repo); ok('Claude gets the scheduling tools', Boolean(config)); const claude = connect(config);
+  const config = claudeServer('schedule', h.repo); ok('Claude gets the scheduling tools', Boolean(config)); const claude = connect(config);
   let r = await claude('list', {}); ok('an empty list, with the current time', new RegExp(`^It is now \\w+ ${day(0)} \\d\\d:\\d\\d[^]*no scheduled tasks`).test(r.text), r.text);
   r = await claude('propose', { name: 'x', message: 'y', repeat: 'once', date: day(-1), time: '09:00' }); ok('a wrong proposal is refused without disturbing the user', r.bad && /already passed/.test(r.text) && !await js(dialog));
 
@@ -26,9 +26,9 @@ await h.run(async () => {
   const free = (await tasks()).at(-1); ok('the task itself does not get Bypass', free.mode === 'default' && Array.isArray(free.history)); r = await claude('propose', { id: free.id, name: 'Without question', message: 'directly only', time: '11:00' }); ok('changes it', (await tasks()).find((t) => t.id === free.id)?.time === '11:00'); r = await claude('remove', { id: free.id }); ok('deletes it', /Deleted/.test(r.text) && (await tasks()).length === before);
 
   await js(`localStorage.setItem('agent', '"devin"')`); await click('#new'); await until('Devin\'s session', `${ready} && ${id('agent-name')}.textContent === 'Devin'`); await type('start also'); await key('Enter'); await until('Devin runs', `${idle} && /Echo: start also/.test(document.querySelector('#scroll .log').innerText)`);
-  const mine = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'))).find((s) => s.title === 'start also').servers.find((x) => x.name === 'schedule'), devin = connect({ ...mine, env: Object.fromEntries(mine.env.map((e) => [e.name, e.value])) });
+  const mine = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'))).find((s) => s.title === 'start also').servers.find((x) => x.name === 'schedule'), devin = connect(mine);
   asked = devin('propose', { name: 'Once only', message: 'check release', repeat: 'once', date: day(1), time: '09:00' }); await until('Devin can too, just once', `/Devin suggests a scheduled task/.test(${dialog}) && document.querySelector('.dialog [aria-label="Date"]').value === '${day(1)}' && document.querySelector('.dialog [aria-label="Agent"]').value === 'devin'`); await submit(); r = await asked; ok('the time is right', /Once on[^]*Next run: tomorrow at 09:00/.test(r.text), r.text);
   r = await devin('list', {}); ok('sees both', /Check error[^]*Every Friday at 07:15, Claude[^]*Once only/.test(r.text), r.text); await click('#scheduled'); await until('shows on the page', `/Once only[^]*Next: tomorrow at 09:00/.test(document.querySelector('.scheduled')?.innerText)`);
   asked = devin('remove', { id: first.id }); await until('deleting asks too', `/Devin suggests deleting this task[^]*Check error/.test(${dialog})`); await submit(); r = await asked; ok('removed', /Deleted/.test(r.text) && (await tasks()).length === 1); ok('an id that does not exist', (await devin('remove', { id: first.id })).bad);
-  await js(`['schedules', 'team-within'].forEach((k) => localStorage.removeItem(k))`); await click('#new'); disconnect();
+  await js(`['schedules', 'team-within'].forEach((k) => localStorage.removeItem(k))`); await click('#new');
 });

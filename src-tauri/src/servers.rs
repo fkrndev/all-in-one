@@ -11,17 +11,23 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
-type Entry = (&'static str, PathBuf, Vec<String>, Vec<(&'static str, String)>);
+type Entry = (&'static str, Way);
+
+/// How an agent reaches a server: at an address of this app with a key, or by starting a program.
+enum Way {
+    Web(String, String),
+    Program(PathBuf, Vec<String>, Vec<(&'static str, String)>),
+}
 
 /// `caller` is the session that asks; `team` the name of the other agent it may ask for help.
 async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static str>) -> Vec<Entry> {
     let place = Place::of(cwd);
-    // These servers are this very program, which only Windows can start. WSL can ask Windows to; another computer cannot.
+    // For another place these servers are this very program, which only Windows can start. WSL can ask Windows to; another computer cannot.
     if matches!(place, Place::Ssh(_)) {
         return Vec::new();
     }
     // The code map reads the project itself, and does not know Linux paths.
-    let mut out: Vec<Entry> = code_map::ready(app).filter(|_| !place.remote()).map(|(program, environment)| (code_map::SERVER, program, Vec::new(), environment)).into_iter().collect();
+    let mut out: Vec<Entry> = code_map::ready(app).filter(|_| !place.remote()).map(|(program, environment)| (code_map::SERVER, Way::Program(program, Vec::new(), environment))).into_iter().collect();
     let page = app.state::<preview::Preview>().usable().then_some(preview::SERVER);
     // Helper sessions cannot call the other agent, do not propose schedules, and do not know about other sessions.
     let agenda = team.map(|_| agenda::SERVER);
@@ -36,21 +42,23 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     let language = wake.filter(|_| !place.remote()).map(|_| lsp::SERVER);
     let mut map = if place.remote() || extra.is_none() { None } else { code_map::prepare(app, cwd).await };
     for kind in page.into_iter().chain(agenda).chain(env).chain(extra).chain(notes).chain(crossing).chain(computer).chain(wake).chain(language).chain(team.filter(|_| app.state::<Team>().on())).chain(team.filter(|_| app.state::<Team>().on() && crate::muse_link::connected(app)).map(|_| "muse")) {
-        if let Some((program, args, mut environment)) = app.state::<Relay>().entry(app, kind, cwd, caller).await {
-            if kind == extras::SERVER {
-                // Those that show their steps by themselves.
-                if wake.is_some() || caller.starts_with("codex:") {
-                    environment.push((extras::FOR, "devin".into()));
-                }
-                if let Some(about) = map.take() {
-                    environment.push((extras::MAP, about));
-                }
-            }
-            out.push((kind, program, args, environment));
-        }
+        let relay = app.state::<Relay>();
+        let about = if kind == extras::SERVER { map.take().unwrap_or_default() } else { String::new() };
+        // Those that show their steps by themselves.
+        let fill = |seat: &mut relay::Seat| {
+            seat.steps = kind == extras::SERVER && (wake.is_some() || caller.starts_with("codex:"));
+            seat.map = about;
+        };
+        let way = if place.remote() {
+            relay.entry(app, kind, cwd, caller, fill).await.map(|(program, args, environment)| Way::Program(program, args, environment))
+        } else {
+            relay.visit(app, kind, cwd, caller, fill).await.map(|(address, key)| Way::Web(address, key))
+        };
+        out.extend(way.map(|way| (kind, way)));
     }
     if place.remote() {
-        for (_, program, _, environment) in &mut out {
+        for (_, way) in &mut out {
+            let Way::Program(program, _, environment) = way else { continue };
             *program = place.inside(&program.to_string_lossy()).into();
             // WSL hands only the variables named here to a Windows program.
             let names = environment.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(":");
@@ -65,7 +73,11 @@ pub async fn for_devin(app: &AppHandle, cwd: &str, caller: &str, helper: bool) -
     entries(app, cwd, caller, (!helper).then_some("claude"))
         .await
         .into_iter()
-        .map(|(name, program, args, environment)| {
+        .map(|(name, way)| {
+            let (program, args, environment) = match way {
+                Way::Web(address, key) => return json!({ "type": "http", "name": name, "url": address, "headers": [{ "name": "Authorization", "value": format!("Bearer {key}") }] }),
+                Way::Program(program, args, environment) => (program, args, environment),
+            };
             let environment: Vec<_> = environment.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect();
             json!({ "name": name, "command": program, "args": args, "env": environment })
         })
@@ -75,10 +87,14 @@ pub async fn for_devin(app: &AppHandle, cwd: &str, caller: &str, helper: bool) -
 /// The `config` of a Codex thread.
 pub async fn for_codex(app: &AppHandle, cwd: &str, caller: &str, helper: bool) -> Value {
     let mut config = serde_json::Map::new();
-    for (name, program, args, environment) in entries(app, cwd, caller, (!helper).then_some("devin")).await {
-        let environment: serde_json::Map<_, _> = environment.into_iter().map(|(name, value)| (name.to_owned(), value.into())).collect();
+    for (name, way) in entries(app, cwd, caller, (!helper).then_some("devin")).await {
+        let mut server = match way {
+            Way::Web(address, key) => json!({ "url": address, "http_headers": { "Authorization": format!("Bearer {key}") } }),
+            Way::Program(program, args, environment) => json!({ "command": program, "args": args, "env": environment.into_iter().map(|(name, value)| (name.to_owned(), value.into())).collect::<serde_json::Map<_, _>>() }),
+        };
         // The app asks the user itself where that is needed.
-        let mut server = json!({ "command": program, "args": args, "env": environment, "default_tools_approval_mode": "approve", "tool_timeout_sec": 3600 });
+        server["default_tools_approval_mode"] = "approve".into();
+        server["tool_timeout_sec"] = 3600.into();
         if name == code_map::SERVER {
             server["enabled_tools"] = json!(code_map::HARMLESS);
         }
@@ -95,11 +111,13 @@ pub async fn for_claude(app: &AppHandle, cwd: &str, caller: &str, helper: bool) 
     }
     let mut allowed = Vec::new();
     let mut servers = serde_json::Map::new();
-    for (name, program, args, environment) in entries {
+    for (name, way) in entries {
         let tools = if name == code_map::SERVER { code_map::HARMLESS.map(str::to_owned).to_vec() } else { relay::names(name) };
         allowed.extend(tools.iter().map(|tool| format!("mcp__{name}__{tool}")));
-        let environment: serde_json::Map<_, _> = environment.into_iter().map(|(name, value)| (name.to_owned(), value.into())).collect();
-        servers.insert(name.to_owned(), json!({ "command": program, "args": args, "env": environment }));
+        servers.insert(name.to_owned(), match way {
+            Way::Web(address, key) => json!({ "type": "http", "url": address, "headers": { "Authorization": format!("Bearer {key}") } }),
+            Way::Program(program, args, environment) => json!({ "command": program, "args": args, "env": environment.into_iter().map(|(name, value)| (name.to_owned(), value.into())).collect::<serde_json::Map<_, _>>() }),
+        });
     }
     // Long pasted texts lie outside the project. The list is split at commas and spaces, so a path with one cannot be named.
     if let Some(path) = crate::loose::pasted(app).map(|path| Place::of(cwd).inside(&path.to_string_lossy()).replace('\\', "/")).filter(|path| !path.contains([',', ' ', '(', ')'])) {

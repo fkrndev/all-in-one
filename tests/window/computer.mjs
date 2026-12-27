@@ -1,7 +1,7 @@
 // Computer use with the real Windows, on a small application of our own that stays outside the screen.
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, readFileSync, rmSync } from 'node:fs';
-import { connect, disconnect, start } from './lib.mjs';
+import { connect, start } from './lib.mjs';
 
 const target = `${process.argv[3]}\\aio-target.exe`; execFileSync(`${process.env.SystemRoot}\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe`, ['/nologo', '/target:winexe', `/out:${target}`, `${import.meta.dirname}\\..\\target.cs`], { stdio: 'pipe' });
 const app = spawn(target, ['one'], { stdio: 'ignore' });
@@ -12,7 +12,7 @@ const session = async (text) => { await click('#new'); await until('new session'
 await h.run(async () => {
   try {
     await js(`['panel', 'saved', 'agent', 'only', 'computer'].forEach((k) => localStorage.removeItem(k)); location.reload()`); await sleep(1000); await until('ready', ready); ok('off unless the user turns it on', !await session('without'));
-    await js(`localStorage.setItem('computer', 'true'); location.reload()`); await sleep(1000); await until('ready', ready); const saved = await session('with'); ok('offered once it is on', saved); const use = connect({ ...saved, env: Object.fromEntries(saved.env.map((e) => [e.name, e.value])) });
+    await js(`localStorage.setItem('computer', 'true'); location.reload()`); await sleep(1000); await until('ready', ready); const saved = await session('with'); ok('offered once it is on', saved); const use = connect(saved);
     let r = await use('windows', {}); const window = Number(r.text.match(/id (\d+): aio-target \(not approved yet\)/)?.[1]); ok('listed without its title', window && !/Target one/.test(r.text), r.text); ok('this app cannot be used', !/(all-in-one-code|aio-test)[^\n]*approved/.test(r.text));
     let asked = use('read', { window }); await until('the user is asked', `/Let Devin use aio-target\\?[^]*Target one/.test(${dialog})`); await h.shot('computer'); await js(`[...document.querySelectorAll('.dialog [type=button]')].at(-1).click()`); r = await asked; ok('declined', r.bad && /did not allow/.test(r.text));
     asked = use('read', { window }); await until('asked again', `!!${dialog}`); await submit(); r = await asked; const ref = (label) => r.text.match(new RegExp(`\\[(e\\d+)\\][^\\n]*${label}`))?.[1]; ok('window read', /field "Name"/.test(r.text) && /button "Greet"/.test(r.text) && /button "Unavailable" disabled/.test(r.text) && /text: Waiting/.test(r.text), r.text); ok('passwords stay hidden', !/hidden-value/.test(r.text) && /password, hidden/.test(r.text)); await until('shown in the title bar', `${id('using')}.innerText.trim() === 'aio-target'`);
@@ -29,6 +29,6 @@ await h.run(async () => {
         r = await use('press_keys', { window: two, keys: 'ctrl+g' }); ok('real shortcut', await label() === 'Shortcut', `${r.text} ${await label()}`); r = await use('scroll', { window: two, direction: 'down', amount: 2 }); ok('real scrolling', /Wheel -/.test(await label()), `${r.text} ${await label()}`);
       } finally { shown.kill(); }
     }
-    app.kill(); disconnect();
+    app.kill();
   } finally { app.kill(); await js(`localStorage.removeItem('computer')`); }
 });

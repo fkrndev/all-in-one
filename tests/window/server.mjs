@@ -1,6 +1,6 @@
 // The dev server from the Preview panel and from an agent, and pointing at an element for a message.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { connect, disconnect, start } from './lib.mjs';
+import { ask, connect, start } from './lib.mjs';
 
 for (const file of [process.env.FAKE_DEVIN_STATE, process.env.FAKE_CLAUDE_STATE]) rmSync(file, { force: true });
 const h = await start('test server'), { until, js, id, key, type, idle, click } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
@@ -20,11 +20,11 @@ await h.run(async () => {
   for (const t of ['mousePressed', 'mouseReleased']) await h.cdp('Input.dispatchMouseEvent', { type: t, ...at, button: 'left', clickCount: 1 }); await until('goes into the message with its picture', `/main#content > button\\.buy\\.main[^]*Buy now<\\/button>/.test(${id('input')}.value) && !!document.querySelector('#chips img') && document.querySelector('.mark').hidden`); await js(`(()=>{const i=${id('input')};i.value='';i.dispatchEvent(new Event('input'));document.querySelector('#chips button')?.click()})()`);
   await press('Stop'); await until('stopped here', `/Stopped\\s*Log\\s*Start dev server/.test(${row})`); ok('the process is really gone', !await answers(url));
 
-  const saved = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8')))[0].servers.find((x) => x.name === 'preview'), env = Object.fromEntries(saved.env.map((e) => [e.name, e.value])); ok('the agent is asked to check its work', env.AIO_RELAY_VERIFY === '1'); const agent = connect({ ...saved, env });
+  const saved = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8')))[0].servers.find((x) => x.name === 'preview'); ok('the agent is asked to check its work', /check it here before you finish/.test((await ask(saved, 'initialize')).instructions)); const agent = connect(saved);
   let asked = agent('start_server', {}); await until('the user is asked, with the command', `/Let Devin start the dev server[^]*npm run dev/.test(${dialog})`); await js(`document.querySelector('.dialog [type=submit]').click()`); let r = await asked; ok('the agent starts it', /^Running, and opened\. Page: http:\/\/127/.test(r.text), r.text);
   r = await agent('server_log', {}); ok('the agent reads its log', /Local: http/.test(r.text), r.text); r = await agent('stop_server', {}); ok('the agent stops it', !r.bad); await until('seen to stop', `/Stopped/.test(${row})`);
   r = await agent('start_server', {}); ok('the same command is not asked about again', /^Running/.test(r.text) && !await js(dialog), r.text); await agent('stop_server', {}); await until('stopped again', `/Stopped/.test(${row})`);
   mkdirSync(`${h.repo}\\.claude`); writeFileSync(`${h.repo}\\.claude\\launch.json`, JSON.stringify({ configurations: [{ name: 'broken', runtimeExecutable: 'node', runtimeArgs: ['-e', 'console.error("port used");process.exit(3)'] }, { name: 'other', runtimeExecutable: 'node', runtimeArgs: ['server.cjs'] }] }));
   r = await agent('start_server', {}); ok('there are several: asked to choose', r.bad && /broken, other/.test(r.text), r.text); asked = agent('start_server', { name: 'broken' }); await until('a new command is asked about again', `/port used/.test(${dialog})`); await js(`document.querySelector('.dialog [type=submit]').click()`); r = await asked; ok('the failure is explained', r.bad && /exit code 3\.[^]*port used/.test(r.text), r.text);
-  asked = agent('start_server', { name: 'other' }); await until('asked', `!!${dialog}`); await js(`[...document.querySelectorAll('.dialog [type=button]')].find((b) => b.textContent === 'Cancel').click()`); r = await asked; ok('the user refused', r.bad && /did not allow/.test(r.text)); disconnect();
+  asked = agent('start_server', { name: 'other' }); await until('asked', `!!${dialog}`); await js(`[...document.querySelectorAll('.dialog [type=button]')].find((b) => b.textContent === 'Cancel').click()`); r = await asked; ok('the user refused', r.bad && /did not allow/.test(r.text));
 });

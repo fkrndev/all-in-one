@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { start, connect, disconnect } from './lib.mjs';
+import { start, connect } from './lib.mjs';
 
 rmSync(process.env.FAKE_DEVIN_STATE, { force: true });
 let status = 'queued', open = true, posts = 0;
@@ -15,7 +15,7 @@ const site = createServer((q, r) => {
 }).listen(9338);
 const h = await start('test api'), { until, js, id, key, type, idle, text } = h, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ok = (name, yes, info = '') => { if (!yes) throw new Error(`FAILED: ${name} ${info}`); console.log('OK  ', name); };
 const log = `document.querySelector('#scroll .log').innerText`, ready = `!${id('input')}.disabled && !!document.querySelector('#options .model')`, stops = `[...document.querySelectorAll('#environment .stop')].map((b) => b.ariaLabel).join('|')`;
-const server = () => { const x = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'))).find((y) => y.title === 'api one').servers.find((y) => y.name === 'wake'); return connect({ ...x, env: Object.fromEntries(x.env.map((e) => [e.name, e.value])) }); };
+const server = () => { const x = Object.values(JSON.parse(readFileSync(process.env.FAKE_DEVIN_STATE, 'utf8'))).find((y) => y.title === 'api one').servers.find((y) => y.name === 'wake'); return connect(x); };
 await h.run(async () => {
   await js(`['panel', 'saved', 'only', 'waits'].forEach((k) => localStorage.removeItem(k)); localStorage.setItem('agent', '"devin"'); location.reload()`); await sleep(1000); await until('ready', ready); await type('api one'); await key('Enter'); await until('answered', `${idle} && ${text}.includes('Echo: api one')`, 15000);
   let agent = server(); const job = { url: 'http://127.0.0.1:9338/api/job', page: 'http://127.0.0.1:9338/jobs', fields: ['0.job.status'], note: 'Say the kiwi', every: 10 };
@@ -26,7 +26,7 @@ await h.run(async () => {
   status = 'passed'; await until('ends with the outcome', `${idle} && ${text}.includes('"running" → "passed"') && ${stops} === ''`, 25000);
   r = await agent('after', { seconds: 900, note: 'Tea' }); r = await agent('list_waits', {}); ok('lists its waits', /^\w{8}: Continues by itself at[^]*Tea/.test(r.text), r.text); r = await agent('cancel_wait', { id: r.text.slice(0, 8) }); await until('and cancels them', `${stops} === '' && /It will not continue by itself/.test(${log})`);
 
-  await agent('after', { seconds: 25, note: 'Water the mango' }); disconnect(); await js('location.reload()'); await sleep(1500); await until('started again', ready); await until('goes on in the same conversation', `[...document.querySelectorAll('#sessions li')].some((x) => /api one/.test(x.textContent)) && !JSON.parse(localStorage.getItem('waits') ?? '[]').length`, 45000);
+  await agent('after', { seconds: 25, note: 'Water the mango' }); await js('location.reload()'); await sleep(1500); await until('started again', ready); await until('goes on in the same conversation', `[...document.querySelectorAll('#sessions li')].some((x) => /api one/.test(x.textContent)) && !JSON.parse(localStorage.getItem('waits') ?? '[]').length`, 45000);
   await js(`(${h.mine}).querySelector('.open').click()`); await until('with the note', `${idle} && ${text}.includes('Water the mango') && ${text}.includes('Echo: api one')`, 15000); ok('only read', posts === 0, posts);
   site.close(); await js(`['agent', 'waits'].forEach((k) => localStorage.removeItem(k))`);
 });

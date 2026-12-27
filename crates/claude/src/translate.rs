@@ -8,6 +8,22 @@ use std::time::{Duration, Instant};
 
 /// Tool output longer than this is cut, because the interface only needs the end of it.
 const MAX_OUTPUT: usize = 60_000;
+/// Newer models send what they tell the user between two steps as thinking, without a mark. It is there at once, while a
+/// thought takes its time: of 498 blocks in a real conversation, all 80 notes took under 30 ms, and all thoughts over 100.
+const AT_ONCE: Duration = Duration::from_millis(100);
+
+/// The thinking block that is arriving. `note` tells what it turned out to be; until then its text waits.
+struct Thinking {
+    since: Instant,
+    text: String,
+    note: Option<bool>,
+}
+
+impl Default for Thinking {
+    fn default() -> Self {
+        Self { since: Instant::now(), text: String::new(), note: None }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Out {
@@ -32,6 +48,7 @@ pub struct Translator {
     /// Messages whose text was already streamed bit by bit, so that it does not appear twice.
     streamed: HashSet<String>,
     message: String,
+    thinking: Option<Thinking>,
     /// `tool_use` blocks not finished yet: name and input.
     tools: HashMap<String, (String, Value, Option<String>)>,
     /// The unfinished ones of the main conversation in order: ID, the message they came in, and since when.
@@ -147,11 +164,22 @@ impl Translator {
                 self.begin(out);
             }
             "message_stop" => self.writing = None,
+            "content_block_start" => self.thinking = (event["content_block"]["type"] == "thinking").then(Thinking::default),
+            "content_block_stop" => drop(self.settle(out)),
             "content_block_delta" => {
                 let delta = &event["delta"];
                 let (kind, text) = match delta["type"].as_str() {
                     Some("text_delta") => ("agent_message_chunk", &delta["text"]),
-                    Some("thinking_delta") => ("agent_thought_chunk", &delta["thinking"]),
+                    Some("thinking_delta") => {
+                        if let Some(thinking) = self.thinking.as_mut().filter(|thinking| thinking.note.is_none()) {
+                            thinking.text += delta["thinking"].as_str().unwrap_or_default();
+                            if thinking.since.elapsed() >= AT_ONCE {
+                                self.settle(out);
+                            }
+                            return;
+                        }
+                        ("agent_thought_chunk", &delta["thinking"])
+                    }
                     _ => return,
                 };
                 if text.as_str().is_some_and(|text| !text.is_empty()) {
@@ -163,17 +191,35 @@ impl Translator {
         }
     }
 
+    /// Decides whether the thinking that arrived is a thought or a note to the user, and shows it. `true` for a note.
+    fn settle(&mut self, out: &mut Vec<Out>) -> bool {
+        let Some(thinking) = self.thinking.as_mut() else { return false };
+        if let Some(note) = thinking.note {
+            return note;
+        }
+        let note = thinking.since.elapsed() < AT_ONCE;
+        thinking.note = Some(note);
+        let text = std::mem::take(&mut thinking.text);
+        if !text.is_empty() {
+            self.streamed.insert(self.message.clone());
+            out.push(self.update(chunk(if note { "agent_message_chunk" } else { "agent_thought_chunk" }, &text.into())));
+        }
+        note
+    }
+
     fn assistant(&mut self, message: &Value, out: &mut Vec<Out>) {
         let parent = message["parent_tool_use_id"].as_str().map(str::to_owned);
         if parent.is_none() {
             self.begin(out);
             self.context(&message["message"], out);
         }
+        let thinks = message["message"]["content"].as_array().is_some_and(|all| all.iter().any(|block| block["type"] == "thinking"));
+        let note = parent.is_none() && thinks && self.settle(out);
         let seen = parent.is_none() && message["message"]["id"].as_str().is_some_and(|id| self.streamed.contains(id));
         for block in message["message"]["content"].as_array().into_iter().flatten() {
             let (kind, text) = match block["type"].as_str() {
                 Some("text") => ("agent_message_chunk", &block["text"]),
-                Some("thinking") => ("agent_thought_chunk", &block["thinking"]),
+                Some("thinking") => (if note { "agent_message_chunk" } else { "agent_thought_chunk" }, &block["thinking"]),
                 Some("tool_use") => {
                     if let Some(id) = block["id"].as_str().filter(|_| parent.is_none()) {
                         self.order.push((id.to_owned(), message["message"]["id"].as_str().unwrap_or_default().to_owned(), Instant::now()));
@@ -749,4 +795,30 @@ fn answers(input: &Value, content: &Value) -> Value {
         answers.insert(q["question"].as_str().unwrap_or_default().to_owned(), text.into());
     }
     answers.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_between_two_steps_is_not_hidden_as_a_thought() {
+        let mut t = Translator::new("s");
+        let event = |event: Value| json!({ "type": "stream_event", "parent_tool_use_id": null, "event": event });
+        t.feed(event(json!({ "type": "message_start", "message": { "id": "m1" } })));
+        let mut block = |text: &str, wait: u64| {
+            let mut outs = t.feed(event(json!({ "type": "content_block_start", "content_block": { "type": "thinking", "thinking": "" } })));
+            std::thread::sleep(Duration::from_millis(wait));
+            outs.extend(t.feed(event(json!({ "type": "content_block_delta", "delta": { "type": "thinking_delta", "thinking": text } }))));
+            outs.extend(t.feed(json!({ "type": "assistant", "parent_tool_use_id": null, "message": { "id": "m1", "content": [{ "type": "thinking", "thinking": text }] } })));
+            outs.extend(t.feed(event(json!({ "type": "content_block_stop" }))));
+            outs.into_iter().filter_map(|out| match out {
+                Out::Event(Event::Update(params)) => Some(format!("shown {} {}", params["update"]["sessionUpdate"].as_str()?, params["update"]["content"]["text"].as_str()?)),
+                Out::Record(update) => Some(format!("kept {} {}", update["sessionUpdate"].as_str()?, update["content"]["text"].as_str()?)),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        assert_eq!(block("Let me see", 120), ["shown agent_thought_chunk Let me see", "kept agent_thought_chunk Let me see"]);
+        assert_eq!(block("Hi! Still at it.", 0), ["shown agent_message_chunk Hi! Still at it.", "kept agent_message_chunk Hi! Still at it."]);
+    }
 }
