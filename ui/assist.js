@@ -12,6 +12,8 @@ export const DEFAULTS = { cv: '', cvName: '', about: '', agent: 'claude', model:
 /** After the others stop talking for this long, their sentence counts as finished. */
 const PAUSE = 1100;
 const NONE = '-';
+/** Quick models first: someone is waiting for the answer. */
+export const quick = (models) => (models.find(([v]) => /^sonnet$/.test(v)) ?? models.find(([v]) => /luna|haiku|swe-2/.test(v)) ?? models[0])?.[0] ?? '';
 
 /** What the agent is told once, before the call. */
 export function briefing(p) {
@@ -98,8 +100,7 @@ export function assistant({ profile, save, agents, offers, invoke, Channel, open
   const field = (label, hint, control) => el('label', { className: 'assist-field' }, el('strong', { textContent: label }), ...(hint ? [el('small', { textContent: hint })] : []), control);
   const step = (n, title, ...nodes) => el('section', { className: 'assist-step' }, el('h3', {}, el('b', { textContent: String(n) }), title), ...nodes);
   const models = (id) => (offers()[id]?.model ?? []).map(([value, text]) => [value, text]);
-  /** Quick models first: someone is waiting for the answer. */
-  const usual = (id) => { const all = models(id); return (all.find(([v]) => /^sonnet$/.test(v)) ?? all.find(([v]) => /luna|haiku|swe-2/.test(v)) ?? all[0])?.[0] ?? ''; };
+  const usual = (id) => quick(models(id));
 
   function switches() {
     const b = el('button', { type: 'button', className: 'switch', role: 'switch', ariaLabel: 'Hide this app when I share my screen', ariaChecked: String(hiding.on()) });

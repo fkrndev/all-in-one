@@ -5,6 +5,7 @@ mod accounts;
 mod agenda;
 mod claude_sessions;
 mod code_map;
+mod chats;
 mod codex;
 mod codex_sessions;
 mod muse;
@@ -748,6 +749,7 @@ fn main() {
         .manage(relay::Relay::default())
         .manage(team::Team::default())
         .manage(crossing::Crossing::default())
+        .manage(chats::Chats::default())
         .manage(notebook::Notebook::default())
         .manage(computer::Computer::default())
         .manage(devserver::Servers::default())
@@ -764,7 +766,7 @@ fn main() {
         .manage(outside::Outside::default())
         .manage(search::Search::default())
         .invoke_handler(tauri::generate_handler![
-            resume::document_text, windows::hide_from_sharing, windows::keep_on_top, search::search_sessions, initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
+            chats::whatsapp_state, chats::whatsapp_connect, chats::whatsapp_stop, chats::whatsapp_read, chats::whatsapp_do, resume::document_text, windows::hide_from_sharing, windows::keep_on_top, search::search_sessions, initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_comments, git::newest_items, git::pr_auto_merge, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             snapshot::turn_start, snapshot::turn_end, snapshot::turn_swap, snapshot::turn_forget, combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
             preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, notebook::notes_for_agents, notebook::shared_notes, notebook::add_note, notebook::remove_note, notebook::restore_note, notebook::open_shared_notes, computer::computer_for_agents, computer::computer_about, computer::computer_use, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::microphone_blocked, dictation::open_microphone_settings, dictation::stop_dictation, list_claude_sessions, list_codex_sessions, codex_account, list_muse_sessions, muse_account, muse_link::muse_connect, spending::spending, loose::loose_root, loose::loose_folder, loose::loose_drop, loose::keep_paste, local_speech::speech_status, local_speech::speech_download, local_speech::speech_remove, local_speech::start_local_dictation, use_claude_account, accounts::list_claude_accounts, accounts::add_claude_account, accounts::remove_claude_account, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, updates::update_agent, watch::watch_api, extras::own_sounds, extras::add_sound, extras::read_sound, extras::remove_sound, extras::containers, extras::container_do, extras::container_log, extras::app_newest, extras::app_download, extras::app_install, watch::unwatch_page, follow::follow_target, follow::follow_file, follow::unfollow_file, lsp::lsp_about, lsp::lsp_ask, env_file::env_about, env_file::env_save, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
@@ -786,6 +788,7 @@ fn main() {
                     app.state::<devserver::Servers>().stop_all().await;
                     app.state::<Codex>().stop().await;
                     app.state::<Muse>().stop().await;
+                    app.state::<chats::Chats>().close().await;
                     app.state::<Sessions>().close_all().await;
                     app.state::<Devin>().stop_all().await;
                     lsp::close(app).await;

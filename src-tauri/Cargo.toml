@@ -1,6 +1,6 @@
 [package]
 name = "all-in-one-code"
-version = "0.1.15"
+version = "0.1.16"
 edition = "2024"
 
 [build-dependencies]
@@ -9,12 +9,13 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 acp = { path = "../crates/acp" }
 claude = { path = "../crates/claude" }
+whatsapp = { path = "../crates/whatsapp" }
 base64 = "0.22"
 ignore = "0.4"
 memchr = "2"
 portable-pty = "0.9"
 regex = "1"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

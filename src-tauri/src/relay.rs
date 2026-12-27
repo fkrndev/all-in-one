@@ -2,7 +2,7 @@
 //! Only in WSL, from where that address cannot be reached, they run this very program with `--mcp`, and it passes the requests on.
 //! The interface does the work, because the sessions, the permissions and the browser are there.
 
-use crate::{agenda, computer, crossing, devserver, env_file, extras, lsp, notebook, preview, team, wake};
+use crate::{agenda, chats, computer, crossing, devserver, env_file, extras, lsp, notebook, preview, team, wake};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -266,6 +266,7 @@ fn tools(kind: &str) -> Value {
         preview::SERVER => preview::tools(),
         agenda::SERVER => agenda::tools(),
         crossing::SERVER => crossing::tools(),
+        chats::SERVER => chats::tools(),
         computer::SERVER => computer::tools(),
         wake::SERVER => wake::tools(),
         lsp::SERVER => lsp::tools(),
@@ -323,6 +324,7 @@ fn respond(seat: &Seat, message: &Value, ask: &dyn Fn(&Value, &Value) -> Result<
                 preview::SERVER => format!("{}{}", preview::GUIDE, if seat.verify && devserver::verifies(seat.folder.as_ref()) { preview::VERIFY } else { "" }),
                 agenda::SERVER => agenda::GUIDE.to_owned(),
                 crossing::SERVER => crossing::GUIDE.to_owned(),
+                chats::SERVER => chats::GUIDE.to_owned(),
                 computer::SERVER => computer::GUIDE.to_owned(),
                 wake::SERVER => wake::GUIDE.to_owned(),
                 lsp::SERVER => lsp::GUIDE.to_owned(),
@@ -350,7 +352,7 @@ mod tests {
     #[test]
     fn every_server_speaks_mcp() {
         let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("dead".to_owned()) };
-        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("wake", 9), ("language", 5), ("forms", 2), ("app", 6), ("notes", 3), ("devin", 3), ("claude", 3), ("muse", 3)] {
+        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("wake", 9), ("language", 5), ("forms", 2), ("app", 6), ("notes", 3), ("devin", 3), ("claude", 3), ("muse", 3), ("whatsapp", 6)] {
             let seat = Seat { kind: kind.into(), ..Seat::default() };
             let say = |message: Value| respond(&seat, &message, &ask);
             let hello = say(json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();

@@ -4,7 +4,7 @@
 use crate::relay::{self, Relay};
 use crate::place::Place;
 use crate::team::Team;
-use crate::{agenda, code_map, computer, crossing, env_file, extras, lsp, notebook, preview, wake};
+use crate::{agenda, chats, code_map, computer, crossing, env_file, extras, lsp, notebook, preview, wake};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -36,12 +36,13 @@ async fn entries(app: &AppHandle, cwd: &str, caller: &str, team: Option<&'static
     let crossing = team.filter(|_| app.state::<crossing::Crossing>().on()).map(|_| crossing::SERVER);
     let notes = team.filter(|_| app.state::<notebook::Notebook>().on()).map(|_| notebook::SERVER);
     let computer = team.filter(|_| app.state::<computer::Computer>().on()).map(|_| computer::SERVER);
+    let talks = team.filter(|_| chats::linked(app)).map(|_| chats::SERVER);
     // Whoever may ask Claude for help is Devin.
     let wake = team.filter(|other| *other == "claude").map(|_| wake::SERVER);
     // Claude Code has its own tools for language servers. They run next to the project, so not for one on another computer.
     let language = wake.filter(|_| !place.remote()).map(|_| lsp::SERVER);
     let mut map = if place.remote() || extra.is_none() { None } else { code_map::prepare(app, cwd).await };
-    for kind in page.into_iter().chain(agenda).chain(env).chain(extra).chain(notes).chain(crossing).chain(computer).chain(wake).chain(language).chain(team.filter(|_| app.state::<Team>().on())).chain(team.filter(|_| app.state::<Team>().on() && crate::muse_link::connected(app)).map(|_| "muse")) {
+    for kind in page.into_iter().chain(agenda).chain(env).chain(extra).chain(notes).chain(crossing).chain(computer).chain(talks).chain(wake).chain(language).chain(team.filter(|_| app.state::<Team>().on())).chain(team.filter(|_| app.state::<Team>().on() && crate::muse_link::connected(app)).map(|_| "muse")) {
         let relay = app.state::<Relay>();
         let about = if kind == extras::SERVER { map.take().unwrap_or_default() } else { String::new() };
         // Those that show their steps by themselves.

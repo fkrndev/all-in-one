@@ -58,7 +58,8 @@ import { callView } from './call.js';
 import { settings, DEFAULTS as PREFERENCES } from './settings.js';
 import { providers } from './providers.js';
 import { measured, roomOf } from './room.js';
-import { assistant } from './assist.js';
+import { assistant, quick } from './assist.js';
+import { whatsapp } from './whatsapp.js';
 import { floating } from './windows.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
 
@@ -396,6 +397,24 @@ const helping = assistant({
   hiding: { on: () => store.get('hide-from-sharing', false), set: hideFromSharing }, busy: () => callPage.on(), changed: () => refresh(), pickFile: async () => (await invoke('pick_files'))[0], reveal: (path) => invoke('reveal', { path }),
   open(node, closed) { const win = floating({ title: 'Assistant', node, size: [480, 640], ready() {}, zoom: () => zoom, closed }); setTimeout(() => invoke('keep_on_top', { label: win.label }).catch(() => {}), 300); return win; },
 });
+// ---- WhatsApp ----
+
+const talks = whatsapp({
+  invoke, listen, guard, agents: () => [agents.claude, agents.codex, agents.devin], chosen, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, note: (s, text) => talk.note(s, text),
+  think: (id) => think(id, quick(store.get('offers', {})[id]?.model ?? [])), pickFiles: () => invoke('pick_files'), reveal: (path) => invoke('reveal', { path }), openUrl: (url) => guard(() => invoke('open_url', { url })), shown: (node) => { scroll.replaceChildren(node); scroll.scrollTop = 0; },
+  async permit(s, what, details) {
+    const me = agentOf(s).name;
+    if (silently(s, `${me}: ${what}`)) return true;
+    bell.needsUser(s, `${me} wants to ${what}`, details);
+    return confirmAction(`Let ${me} ${what}?`, details ? [el('pre', { textContent: details })] : 'It is done in your name.', 'Allow', false).finally(() => bell.answered(s));
+  },
+  heard(m) {
+    const wish = store.get('whatsapp-notify', 'direct');
+    if ((m.open && present()) || m.muted || wish === 'off' || (m.group && wish !== 'all')) return;
+    bell.finished({ id: 'whatsapp' }, m.group ? `${m.from} in ${m.name}` : m.name, m.brief);
+  },
+});
+$('open-whatsapp').onclick = () => guard(() => talks.open());
 function openAssist() { scroll.replaceChildren(helping.show()); scroll.scrollTop = 0; }
 $('open-assist').onclick = openAssist;
 const callPage = callView({ language, languageName: () => LANGUAGES.find(([id]) => id === language())?.[1] ?? language(), guard, attach: (path) => { if (current) box.addPaths([path]); }, reveal: (path) => invoke('reveal', { path }), changed: () => { queueMicrotask(() => { $('calling').hidden = !callPage.on(); }); } });
@@ -1084,6 +1103,7 @@ let settingsPage = null, shownAgent = null;
 function openSettings(start = settingsPage?.section(), agent = null) {
   shownAgent = agent;
   settingsPage = settings({
+    whatsappNotify: () => store.get('whatsapp-notify', 'direct'), setWhatsappNotify: (value) => store.set('whatsapp-notify', value),
     hidden: () => store.get('hide-from-sharing', false), setHidden: (on) => guard(async () => { if (!await hideFromSharing(on) && on) throw 'Windows could not hide the app on this computer. Share a single window instead of the whole screen.'; }),
     start: typeof start === 'string' ? start : undefined, connect: connectAgents,
     own: { list: () => invoke('own_sounds'), add: () => guard(async () => { const [path] = await invoke('pick_files'); return path ? invoke('add_sound', { path }) : null; }), remove: async (name) => await confirmAction('Remove this sound?', `“${name}” is deleted from this app. Your original file stays.`, 'Remove') && (await guard(() => invoke('remove_sound', { name })), true), update: appUpdateItem },
@@ -1398,7 +1418,7 @@ new MutationObserver(() => {
   $('close-page').hidden = !onPage();
   const on = Boolean(scroll.querySelector(':scope > :is(.settings, .spending)'));
   $('leave').hidden = !on;
-  $('open-settings').hidden = $('open-usage').hidden = $('open-assist').hidden = on;
+  $('open-settings').hidden = $('open-usage').hidden = $('open-assist').hidden = $('open-whatsapp').hidden = on;
 }).observe(scroll, { childList: true });
 
 let planned = false;
@@ -2552,9 +2572,9 @@ for (const kind of ['pointerdown', 'keydown', 'wheel']) addEventListener(kind, b
 // Browsers also send false movement when content under the cursor changes; those have no distance.
 addEventListener('pointermove', (e) => { if (e.movementX || e.movementY) back(); }, { capture: true, passive: true });
 await listen('ring', () => bell.ring());
-await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); const s = sessions.get(payload); if (s) select(s); });
+await listen('open-session', ({ payload }) => { if (payload === 'scheduled') return openScheduled(); if (payload === 'whatsapp') return guard(() => talks.open()); const s = sessions.get(payload); if (s) select(s); });
 
-await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ preview: browser, schedule: planner, sessions: links, computer: desk, wake: awake, language: speaks, forms: secrets, notes: notebook, app: extraTools }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
+await listen('agent-call', async ({ payload }) => { const result = await (async () => ({ whatsapp: talks, preview: browser, schedule: planner, sessions: links, computer: desk, wake: awake, language: speaks, forms: secrets, notes: notebook, app: extraTools }[payload.kind] ?? crew).answer(payload))().catch((e) => ({ content: [{ type: 'text', text: `All in One Code could not do this: ${e?.stack ?? e}` }], isError: true })); invoke('agent_reply', { id: payload.id, result }); });
 await listen('dev-server', ({ payload }) => browser.heardServer(payload));
 await listen('code-map', ({ payload }) => mapped(payload));
 
@@ -2643,7 +2663,7 @@ const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: () => openSettings() }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
-  { label: 'Call assistant', icon: 'headset', run: openAssist }, { label: 'Usage', icon: 'chart', run: () => openUsage() }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
+  { label: 'WhatsApp', icon: 'bubble', run: () => guard(() => talks.open()) }, { label: 'Call assistant', icon: 'headset', run: openAssist }, { label: 'Usage', icon: 'chart', run: () => openUsage() }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
   { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
 
 $('new').onclick = () => startIn(folder());
@@ -2783,6 +2803,7 @@ await invoke('sessions_for_agents', { on: crossed() });
 await invoke('notes_for_agents', { on: shares() });
 await invoke('computer_for_agents', { on: operates() });
 await invoke('claude_suggestions', { on: suggestions() });
+talks.start().catch(() => {});
 setZoom(zoom);
 toggleSidebar(store.get('no-sidebar', false));
 panel(store.get('panel', 'environment'));

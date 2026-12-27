@@ -8,7 +8,7 @@ import { LOOKS } from './themes.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, same: false, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, waitsOut, setWaitsOut, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions, connect, start, hidden, setHidden }) {
+export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, waitsOut, setWaitsOut, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions, connect, start, hidden, setHidden, whatsappNotify, setWhatsappNotify }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -127,6 +127,8 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
   drawOwn();
 
   const link = connect(Object.fromEntries(Object.values(agents).map((agent, i) => [agent.id, tools[i]])));
+  const messages = el('select', { ariaLabel: 'WhatsApp messages' }, ...[['direct', 'From people'], ['all', 'From people and groups'], ['off', 'None']].map(([value, textContent]) => el('option', { value, textContent, selected: value === whatsappNotify() })));
+  messages.onchange = () => setWhatsappNotify(messages.value);
   const SECTIONS = [
     ['', [
       ['general', 'General', 'gear', [
@@ -144,7 +146,8 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
         urgent, done,
         item('Volume', 'Your Windows volume applies on top of this.', volume),
         option('Keep ringing when it is urgent', `Permission, questions and errors ring until you open All in One Code, for up to 5 minutes.`, 'repeat'),
-        option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session. They close by themselves, and are gone once you are back.', 'toast')]],
+        option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session. They close by themselves, and are gone once you are back.', 'toast'),
+        item('WhatsApp messages', 'Which new messages you are told about here. Muted chats are always quiet, and your phone rings as before.', messages)]],
       ['voice', 'Voice', 'mic', [item('Dictation language', 'Speak with the microphone button or Ctrl+M.', spoken), hears]]]],
     ['Agents', [
       ['providers', 'Providers', 'agent', [link.node]],
