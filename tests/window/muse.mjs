@@ -1,5 +1,5 @@
 // Muse: connecting through its own window, the small warning, and working in a project by steps it writes into its answers.
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { start } from './lib.mjs';
@@ -17,7 +17,9 @@ writeFileSync(join(h.dir, 'secret.txt'), 'top secret');
 await h.run(async () => {
   await js(`['panel', 'saved', 'only', 'open-turns', 'agent'].forEach((k) => localStorage.removeItem(k)); location.reload()`); await sleep(1000); await until('ready', ready, 20000);
   await h.settings('Providers', 'Muse'); await until('not connected, with a warning', `/Not signed in/.test(${page}) && /Unofficial connection/.test(${page})`); await h.shot('muse-before');
+  const kept = join(process.env.AIO_MUSE_HOME, '.config', 'muse-cli'), stale = join(kept, 'config.json'); mkdirSync(kept, { recursive: true }); writeFileSync(stale, '{"cookies_file":"C:/gone/cookies.txt"}');
   await press('Connect'); await until('waits for the sign-in', `/Waiting for you to sign in/.test(${page})`, 15000); await until('connected', `/Test Muse/.test(document.querySelector('.provider').textContent) && /Switch account/.test(${page})`, 30000); await h.shot('muse-connected');
+  ok('an old path to the sign-in is dropped', !existsSync(stale));
   ok('its own folder holds the sign-in', existsSync(join(process.env.AIO_MUSE_HOME, '.config', 'muse-cli', 'cookies.txt')) && await js(`!document.documentElement.innerHTML.includes('fake-session')`));
   await js(`${id('close-page')}.click()`); await pick('#agent', 'Muse'); await until('a Muse session', `${ready} && ${id('agent-name')}.textContent === 'Muse'`, 15000);
 

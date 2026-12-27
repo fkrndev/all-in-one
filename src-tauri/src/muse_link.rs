@@ -2,6 +2,7 @@
 //! The sign-in is a cookie of muse.ai. It goes from the sign-in window straight into the file `muse-cli` reads, and is never shown or logged.
 
 use crate::Answer;
+use crate::download::{self, Archive};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,12 @@ use tokio::sync::{mpsc, oneshot};
 pub const VERSION: &str = "0.3.39";
 /// Everything it needs, in the versions this was tested with.
 const PACKAGES: [&str; 8] = ["muse-cli==0.3.39", "certifi==2026.11.20", "cffi==2.1.1", "cryptography==51.0.1", "curl-cffi==0.17.1", "noiseprotocol==0.3.1", "protobuf==7.37.1", "pycparser==3.12"];
+const UV: Archive = Archive {
+    url: "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip",
+    name: "uv-x86_64-pc-windows-msvc.zip",
+    checksum: "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f",
+    members: &["uv.exe"],
+};
 const WINDOW: &str = "muse-login";
 const SESSION: &str = "hatch_sess";
 const GONE: &str = "The connection to Muse ended";
@@ -70,14 +77,14 @@ fn command(app: &AppHandle, module: &str) -> Result<Command, String> {
     Ok(command)
 }
 
-fn on_path(names: &[&str]) -> Option<PathBuf> {
+pub fn on_path(names: &[&str]) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path).flat_map(|dir| names.iter().map(move |name| dir.join(name)).collect::<Vec<_>>())
         // Without Python installed, Windows has a file here that only opens the Store.
         .find(|path| path.is_file() && !path.to_string_lossy().contains("WindowsApps"))
 }
 
-async fn install(app: &AppHandle) -> Result<(), String> {
+pub async fn install(app: &AppHandle) -> Result<(), String> {
     if installed(app) {
         return Ok(());
     }
@@ -86,7 +93,18 @@ async fn install(app: &AppHandle) -> Result<(), String> {
     let target = folder.display().to_string();
     let failed = |e: String| format!("Muse could not be set up: {e}");
     let packages = |args: &[&'static str]| -> Vec<String> { args.iter().map(|arg| (*arg).to_owned()).collect() };
-    if let Some(uv) = on_path(&["uv.exe", "uv"]) {
+    // Without uv, the app gets its own copy, which also brings Python along if there is none.
+    let uv = match on_path(&["uv.exe", "uv"]) {
+        None if cfg!(windows) => {
+            let own = folder.with_file_name("uv-0.14.0");
+            if !own.join("uv.exe").is_file() {
+                download::install(&UV, &own).await.map_err(failed)?;
+            }
+            Some(own.join("uv.exe"))
+        }
+        found => found,
+    };
+    if let Some(uv) = uv {
         crate::run(uv.clone(), &["venv", "--quiet", "--clear", "--python", ">=3.10", &target], 600).await.map_err(failed)?;
         let mut args = packages(&["pip", "install", "--quiet", "--only-binary", ":all:", "--no-deps", "--python"]);
         args.push(program);
@@ -147,7 +165,10 @@ async fn sign_in(app: &AppHandle) -> Result<bool, String> {
         }
         let folder = settings(app)?;
         std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(folder.join("cookies.txt"), text)).map_err(|e| format!("The sign-in could not be kept: {e}"))?;
-        let _ = std::fs::remove_file(folder.join("tokens.json"));
+        // `config.json` holds the full path of the cookies, which is wrong once the folder was moved. It is made anew.
+        for old in ["tokens.json", "config.json"] {
+            let _ = std::fs::remove_file(folder.join(old));
+        }
         let _ = window.destroy();
         return Ok(true);
     }

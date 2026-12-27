@@ -189,8 +189,10 @@ export async function page(kind, options) {
   const frame = (...rows) => el('div', { className: 'page' }, el('h2', { textContent: TITLE[kind] }), el('p', { className: 'note', textContent: about(options.agent)[kind] }), ...rows);
   if (kind === 'plugins') return plugins(options, frame);
   if (kind === 'connectors') {
-    const list = await options.connectors(), add = el('button', { className: 'primary', textContent: 'Add connector' }), news = el('div');
-    const node = frame(news, ...(list.length ? list.map((c) => connector(c, options)) : [el('p', { textContent: 'No connectors yet.' })]));
+    // The app itself is this connector. It has a page of its own, and agents get it once it is linked.
+    const phone = await options.whatsapp.about(), chats = el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: 'WhatsApp' }), el('p', { textContent: phone.linked ? 'Your chats, for you and for every agent. New sessions can read them and answer when you ask.' : 'Read and answer your chats, yourself or by telling an agent. Unofficial.' })), el('small', { textContent: phone.on ? 'Connected' : phone.linked ? 'Linked, not connected' : 'Not connected' }), el('button', { type: 'button', textContent: phone.linked ? 'Open' : 'Connect', onclick: () => options.guard(() => options.whatsapp.open()) }));
+    const list = (await options.connectors()).filter((c) => c.name !== 'whatsapp' || !/^http:\/\/127\.0\.0\.1/.test(c.detail ?? '')), add = el('button', { className: 'primary', textContent: 'Add connector' }), news = el('div');
+    const node = frame(news, chats, ...(list.length ? list.map((c) => connector(c, options)) : [el('p', { textContent: 'No connectors yet.' })]));
     const head = el('div', { className: 'page-head' }, node.firstChild.cloneNode(true), add);
     node.firstChild.replaceWith(head);
     add.onclick = () => menu(add, Object.entries(KINDS).map(([kind, { name, detail }]) => ({ label: name, detail, run: async () => {

@@ -206,6 +206,8 @@ export function whatsapp({ invoke, listen, guard, agents, chosen, think, find, p
 
   const say = (text, bad = false) => ({ content: [{ type: 'text', text }], ...(bad ? { isError: true } : {}) });
   return {
+    /** For the list of connectors. */
+    about: async () => { state = await invoke('whatsapp_state'); return { linked: Boolean(state.linked), on: state.state === 'on' }; },
     async start() { await ready; state = await invoke('whatsapp_state'); if (state.linked && state.state === 'off') { chats = await read('chats', { limit: 200 }).catch(() => []); connect(); } },
     async open(chat = null) { shown(page); state = await invoke('whatsapp_state'); if (state.linked) await loadChats().catch(() => {}); if (chat) await show(chat); else draw(); if (open) { log.scrollTop = log.scrollHeight; seen(); } },
     /** The tools of the agents. */

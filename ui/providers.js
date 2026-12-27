@@ -4,14 +4,15 @@ import { icon } from './icons.js';
 import { logo } from './logos.js';
 
 /** What to say about an account: `tone` colors the dot. */
-export function standing(agent, x) {
+export function standing(agent, x, lacking = '') {
+  if (lacking) return { tone: 'off', text: lacking };
   if (!x || (!x.signedIn && x.name === agent.name)) return { tone: '', text: 'Checking…' };
   if (!x.signedIn) return { tone: 'off', text: 'Not signed in' };
   return { tone: x.key ? 'warn' : 'on', text: x.key ? `API key · ${x.plan}` : x.plan || 'Signed in' };
 }
 
 /** `accounts(agent)` gives `[{ id, x, now }]`, `tools` the row with the version of each command line. */
-export function providers({ agents, accounts, tools, chosen, load, signIn, signOut, use, add, remove, openPage, connecting = () => '' }) {
+export function providers({ agents, accounts, tools, chosen, load, signIn, signOut, use, add, remove, openPage, connecting = () => '', lacks = () => false, says = () => '', busy = () => false, install }) {
   let open = chosen().id, shown = '';
   const list = el('div', { className: 'provider-list' }), detail = el('div', { className: 'provider' }), node = el('div', { className: 'providers' }, list, detail), shownNames = new Set();
   const button = (textContent, title, onclick, className = '') => el('button', { type: 'button', textContent, title, onclick, className });
@@ -27,6 +28,7 @@ export function providers({ agents, accounts, tools, chosen, load, signIn, signO
   }
 
   function row(agent, { id, x, now }, several) {
+    if (lacks(agent)) return el('div', { className: 'item account' }, el('div', {}, el('strong', { textContent: 'Not installed' }), el('p', { textContent: says(agent) === 'Not installed' ? `Downloads ${agent.name} from its maker and installs it for you.` : says(agent) })), el('span', { className: 'account-buttons' }, Object.assign(button(busy(agent) ? 'Installing…' : 'Install', '', () => install(agent), 'primary'), { disabled: busy(agent) })));
     const checking = standing(agent, x).text === 'Checking…', buttons = [];
     if (!checking) {
       if (agent.warning && connecting()) buttons.push(Object.assign(button(connecting(), '', null), { disabled: true }));
@@ -44,12 +46,12 @@ export function providers({ agents, accounts, tools, chosen, load, signIn, signO
 
   function draw() {
     load();
-    const state = agents.map((agent) => ({ agent, all: accounts(agent) })), key = JSON.stringify([open, connecting(), state.map((s) => s.all)]);
+    const state = agents.map((agent) => ({ agent, all: accounts(agent) })), key = JSON.stringify([open, connecting(), state.map((s) => [s.all, lacks(s.agent) && says(s.agent)])]);
     if (key === shown) return;
     shown = key;
     const held = node.contains(document.activeElement) ? document.activeElement.textContent : null;
     list.replaceChildren(...state.map(({ agent, all }) => {
-      const { tone, text } = standing(agent, all.find((a) => a.now)?.x);
+      const { tone, text } = standing(agent, all.find((a) => a.now)?.x, lacks(agent) ? (busy(agent) ? 'Installing…' : 'Not installed') : '');
       return el('button', { type: 'button', ariaCurrent: String(agent.id === open), onclick: () => { open = agent.id; draw(); } }, logo(agent.id), el('span', {}, el('strong', { textContent: agent.name }), el('small', {}, el('i', { className: `state ${tone}` }), text)));
     }));
     const { agent, all } = state.find((s) => s.agent.id === open), several = all.length > 1;

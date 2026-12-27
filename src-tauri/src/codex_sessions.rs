@@ -245,14 +245,16 @@ fn receive(app: &AppHandle, store: &Store, state: &Mutex<State>, out: &mpsc::Unb
     }
 }
 
-/// `AIO_CODEX`, then PATH, then the copy the Codex app keeps for other programs.
+/// `AIO_CODEX`, then PATH, then where its installer puts it, then the copy the Codex app keeps for other programs.
 pub fn program() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("AIO_CODEX") {
         return Some(path.into());
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     let found = std::env::split_paths(&path).flat_map(|dir| ["codex.exe", "codex.cmd"].map(|name| dir.join(name))).find(|path| path.is_file());
-    found.or_else(|| {
+    // This process still has the PATH from before the installer ran.
+    let installed = || Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs/OpenAI/Codex/bin/codex.exe")).filter(|path| path.is_file());
+    found.or_else(installed).or_else(|| {
         let folder = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("OpenAI/Codex/bin");
         let copies = std::fs::read_dir(folder).ok()?.flatten().map(|entry| entry.path().join("codex.exe")).filter(|path| path.is_file());
         copies.max_by_key(|path| path.metadata().and_then(|about| about.modified()).ok())

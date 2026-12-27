@@ -60,6 +60,7 @@ import { providers } from './providers.js';
 import { measured, roomOf } from './room.js';
 import { assistant, quick } from './assist.js';
 import { whatsapp } from './whatsapp.js';
+import { setup } from './setup.js';
 import { floating } from './windows.js';
 import { parseAccount, parseConnectors, parseModels } from './summary.js';
 
@@ -602,6 +603,8 @@ function startIn(cwd, agent = chosen()) {
   starting = agent;
   const mine = ++starts;
   return guard(async () => {
+    // A new project on this computer with an agent that is not installed: install it, instead of only saying that it is missing.
+    if (!placeOf(cwd) && agent !== agents.muse && fitting.lacks(agent) && (await fitting.look()).has(agent.id)) { starting = null; store.set('folder', cwd); show(null, `${agent.name} is not installed.`); return fitting.open(false); }
     await leave();
     store.set('folder', cwd);
     if (cwd !== loose) store.set('recent', [cwd, ...store.get('recent', []).filter((x) => x !== cwd)].slice(0, 8));
@@ -954,7 +957,7 @@ function openPage(kind) {
     scroll.replaceChildren(waitScreen('Loading…'));
     const node = await page(kind, {
       guard, removed: reconnected, added: reconnected, signIn: env.signIn, signedIn: (name) => env.needsSignIn(name, false), changed: () => env.loadConnectors().then(() => env.draw(current)),
-      cwd: current?.cwd, connectors: listConnectors, agent: agentOf(current), claude: (request) => invoke('claude_control', { session: current.id, request }), tools: !agentOf(current).extras ? async (c) => c.known : current?.ready ? async (c) => (await extra(current, 'mcp/listTools', { serverId: c.name })).tools : null,
+      cwd: current?.cwd, connectors: listConnectors, whatsapp: talks, agent: agentOf(current), claude: (request) => invoke('claude_control', { session: current.id, request }), tools: !agentOf(current).extras ? async (c) => c.known : current?.ready ? async (c) => (await extra(current, 'mcp/listTools', { serverId: c.name })).tools : null,
       toggleTool: (c, toolName) => extra(current, 'mcp/toggleTool', { serverId: c.name, toolName, sourcePath: c.source }),
       skills: () => (commands.get(current?.id) ?? []).map((c) => ({ name: c.name, detail: c.description })),
       useSkill: (name) => { if (!current) return; show(current); box.start('/'); input.setRangeText(`/${name} `, 0, input.value.length, 'end'); input.dispatchEvent(new Event('input')); },
@@ -1283,6 +1286,11 @@ async function guard(action, retry) {
 
 /** The agent's account in use, read from its own CLI. */
 const accounts = new Map();
+const fitting = setup({
+  agents: Object.values(agents), missing: () => invoke('agents_missing'), install: (agent) => invoke('agent_install', { agent }), account: (agent) => accounts.get(accountKey(agent)),
+  installed(agent) { accounts.delete(accountKey(agent)); loadAccount(agent); readVersion(agent); refresh(); },
+  signIn, shown: (node) => scroll.replaceChildren(node), begin: () => pickFolder(), finished() { store.set('set-up', true); refresh(); },
+});
 const readAccount = (agent, account = null) => (agent === agents.devin
   ? invoke('devin_info', { kind: 'account' }).then((text) => { const x = parseAccount(text); return { ...x, signedIn: Boolean(x.name || x.email), name: x.name || 'Not signed in' }; })
   : invoke(`${agent.id}_account`, { account }).then(accountOf));
@@ -1301,6 +1309,7 @@ function drawAccount(agent) {
   const now = accountNow(agent);
   if (now) loadAccount(agent, now);
   if (settingsPage?.node.isConnected) settingsPage.drawAccounts();
+  fitting.draw();
 }
 async function signOut(agent) {
   if ([...sessions.values()].some((s) => s.busy && agentOf(s) === agent)) return guard(() => { throw `Wait until ${agent.name} is done.`; });
@@ -1397,6 +1406,8 @@ const connectAgents = (tools) => providers({
   agents: Object.values(agents), tools, chosen: () => shownAgent ?? (current ? agentOf(current) : chosen()),
   accounts: (agent) => [null, ...(agent === agents.claude ? added : [])].map((id) => ({ id, x: accounts.get(accountKey(agent, id)), now: id === accountNow(agent) })),
   load() { for (const a of Object.values(agents)) loadAccount(a); for (const id of added) loadAccount(agents.claude, id); },
+  // Muse is set up when it is connected.
+  lacks: (agent) => agent !== agents.muse && fitting.lacks(agent), says: fitting.says, busy: fitting.busy, install: (agent) => { fitting.install(agent); refresh(); },
   signIn, signOut, connecting: () => connecting, use: useAccount, add: addAccount, remove: removeAccount,
   openPage: { devin: () => guard(() => invoke('open_url', { url: 'https://app.devin.ai' })) },
 });
@@ -2811,6 +2822,8 @@ env.loadConnectors().then(() => env.draw(current));
 Object.values(agents).forEach(readVersion);
 invoke('devin_info', { kind: 'models' }).then((text) => { prices = parseModels(text); refresh(); }).catch(() => {});
 guard(loadList).then(() => { if (listed) wake.restore((mark) => { const s = [...sessions.values()].find((x) => markOf(x) === mark); if (s) s.auto = true; return s; }); const back = store.get('come-back', null), s = back && [...sessions.values()].find((x) => markOf(x) === back); if (back) store.set('come-back', null); if (s) return select(s); }).then(() => { if (listed) takeTurns(); }).then(refresh).then(loadOutside).finally(planner.begin);
-const first = (await invoke('initial_folder')) ?? folder();
-if (first) startIn(first);
+const first = (await invoke('initial_folder')) ?? folder(), gone = await fitting.look().catch(() => new Set());
+// Only the very first start installs by itself. Later, someone may have left out an agent on purpose.
+if (!store.get('set-up', false) && !folder() && gone.size) { starting = null; show(null, 'Choose a project folder to start.'); for (const a of Object.values(agents)) if (!gone.has(a.id)) loadAccount(a); fitting.open(true); }
+else if (first) startIn(first);
 else { starting = null; show(null, 'Choose a project folder to start.'); }

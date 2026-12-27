@@ -4,7 +4,7 @@ const h = await start('test x'), { until, js, id, key, type, shot, idle, text, c
 const send = async (t) => { await type(t); await key('Enter'); }, log = `document.querySelector('#scroll .log').innerText`, env = `${id('environment')}.innerText`, users = `document.querySelectorAll('#scroll .user').length`;
 const inside = (box, label) => js(`[...document.querySelectorAll('${box} button')].find((b) => b.textContent.trim().startsWith(${JSON.stringify(label)})).click()`), ok = (name, yes) => { if (!yes) throw new Error('FAILED: ' + name); console.log('OK  ', name); };
 await h.run(async () => {
-  await js(`['panel', 'saved'].forEach((k) => localStorage.removeItem(k)); location.reload()`); await sleep(1000); await until('clean start', `!${id('input')}.disabled && !${id('environment')}.hidden`);
+  await js(`['panel', 'saved', 'agent'].forEach((k) => localStorage.removeItem(k)); location.reload()`); await sleep(1000); await until('clean start', `!${id('input')}.disabled && !${id('environment')}.hidden`);
   // Modes with explanations
   await click('#mode button'); await until('mode menu', `/Code[^]*Smart[^]*Ask[^]*Plan[^]*Bypass/.test(document.querySelector('.menu')?.innerText)`); await js(`document.querySelector('.menu').hidePopover()`);
   // Subagent
