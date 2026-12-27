@@ -23,7 +23,8 @@ use whatsapp_rust::{
 
 /// Name and what it takes. `?` marks what can be left out. A chat is an address, a number with country code, or a name.
 pub const DEEDS: &[(&str, &str)] = &[
-    ("send", "to, text?, file? (path), reply_to? (message id), mention? [people], as? voice|gif|document"),
+    ("send", "to, text?, file? (path), reply_to? (message id), mention? [people], as? voice|gif|document, seconds? (length of a voice message)"),
+    ("sticker", "to, and either chat, id of a message with the sticker, or file (path of a .webp picture); reply_to?"),
     ("forward", "chat, id, to"), ("react", "chat, id, emoji (empty removes it)"), ("edit", "chat, id, text"), ("delete", "chat, id, everyone? (default true), media?"),
     ("star", "chat, id, on?"), ("pin_message", "chat, id, on?, days? 1|7|30"), ("keep_message", "chat, id, on?"), ("comment", "chat, id, text"), ("file", "chat, id: saves the file of a message and gives its path"),
     ("poll", "to, question, options [..], choices? (how many may be picked)"), ("quiz", "to, question, options [..], correct (0 is the first)"), ("vote", "chat, id, options [names]"),
@@ -195,15 +196,66 @@ async fn send(app: &WhatsApp, client: &Arc<Client>, args: &Args<'_>) -> Outcome<
     let message = match media {
         MediaType::Image => { let mut o = with!(ImageOptions::default()); if let Some(text) = text { o = o.with_caption(text); } media::image_message(up, o) }
         MediaType::Video => { let mut o = with!(VideoOptions::default()).with_gif_playback(wish == "gif"); if let Some(text) = text { o = o.with_caption(text); } media::video_message(up, o) }
-        MediaType::Audio => media::audio_message(up, with!(AudioOptions::default()).with_ptt(wish == "voice")),
+        MediaType::Audio => {
+            let mut o = with!(AudioOptions::default()).with_ptt(wish == "voice");
+            o.duration_seconds = args.number("seconds").and_then(|n| u32::try_from(n).ok());
+            o.waveform = args.0["waveform"].as_array().map(|bars| bars.iter().take(64).map(|x| x.as_u64().unwrap_or_default().min(100) as u8).collect());
+            media::audio_message(up, o)
+        }
         _ => { let mut o = with!(DocumentOptions::default()).with_file_name(name); if let Some(text) = text { o = o.with_caption(text); } media::document_message(up, o) }
     };
     let sent = keep(app, &client.send_message(to.clone(), message).await.map_err(no)?)?;
+    // Its own copy, so that it can be played here without loading it again.
+    if wish == "voice" && let Some(id) = sent["id"].as_str() && let Ok(kept) = app.book().message(sent["chat"].as_str().unwrap_or_default(), id) {
+        let _ = std::fs::copy(&path, app.shared.folder.join("files").join(format!("{} {}", safe(id), safe(&kept.file))));
+    }
     // A sound cannot carry words.
     if let (MediaType::Audio, Some(text)) = (media, text) {
         keep(app, &client.send_text(to, text).await.map_err(no)?)?;
     }
     Ok(sent)
+}
+
+pub fn sticker_in(message: &wa::Message) -> Option<&wa::message::StickerMessage> {
+    message.get_base_message().sticker_message.as_option()
+}
+
+/// Sends a sticker anew instead of forwarding it. It is uploaded again, because WhatsApp drops old files.
+async fn sticker(app: &WhatsApp, client: &Arc<Client>, args: &Args<'_>) -> Outcome<Value> {
+    let to = args.who("to")?;
+    let (path, mut proto) = match args.maybe("file") {
+        Some(file) => {
+            let mut proto = wa::message::StickerMessage::default();
+            (proto.width, proto.height) = (Some(512), Some(512));
+            (PathBuf::from(file), proto)
+        }
+        None => {
+            let proto = sticker_in(&decode(&args.message()?.kept.raw)?).cloned().ok_or("That message has no sticker.")?;
+            (PathBuf::from(file(app, client, args).await?["path"].as_str().unwrap_or_default()), proto)
+        }
+    };
+    if mime(&path) != "image/webp" {
+        return Err("A sticker has to be a .webp picture.".into());
+    }
+    let up = client.upload(load(&path)?, MediaType::Sticker, UploadOptions::default()).await.map_err(no)?;
+    proto.mimetype.get_or_insert_with(|| "image/webp".to_owned());
+    proto.url = Some(up.url);
+    proto.direct_path = Some(up.direct_path);
+    proto.media_key = Some(up.media_key.to_vec());
+    proto.file_sha256 = Some(up.file_sha256.to_vec());
+    proto.file_enc_sha256 = Some(up.file_enc_sha256.to_vec());
+    proto.file_length = Some(up.file_length);
+    proto.media_key_timestamp = Some(up.media_key_timestamp);
+    // What the other message answered or was forwarded from is nobody's business here.
+    proto.context_info = MessageField::none();
+    if let Some(id) = args.maybe("reply_to") {
+        let quoted = app.book().message(&to.to_string(), id)?;
+        let sender = if quoted.me { client.pn().ok_or("WhatsApp is not connected.")?.to_non_ad() } else { jid(&quoted.sender)? };
+        proto.context_info = MessageField::some(build_quote_context_with_info(id, &sender, &to, &to, &decode(&quoted.raw)?));
+    }
+    let mut message = wa::Message::default();
+    message.sticker_message = MessageField::some(proto);
+    keep(app, &client.send_message(to, message).await.map_err(no)?)
 }
 
 async fn file(app: &WhatsApp, client: &Arc<Client>, args: &Args<'_>) -> Outcome<Value> {
@@ -256,6 +308,7 @@ pub async fn act(app: &WhatsApp, name: &str, raw: &Value) -> Outcome<Value> {
     let subject = |text: &str| GroupSubject::new(text).map_err(no);
     Ok(match name {
         "send" => send(app, client, args).await?,
+        "sticker" => sticker(app, client, args).await?,
         "forward" => { let target = args.message()?; let to = args.who("to")?; keep(app, &client.forward_message(to, &decode(&target.kept.raw)?).await.map_err(no)?)? }
         "react" => {
             let (target, emoji) = (args.message()?, raw["emoji"].as_str().unwrap_or_default());

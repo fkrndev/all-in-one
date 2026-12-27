@@ -181,6 +181,10 @@ impl WhatsApp {
             self.book().mark(chat, "unread", 0)?;
             self.shared.tell(json!({ "news": "chat", "chat": chat }));
         }
+        if name == "file" {
+            let kept = self.book().message(args["chat"].as_str().unwrap_or_default(), args["id"].as_str().unwrap_or_default())?;
+            return Ok(json!({ "path": self.shared.folder.join("files").join(format!("{} {}", kept.id, kept.file)), "kind": kept.kind }));
+        }
         if name != "send" {
             return Ok(json!({ "done": true }));
         }
@@ -199,6 +203,23 @@ impl WhatsApp {
             return Err("WhatsApp is not connected right now. Try again in a moment.".into());
         }
         Ok(client)
+    }
+
+    /// The stickers that were sent or received here, each once, the newest first: `{ chat, id }` of a message that has it.
+    pub fn stickers(&self, limit: usize) -> Outcome<Vec<Value>> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for row in self.book().stickers()? {
+            let (chat, id) = (row["chat"].as_str().unwrap_or_default(), row["id"].as_str().unwrap_or_default());
+            let sum = talk::decode(&self.book().message(chat, id)?.raw).ok().and_then(|message| deeds::sticker_in(&message)?.file_sha256.clone());
+            if seen.insert(sum.unwrap_or_else(|| id.as_bytes().to_vec())) {
+                out.push(json!({ "chat": chat, "id": id, "kind": "sticker" }));
+                if out.len() == limit {
+                    break;
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Does one thing on WhatsApp; [`DEEDS`] lists them.

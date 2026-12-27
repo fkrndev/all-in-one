@@ -15,6 +15,7 @@ use tokio::task::JoinHandle;
 
 const PAGE: &str = include_str!("dictation.html");
 const CALL_PAGE: &str = include_str!("call.html");
+const NOTE_PAGE: &str = include_str!("note.html");
 /// The page has to open the microphone within this time.
 const START: Duration = Duration::from_secs(20);
 /// Time for the last words after it was asked to stop.
@@ -34,6 +35,10 @@ pub struct Dictation(Mutex<Option<Running>>);
 /// Call transcripts: separate from dictation, so both can be used at once.
 #[derive(Default)]
 pub struct Call(pub Dictation);
+
+/// Voice messages that are written down, one at a time.
+#[derive(Default)]
+pub struct Notes(pub Dictation, Mutex<()>);
 
 /// Computer sound for its page, taken once by the first request.
 type Sound = std::sync::Arc<std::sync::Mutex<Option<mpsc::UnboundedReceiver<Vec<u8>>>>>;
@@ -72,7 +77,7 @@ fn chrome() -> Option<PathBuf> {
 /// Starts listening. `output` receives `{listening}`, `{text, interim}`, `{error}`, and always ends with `{ended}`.
 #[tauri::command]
 pub async fn start_dictation(app: AppHandle, dictation: State<'_, Dictation>, lang: String, output: Channel<Value>) -> Result<(), String> {
-    start(&app, &dictation, "dictation", PAGE, &lang, None, output).await
+    start(&app, &dictation, "dictation", PAGE, &lang, None, move |message| output.send(message).is_ok()).await
 }
 
 /// Writes down what is said in a call. `output` receives `{who, line}`, `{who, interim}`, and the same news as dictation.
@@ -80,7 +85,7 @@ pub async fn start_dictation(app: AppHandle, dictation: State<'_, Dictation>, la
 pub async fn start_call(app: AppHandle, call: State<'_, Call>, lang: String, microphone: bool, output: Channel<Value>) -> Result<(), String> {
     let (tx, rx) = mpsc::unbounded_channel();
     let page = CALL_PAGE.replace("{{microphone}}", &microphone.to_string());
-    start(&app, &call.0, "call", &page, &lang, Some(rx), output).await?;
+    start(&app, &call.0, "call", &page, &lang, Some(rx), move |message| output.send(message).is_ok()).await?;
     crate::loopback::capture(tx);
     Ok(())
 }
@@ -89,6 +94,50 @@ pub async fn start_call(app: AppHandle, call: State<'_, Call>, lang: String, mic
 pub async fn stop_call(call: State<'_, Call>) -> Result<(), String> {
     call.0.finish().await;
     Ok(())
+}
+
+/// The words of a voice message, given as 16 kHz PCM in Base64. `local` leaves it on this computer; otherwise Chrome sends it to Google.
+#[tauri::command]
+pub async fn write_down(app: AppHandle, notes: State<'_, Notes>, speech: State<'_, crate::local_speech::Speech>, sound: String, lang: String, local: bool) -> Result<String, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(sound).map_err(|e| e.to_string())?;
+    if local {
+        let samples: Vec<i16> = bytes.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]])).collect();
+        return speech.whole(&app, &samples).await;
+    }
+    let _alone = notes.1.lock().await;
+    let length = Duration::from_millis(bytes.len() as u64 / 32);
+    let (tx, rx) = mpsc::unbounded_channel();
+    bytes.chunks(64 * 1024).for_each(|part| drop(tx.send(part.to_vec())));
+    drop(tx);
+    let (tell, mut news) = mpsc::unbounded_channel();
+    start(&app, &notes.0, "voice-notes", NOTE_PAGE, &lang, Some(rx), move |message| tell.send(message).is_ok()).await?;
+    let mut lines = Vec::new();
+    let read = async {
+        while let Some(message) = news.recv().await {
+            if let Some(line) = message["line"].as_str() {
+                lines.push(line.to_owned());
+            }
+            if let Some(error) = message["error"].as_str() {
+                return Err(match error {
+                    "network" => "Google could not be reached.".to_owned(),
+                    "old-chrome" => "Your Google Chrome is too old for this. Update it.".to_owned(),
+                    other => format!("Google Chrome could not write it down ({other})."),
+                } + " You can also choose “This computer” in Settings → Voice.");
+            }
+            if message["ended"] == true {
+                break;
+            }
+        }
+        Ok(())
+    };
+    let result = tokio::time::timeout(length + Duration::from_secs(45), read).await;
+    notes.0.close().await;
+    match result {
+        Ok(Err(e)) if lines.is_empty() => Err(e),
+        Err(_) if lines.is_empty() => Err("Google Chrome took too long to write it down.".into()),
+        _ => Ok(lines.join(" ")),
+    }
 }
 
 /// Saves the transcript in the app's data folder, and returns its path.
@@ -110,7 +159,7 @@ pub fn delete_transcript(app: AppHandle, name: String) -> Result<(), String> {
     std::fs::remove_file(path).map_err(|e| e.to_string())
 }
 
-async fn start(app: &AppHandle, dictation: &Dictation, folder: &str, page: &str, lang: &str, sound: Option<mpsc::UnboundedReceiver<Vec<u8>>>, output: Channel<Value>) -> Result<(), String> {
+async fn start(app: &AppHandle, dictation: &Dictation, folder: &str, page: &str, lang: &str, sound: Option<mpsc::UnboundedReceiver<Vec<u8>>>, mut output: impl FnMut(Value) -> bool + Send + 'static) -> Result<(), String> {
     if lang.is_empty() || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(format!("Unknown language: {lang}"));
     }
@@ -127,8 +176,8 @@ async fn start(app: &AppHandle, dictation: &Dictation, folder: &str, page: &str,
     let task = tokio::spawn(async move {
         // Held until the end: when this task is over, Chrome and its microphone stop too.
         let _child = child;
-        listen(listener, key, page, sound, stopped, |message| output.send(message).is_ok()).await;
-        let _ = output.send(json!({ "ended": true }));
+        listen(listener, key, page, sound, stopped, &mut output).await;
+        output(json!({ "ended": true }));
     });
     *dictation.0.lock().await = Some(Running { stop, task });
     Ok(())

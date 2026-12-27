@@ -13,6 +13,10 @@ try {
     for (;;) if (await (await fetch(`${url}stop`)).text() === 'stop') break;
     await say({ who: 'others', line: 'Thank you.' }); await say({ ended: true }); note('finished'); process.exit();
   }
+  if (page.includes('voice message')) {
+    const bytes = (await (await fetch(`${url}sound`)).arrayBuffer()).byteLength;
+    await say({ listening: true }); await say({ line: `voice note words ${(bytes / 32000).toFixed(2)}` }); await say({ ended: true }); process.exit();
+  }
   // What Chrome says while Windows keeps the microphone to itself.
   if (process.env.AIO_MICROPHONE && readFileSync(process.env.AIO_MICROPHONE, 'utf8').startsWith('Deny')) { await say({ error: 'not-allowed' }); await say({ ended: true }); note('left'); process.exit(); }
   await say({ listening: true });

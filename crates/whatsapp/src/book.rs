@@ -199,7 +199,7 @@ impl Book {
     /// The badge needs only a count, even for accounts with more than one page of chats.
     pub fn unread(&self) -> Outcome<i64> {
         self.db().query_row("SELECT coalesce(sum(max(1, unread)), 0) FROM chats
-            WHERE unread <> 0 AND at > 0 AND archived = 0 AND muted >= 0 AND muted <= unixepoch() * 1000",
+            WHERE jid NOT LIKE '%@newsletter' AND jid NOT LIKE '%@broadcast' AND unread <> 0 AND at > 0 AND archived = 0 AND muted >= 0 AND muted <= unixepoch() * 1000",
             [], |row| row.get(0)).map_err(told)
     }
 
@@ -266,6 +266,19 @@ impl Book {
             row["in"] = self.name(row["chat"].as_str().unwrap_or_default()).into();
         }
         Ok(rows)
+    }
+
+    /// Adds the words of a voice message below its length. Searching finds them there, too.
+    pub fn written(&self, chat: &str, id: &str, words: &str) -> Outcome<()> {
+        let old = self.message(chat, id)?;
+        let text = format!("{}\n{}", old.text.lines().next().unwrap_or_default(), words.split_whitespace().collect::<Vec<_>>().join(" "));
+        self.db().execute("UPDATE messages SET text = ?3 WHERE chat = ?1 AND id = ?2 AND kind IN ('voice', 'audio')", params![old.chat, id, text]).map_err(told)?;
+        Ok(())
+    }
+
+    /// Messages with a sticker, the newest first.
+    pub fn stickers(&self) -> Outcome<Vec<Value>> {
+        self.rows("WHERE kind = 'sticker' AND gone = 0 ORDER BY at DESC LIMIT 600", [])
     }
 
     pub fn starred(&self, limit: usize) -> Outcome<Vec<Value>> {
@@ -386,6 +399,18 @@ mod tests {
         assert!(book.find("bud").unwrap_err().contains("Team Budi"));
         assert_eq!(book.find("+62 812-3456-789").unwrap(), "628123456789@s.whatsapp.net");
         assert!(book.find("0812 3456 789").unwrap_err().contains("country code") && book.find("Zoe").is_err());
+    }
+
+    #[test]
+    fn a_voice_message_gets_its_words() {
+        let folder = tempfile::tempdir().unwrap();
+        let book = Book::open(&folder.path().join("chats.db")).unwrap();
+        book.add(&Message { kind: "voice".into(), ..said("9@g.us", "v", "1@s.whatsapp.net", 1, "0:12") }).unwrap();
+        book.add(&said("9@g.us", "a", "1@s.whatsapp.net", 2, "old")).unwrap();
+        book.written("9@g.us", "v", "wrong").unwrap();
+        book.written("9@g.us", "v", "besok  jam\ntiga").unwrap();
+        book.written("9@g.us", "a", "x").unwrap();
+        assert_eq!((book.message("9@g.us", "v").unwrap().text.as_str(), book.message("9@g.us", "a").unwrap().text.as_str()), ("0:12\nbesok jam tiga", "old"));
     }
 
     #[test]

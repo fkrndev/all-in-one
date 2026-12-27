@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="{{lang}}">
+<meta charset="utf-8">
+<title>All in One Code voice message</title>
+<script>
+// Plays a voice message, without being heard, to the speech recognizer. It takes as long as the message is.
+let sending = Promise.resolve(), over = false, played = false, problem = null, tries = 0;
+const say = (message) => (sending = sending.then(() => fetch('say', { method: 'POST', body: JSON.stringify(message) })).catch(() => window.close()));
+async function finish() {
+  if (over) return;
+  over = true;
+  if (problem) say({ error: problem });
+  await say({ ended: true });
+  window.close();
+}
+function hear(track, began) {
+  const rec = new (window.SpeechRecognition ?? window.webkitSpeechRecognition)(), start = Date.now();
+  let sent = 0, open = '';
+  Object.assign(rec, { lang: '{{lang}}', continuous: true, interimResults: true });
+  rec.onaudiostart = () => { say({ listening: true }); began(rec); };
+  rec.onresult = (e) => {
+    const all = [...e.results], sure = all.filter((x) => x.isFinal).map((x) => x[0].transcript.trim());
+    for (const line of sure.slice(sent)) if (line) say({ line });
+    sent = sure.length;
+    open = all.filter((x) => !x.isFinal).map((x) => x[0].transcript).join('').trim();
+  };
+  rec.onerror = (e) => { if (!['no-speech', 'aborted'].includes(e.error)) problem = e.error; };
+  rec.onend = () => {
+    if (open) say({ line: open });
+    tries = Date.now() - start < 1500 ? tries + 1 : 0;
+    // A long pause can end it too early.
+    if (played || problem || tries > 3) finish(); else hear(track, began);
+  };
+  try { rec.start(track); } catch { problem = 'old-chrome'; finish(); }
+}
+async function run() {
+  const bytes = await (await fetch('sound')).arrayBuffer(), pcm = new DataView(bytes), n = bytes.byteLength >> 1;
+  const c = new AudioContext({ sampleRate: 16000 }), out = c.createMediaStreamDestination(), buffer = c.createBuffer(1, Math.max(1, n), 16000), data = buffer.getChannelData(0), node = c.createBufferSource();
+  for (let i = 0; i < n; i++) data[i] = pcm.getInt16(i * 2, true) / 32768;
+  await c.resume();
+  node.buffer = buffer;
+  node.connect(out);
+  let now = null, playing = false;
+  // The recognizer needs some silence to be sure of the last words.
+  node.onended = () => setTimeout(() => { played = true; now?.stop(); setTimeout(finish, 5000); }, 1500);
+  hear(out.stream.getAudioTracks()[0], (rec) => { now = rec; if (!playing) { playing = true; node.start(c.currentTime + 0.3); } });
+}
+if (!'{{lang}}'.startsWith('{')) run().catch(() => { problem = 'sound'; finish(); });
+</script>

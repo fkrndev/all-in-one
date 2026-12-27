@@ -178,6 +178,21 @@ impl Speech {
         Ok((port, key))
     }
 
+    /// All that is said in a recording, in whatever language it is. Long ones go in pieces, cut where it is quiet.
+    pub async fn whole(&self, app: &AppHandle, samples: &[i16]) -> Result<String, String> {
+        let mut out = Vec::new();
+        let mut rest = samples;
+        while !rest.is_empty() {
+            let at = cut(rest);
+            // Whisper makes something up when it hears nothing.
+            if loudness(&rest[..at]) > 0.002 {
+                out.push(self.text(app, &rest[..at], "auto").await?);
+            }
+            rest = &rest[at..];
+        }
+        Ok(out.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" "))
+    }
+
     async fn text(&self, app: &AppHandle, samples: &[i16], lang: &str) -> Result<String, String> {
         let (port, key) = self.engine(app).await?;
         let request = request(&key, samples, language(lang));
@@ -227,6 +242,15 @@ fn answer(reply: &[u8]) -> Option<String> {
     let text = serde_json::from_slice::<Value>(body.get(from..=to)?).ok()?["text"].as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
     let sound = [('[', ']'), ('(', ')'), ('*', '*')].iter().any(|(open, close)| text.starts_with(*open) && text.ends_with(*close));
     Some(if sound { String::new() } else { text })
+}
+
+/// Where the next piece ends: at most 50 seconds, at the quietest moment of the last ten.
+fn cut(samples: &[i16]) -> usize {
+    let (most, step) = (50 * SECOND, SECOND / 5);
+    if samples.len() <= most {
+        return samples.len();
+    }
+    (0..50).map(|i| most - 10 * SECOND + i * step).min_by(|a, b| loudness(&samples[*a..a + step]).total_cmp(&loudness(&samples[*b..b + step]))).unwrap_or(most) + step / 2
 }
 
 fn loudness(samples: &[i16]) -> f32 {
@@ -423,6 +447,15 @@ mod tests {
 
     fn tone(seconds: f32, volume: f32) -> Vec<i16> {
         (0..(seconds * SECOND as f32) as usize).map(|i| ((i as f32 * 0.2).sin() * volume * 32767.0) as i16).collect()
+    }
+
+    #[test]
+    fn long_recordings_are_cut_where_it_is_quiet() {
+        let mut samples = vec![8000i16; 120 * SECOND];
+        samples[45 * SECOND..46 * SECOND].fill(0);
+        let at = cut(&samples);
+        assert!((45 * SECOND..=46 * SECOND).contains(&at), "{at}");
+        assert_eq!(cut(&samples[..10 * SECOND]), 10 * SECOND);
     }
 
     #[test]

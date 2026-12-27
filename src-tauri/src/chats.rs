@@ -63,6 +63,34 @@ pub async fn whatsapp_stop(app: AppHandle, chats: State<'_, Chats>, forget: bool
     Ok(())
 }
 
+/// The sound of a voice message, for the interface to decode.
+#[tauri::command]
+pub async fn whatsapp_voice(app: AppHandle, chat: String, id: String) -> Result<tauri::ipc::Response, String> {
+    let saved = app.state::<Chats>().get(&app)?.act("file", &json!({ "chat": chat, "id": id })).await?;
+    if !matches!(saved["kind"].as_str(), Some("voice" | "audio")) {
+        return Err("That is not a voice message.".into());
+    }
+    std::fs::read(saved["path"].as_str().unwrap_or_default()).map(tauri::ipc::Response::new).map_err(|e| format!("The voice message could not be read: {e}"))
+}
+
+/// Puts a recording into a file, so that it can be sent. There is only one at a time.
+#[tauri::command]
+pub async fn whatsapp_recording(app: AppHandle, sound: String) -> Result<PathBuf, String> {
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.decode(sound).map_err(|e| e.to_string())?;
+    let folder = folder(&app)?.join("files");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let path = folder.join("recording.ogg");
+    std::fs::write(&path, data).map_err(|e| format!("The recording could not be saved: {e}"))?;
+    Ok(path)
+}
+
+/// Keeps the words of a voice message, so that it is written down only once.
+#[tauri::command]
+pub async fn whatsapp_written(app: AppHandle, chat: String, id: String, words: String) -> Result<(), String> {
+    app.state::<Chats>().get(&app)?.book().written(&chat, &id, &words)
+}
+
 /// What is kept here: `chats`, `messages`, `search`, `starred` or `find`.
 #[tauri::command]
 pub async fn whatsapp_read(app: AppHandle, what: String, args: Value) -> Answer {
@@ -77,6 +105,7 @@ pub async fn whatsapp_read(app: AppHandle, what: String, args: Value) -> Answer 
             "messages" => { let chat = book.find(&text("chat"))?; json!({ "chat": chat, "name": book.name(&chat), "messages": book.messages(&chat, limit, args["before"].as_i64())? }) }
             "search" => { let chat = args["chat"].as_str().map(|chat| book.find(chat)).transpose()?; book.search(&text("text"), chat.as_deref(), limit)?.into() }
             "starred" => book.starred(limit)?.into(),
+            "stickers" => chats.get(&app)?.stickers(limit)?.into(),
             "find" => { let chat = book.find(&text("chat"))?; json!({ "chat": chat, "name": book.name(&chat) }) }
             _ => return Err("Unknown request".into()),
         })

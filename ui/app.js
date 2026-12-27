@@ -410,6 +410,7 @@ const helping = assistant({
 // ---- WhatsApp ----
 
 const talks = whatsapp({
+  hearing: () => ({ lang: language(), local: hearsHere() }), channel: (run) => { const c = new window.__TAURI__.core.Channel(); c.onmessage = run; return c; },
   changed: (now) => { Object.assign(rail, now); whichPage(); },
   invoke, listen, guard, agents: () => [agents.claude, agents.codex, agents.devin], chosen, find: (id) => { const s = sessions.get(id); return s?.helperOf ? null : s; }, note: (s, text) => talk.note(s, text),
   think: (id) => think(id, quick(store.get('offers', {})[id]?.model ?? [])), pickFiles: () => invoke('pick_files'), reveal: (path) => invoke('reveal', { path }), openUrl: (url) => guard(() => invoke('open_url', { url })), shown: (node) => { scroll.replaceChildren(node); scroll.scrollTop = 0; },
