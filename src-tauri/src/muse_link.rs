@@ -301,6 +301,7 @@ impl Line {
     pub async fn open(app: &AppHandle) -> Result<(Self, News), String> {
         let mut child = command(app, BRIDGE)?.stdin(Stdio::piped()).spawn().map_err(|e| format!("Could not start the connection to Muse: {e}"))?;
         crate::tied::tie(&child);
+        crate::machine::agent(&child, "muse");
         let (mut stdin, stdout) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
         let (out, mut lines) = mpsc::unbounded_channel::<String>();
         tauri::async_runtime::spawn(async move {

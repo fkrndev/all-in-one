@@ -129,7 +129,7 @@ async fn create(app: &AppHandle, devin: &Devin, claude: &Sessions, agent: &str, 
     } else if agent == "codex" {
         app.state::<Codex>().create(app, cwd, about["title"].as_str().unwrap_or_default(), strings(&about["folders"]), false).await?
     } else if agent == "muse" {
-        app.state::<Muse>().create(app, cwd, about["title"].as_str().unwrap_or_default(), strings(&about["folders"]), false)?
+        app.state::<Muse>().create(app, cwd, about["title"].as_str().unwrap_or_default(), strings(&about["folders"]), false, false)?
     } else {
         devin.create(app, cwd, false).await?
     };

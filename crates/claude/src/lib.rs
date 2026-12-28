@@ -311,6 +311,7 @@ impl Claude {
         program: PathBuf,
         session: &str,
         options: &Options,
+        on_spawn: fn(&Child),
         on_event: impl Fn(Event) + Send + 'static,
         on_record: impl Fn(Value) + Send + 'static,
     ) -> Result<Self, String> {
@@ -337,6 +338,7 @@ impl Claude {
         #[cfg(windows)]
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = command.spawn().map_err(|e| format!("Could not start Claude Code ({}): {e}", program.display()))?;
+        on_spawn(&child);
         let stdout = child.stdout.take().expect("stdout is piped");
         let stdin = child.stdin.take().expect("stdin is piped");
         let errors = tail(child.stderr.take().expect("stderr is piped"));

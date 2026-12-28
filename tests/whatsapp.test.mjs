@@ -15,3 +15,13 @@ test('only what others would notice is asked about', () => {
   assert.ok(LOOKS.has('groups') && LOOKS.has('file'));
   for (const action of ['send', 'read', 'delete', 'online', 'leave_group', 'block', 'set_privacy', 'join_group']) assert.ok(!LOOKS.has(action), action);
 });
+
+test('what can be shown here is told by the name of the file', async () => {
+  const { showsAs, sizeOf } = await import('../ui/wa-view.js');
+  const as = (file, mime) => showsAs({ kind: 'file', file, mime });
+  assert.deepEqual([as('a.PDF'), as('CV.docx'), as('x.csv'), as('clip.mov'), as('p.png'), as('page.html'), as('song.mp3')], ['pdf', 'word', 'text', 'video', 'image', 'text', 'audio']);
+  // Programs and archives are only saved, whatever they claim to be.
+  assert.deepEqual([as('a.exe', 'application/pdf'), as('a.zip'), as('noname', 'application/pdf'), as('noname')], ['', '', 'pdf', '']);
+  assert.deepEqual([showsAs({ kind: 'video' }), showsAs({ kind: 'sticker' }), showsAs({ kind: 'location' })], ['video', 'image', '']);
+  assert.deepEqual([sizeOf(0), sizeOf(900), sizeOf(45_300), sizeOf(2_340_000)], ['', '900 B', '45 KB', '2.3 MB']);
+});

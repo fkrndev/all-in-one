@@ -564,7 +564,7 @@ async fn start(app: &AppHandle, store: &Store, id: &str, options: &Options) -> R
             eprintln!("{e}");
         }
     };
-    Claude::start(program(), &session, options, on_event, on_record).await
+    Claude::start(program(), &session, options, |child| crate::machine::agent(child, "claude"), on_event, on_record).await
 }
 
 /// `AIO_CLAUDE`, then PATH, then the default install location.

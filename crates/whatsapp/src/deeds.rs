@@ -220,6 +220,21 @@ pub fn sticker_in(message: &wa::Message) -> Option<&wa::message::StickerMessage>
     message.get_base_message().sticker_message.as_option()
 }
 
+/// The size, length and kind of the file in a message, and its small picture.
+pub fn glance(message: &wa::Message) -> (Value, Option<Vec<u8>>) {
+    let m = message.get_base_message();
+    if let Some(x) = m.video_message.as_option().or_else(|| m.ptv_message.as_option()) {
+        return (json!({ "mime": x.mimetype, "size": x.file_length, "seconds": x.seconds, "loops": x.gif_playback == Some(true) }), x.jpeg_thumbnail.clone());
+    }
+    if let Some(x) = m.document_message.as_option() {
+        return (json!({ "mime": x.mimetype, "size": x.file_length, "pages": x.page_count.filter(|n| *n > 0) }), x.jpeg_thumbnail.clone());
+    }
+    match m.image_message.as_option() {
+        Some(x) => (json!({ "mime": x.mimetype, "size": x.file_length }), x.jpeg_thumbnail.clone()),
+        None => (json!({}), None),
+    }
+}
+
 /// Sends a sticker anew instead of forwarding it. It is uploaded again, because WhatsApp drops old files.
 async fn sticker(app: &WhatsApp, client: &Arc<Client>, args: &Args<'_>) -> Outcome<Value> {
     let to = args.who("to")?;
@@ -455,8 +470,24 @@ pub async fn act(app: &WhatsApp, name: &str, raw: &Value) -> Outcome<Value> {
         "find_username" => seen(client.contacts().find_by_username(args.text("username")?.trim_start_matches('@'), None).await.map_err(no)?),
         "picture" => {
             let who = args.who("who")?;
+            let preview = args.yes("preview");
+            if who.to_non_ad_string().ends_with("@newsletter") {
+                let info = client.newsletter().get_metadata(&who).await.map_err(no)?;
+                let url = if preview { info.preview_url.or(info.picture_url) } else { info.picture_url.or(info.preview_url) };
+                return Ok(json!({ "url": url }));
+            }
+            let size = if preview { ProfilePictureType::Preview } else { ProfilePictureType::Full };
+            let request = |target| ProfilePictureRequest::new(target, size).timeout(Some(std::time::Duration::from_secs(8)));
             let target = if who.is_group() { ProfilePictureTarget::Group(&who) } else { ProfilePictureTarget::Contact(&who) };
-            match client.pictures().lookup(ProfilePictureRequest::new(target, ProfilePictureType::Full)).await.map_err(no)? { ProfilePictureLookup::Found(x) => json!({ "url": x.url }), other => seen(other) }
+            let mut result = client.pictures().lookup(request(target)).await.map_err(no)?;
+            // Community parents use a different endpoint. Never retry an access denial.
+            if preview && who.is_group() && matches!(result, ProfilePictureLookup::NotFound) {
+                result = client.pictures().lookup(request(ProfilePictureTarget::Community(&who))).await.map_err(no)?;
+            }
+            match result {
+                ProfilePictureLookup::Found(x) => json!({ "url": if x.url.is_empty() { x.direct_path } else { Some(x.url) } }),
+                other => seen(other),
+            }
         }
         "block" => { let who = args.who("who")?; if on { client.blocking().block(&who).await } else { client.blocking().unblock(&who).await }.map_err(no)?; done() }
         "blocked" => json!(client.blocking().get_blocklist().await.map_err(no)?.iter().map(|x| book.name(&x.jid.to_non_ad_string())).collect::<Vec<_>>()),
@@ -586,6 +617,19 @@ mod tests {
     fn names_of_files_stay_in_their_folder() {
         assert_eq!((safe("../../a:b.exe").as_str(), safe("..").as_str(), safe("CV Budi.pdf").as_str()), ("_.._a_b.exe", "file", "CV Budi.pdf"));
         assert_eq!((code("https://chat.whatsapp.com/AbC?x=1"), code("AbC")), ("AbC", "AbC"));
+    }
+
+    #[test]
+    fn a_file_is_described_before_it_is_loaded() {
+        let mut film = wa::Message::default();
+        film.video_message = MessageField::some({
+            let mut x = wa::message::VideoMessage::default();
+            (x.seconds, x.file_length, x.jpeg_thumbnail) = (Some(65), Some(9), Some(vec![1, 2]));
+            x
+        });
+        let (about, small) = glance(&film);
+        assert_eq!((&about["seconds"], &about["loops"], small), (&json!(65), &json!(false), Some(vec![1, 2])));
+        assert_eq!(glance(&wa::Message::default()), (json!({}), None));
     }
 
     #[test]

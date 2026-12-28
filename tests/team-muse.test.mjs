@@ -15,4 +15,9 @@ test('the server that is used decides who is asked, and each agent needs its own
   const devin = await crew.answer({ caller: s.id, kind: 'devin', tool: 'ask', args: { question: 'Which color?' } });
   assert.ok(devin.isError);
   assert.deepEqual([asked, made], [['muse', 'devin'], ['muse']]);
+  s.id = 'muse:2';
+  const claude = await crew.answer({ caller: s.id, kind: 'claude', tool: 'ask', args: { question: 'Which color?' } });
+  assert.match(claude.content[0].text, /Reply from Claude[^]*blue/);
+  assert.equal(asked.at(-1), 'claude');
+  assert.equal(made.at(-1), 'claude');
 });

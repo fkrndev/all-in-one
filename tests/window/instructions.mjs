@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { start } from './lib.mjs';
+
+const h = await start('test instructions'), { until, js } = h;
+const row = "[...document.querySelectorAll('#environment .row')].find((r) => r.querySelector('.label')?.textContent === 'Instructions')";
+const field = "document.querySelector('#side .code-edit')";
+await h.run(async () => {
+  await js("localStorage.removeItem('panel'); localStorage.setItem('agent', JSON.stringify('devin')); location.reload()");
+  await new Promise((r) => setTimeout(r, 1200));
+  await until('Instructions can be added', row + "?.querySelector('.action')?.innerText === 'Add'");
+  await js(row + ".querySelector('.action').click()");
+  await until('internal editor focused', field + ' && document.activeElement === ' + field);
+  await h.cdp('Input.insertText', { text: 'Check the tests first' });
+  await until('save button enabled', "!document.querySelector('#side .file-bar .primary').disabled");
+  await h.click('#side .file-bar .primary');
+  await until('saved', "document.querySelector('#side .file-bar')?.innerText.includes('Done')");
+  const file = h.repo + '\\AGENTS.md';
+  assert.equal(readFileSync(file, 'utf8').trim(), 'Check the tests first');
+  await js("[...document.querySelectorAll('#side .file-bar button')].find((b) => b.textContent === 'Done').click()");
+  await until('left edit mode', '!' + field);
+  await h.click('#toggle-environment');
+  await until('Instructions can be reopened', row + "?.querySelector('.action')?.innerText === 'Open'");
+  await js(row + ".querySelector('.action').click()");
+  await until('Open goes directly to editing', field + "?.value.includes('Check the tests first') && document.activeElement === " + field);
+  await h.cdp('Input.insertText', { text: 'second' });
+  await until('changed again', "!document.querySelector('#side .file-bar .primary').disabled");
+  await js(field + '.focus()');
+  for (const type of ['rawKeyDown', 'keyUp']) await h.cdp('Input.dispatchKeyEvent', { type, key: 's', code: 'KeyS', modifiers: 2, windowsVirtualKeyCode: 83 });
+  await until('saved again', "document.querySelector('#side .file-bar')?.innerText.includes('Done')");
+  assert.match(readFileSync(file, 'utf8'), /second/);
+});

@@ -72,6 +72,7 @@ impl Server {
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = command.spawn().map_err(|e| format!("Could not start Codex ({}): {e}", program.display()))?;
         crate::tied::tie(&child);
+        crate::machine::agent(&child, "codex");
         let (mut stdin, stdout) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"));
         let (out, mut lines) = mpsc::unbounded_channel::<String>();
         tauri::async_runtime::spawn(async move {

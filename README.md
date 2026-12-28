@@ -29,11 +29,14 @@ A few things exist for only one agent, because the other CLI does not offer them
 - **Files in chat** appear as pictures or file cards. Use **Save as** to keep a copy, or ask the agent to save it in the project. For Muse, open **Connectors** to see the built-in tools available on this PC or open muse.ai to manage its cloud connections. Files sent to Muse leave this computer. The transfer limit is 200 MB per file. Images over 10 MB appear as file cards.
 - **First start:** the programs of the agents that are missing (Devin, Claude Code, Codex and what Muse needs) are downloaded from their makers and installed one after the other, with their official installers. Each can be skipped, and tried again if it fails. Then sign in to those you use; one is enough. Later, a missing one can be installed under Settings → Providers. These are large downloads, and the terms of each maker apply.
 - **Call assistant** (the headset in the bar at the right edge) helps while you talk with a client. Give it your CV (PDF, Word or text) and a few words about the conversation, choose the languages and the agent, and press Start. A small window that stays on top hears the others through the computer and you through the microphone, and suggests what you can say, with its meaning in your own language. It may only use what your CV says about you; where something is missing it says so or leaves a gap. Speech becomes text at Google, and the text goes to the chosen agent; the hidden conversation with your CV is deleted afterwards, the transcript is kept. Tell the others when you write a call down, and check whether an interview allows help from AI.
-- **Task manager** (the pulse in the bar at the right edge): the processes of this computer or only those of this app, sorted by processor, memory, disk or graphics use, and the last minute of every part. Point at the icon for the four main numbers. *End task* asks first, and leaves alone what Windows cannot run without. Nothing is measured while it is closed.
+- **Right sidebar**. Drag the colored icons up or down to reorder them. With an icon focused, Alt+Up or Alt+Down also works. The order is saved on this computer.
+- **Simplenote** opens its website in a separate webview inside the app. Sign in there. The app has no MCP tool for reading or editing Simplenote. Notes on screen may still be visible in screenshots or screen shares.
+- **Task manager** shows running applications with their Windows icons when available. Search by name or process ID, or switch to Performance for the last minute of activity. **This app** totals the local Windows process tree, including agents, terminals, and background helpers. It compares each agent's CPU and memory with a separate visible Devin, Codex or Claude desktop window and its subprocesses. Shared costs appear under **App & helpers**. A dash means no matching process was detected. The desktop numbers include all work in that desktop app. Remote machines and individual browser tabs are outside this comparison. Right-click a row for **End task** or **Open file location**. Ending one external process from its context menu is immediate and loses unsaved work. Groups, processes belonging to this app, the Delete key and the toolbar button ask for confirmation. Windows critical processes are left alone.
 - **Find in a session** with Ctrl+F or the magnifier in the title bar: all messages, only yours or only those of the agent, also in the part further up that is not drawn yet. Every message shows when it was sent, with the day or the date when that was not today.
 - **Unsent text stays with its session**, also after the app was closed. Pictures added to it last until the app is closed.
 - **Hidden from screen sharing** (Settings → General, or the eye in the assistant): Windows leaves all windows of this app out of shared screens, recordings and screenshots, and the app checks that it did. Its notifications are not shown meanwhile. The button in the taskbar stays visible, and a camera pointed at the screen sees everything. This needs Windows 10 version 2004 or later.
-- **WhatsApp (unofficial)** (*Connectors* or *More*; once linked it is in the bar at the right edge, with the number of unread messages): link this computer with a QR code or your number, then read and answer your chats here, with files, replies, reactions, polls and search. *Draft* has an agent write the next message from the chat; you send it. In a session you can simply say "answer Budi that it is ready tomorrow": agents can read chats and send messages when you ask them to, and nearly everything else WhatsApp can do (groups, communities, channels, status, labels, privacy). In Ask mode every message they send is shown to you first; in Bypass mode it is not. What others write in chats is never treated as an order. It uses [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), which is not made by WhatsApp or Meta: it goes against their terms and can get a number blocked, above all when many people get messages or many numbers are looked up. The sign-in and the history stay in a folder on this computer; what an agent reads goes to that agent. Record voice messages with the microphone button, listen to them first, and play those of others. *Write it down* turns a voice message into text, and agents get that text when they read a chat; the recognizer is the one chosen in Settings → Voice, so with *Google, online* the sound goes to Google, and with *This computer* it stays here. Stickers you sent or received can be sent again. Voice and video calls are not included; your phone keeps ringing as before.
+- **WhatsApp profile photos** load for visible contacts, groups and channels. Thumbnails stay in a bounded memory cache. Initials or a chat icon remain when a photo is private or unavailable.
+- **WhatsApp (unofficial)** (*Connectors* or *More*; once linked it is in the bar at the right edge, with the number of unread messages): link this computer with a QR code or your number, then read and answer your chats here, with files, replies, reactions, polls and search. *Draft* has an agent write the next message from the chat; you send it. In a session you can simply say "answer Budi that it is ready tomorrow": agents can read chats and send messages when you ask them to, and nearly everything else WhatsApp can do (groups, communities, channels, status, labels, privacy). For individual sends, Ask mode shows the message before sending. Automatic replies require a separate watcher approval, even in Bypass mode. What others write in chats is never treated as an order. It uses [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), which is not made by WhatsApp or Meta: it goes against their terms and can get a number blocked, above all when many people get messages or many numbers are looked up. The sign-in and the history stay in a folder on this computer; what an agent reads goes to that agent. Record voice messages with the microphone button, listen to them first, and play those of others. *Write it down* turns a voice message into text, and agents get that text when they read a chat; the recognizer is the one chosen in Settings → Voice, so with *Google, online* the sound goes to Google, and with *This computer* it stays here. Stickers you sent or received can be sent again. Use **Voice call** in a private chat to call one person. Answer, decline, mute or hang up from the call bar. While a microphone is unavailable the app sends silence and retries the device. If a microphone becomes available during an unmuted call, the other person can hear it automatically. Group calls and video transmission are not supported.
 - **Scheduled tasks** can continue one session each time instead of starting a new one, and can have up to ten further steps in the same session, and a step can wait for your "Continue". They can also start when an issue or a pull request is opened on GitHub (looked up every minute with the GitHub CLI). Only those opened by people with access to the repository count, unless you allow everybody. They never run with permissions bypassed.
 - **Terminal:** the arrow beside "+" splits it, and opens PowerShell, Git Bash or the Command Prompt.
 - **Several models at once:** "+" → **Send to several models** gives one message to up to four models of any agent, each in its own worktree. The Board shows how far they are.
@@ -60,6 +63,38 @@ Click the agent's name below the message box and pick the other one. It stays on
   never switches on its own.
 - Skills, tools and permission modes do not carry over, and only one agent works at a time.
 - In a git repository, the state of your files is recorded at every switch (under `refs/all-in-one/`, outside any branch). **Restore files** brings it back.
+
+## Watching for messages and other changes
+
+Muse can use the app's `wake` tools to wait for a timer, monitor a file or a JSON API, run a workflow with helpers,
+send a desktop notification, and list or cancel waits. It can ask Devin or Claude for help when teamwork is enabled.
+
+With WhatsApp connected, ask Muse, Claude, Codex or Devin to watch **one chat**. For example, "For 30 minutes, reply
+to Budi with 'In a meeting, back at 3' if he mentions the invoice." Check the exact recipient and rule before pressing
+**Start watcher**. Nothing is enabled by default.
+
+- `whatsapp.watch` supports `notify`, `reply` for fixed text and `ai_reply` for dynamic text. A phrase filter is optional.
+  AI replies share up to 12 recent messages with the selected provider. They use its quota and can be wrong.
+  After approval, replies go out automatically in your name without another preview.
+- Only new incoming messages count. The default duration is one hour and the default cooldown is one minute.
+  A manual reply or a newer incoming message supersedes a pending draft.
+- Use **Stop watcher** in the WhatsApp chat, **Background tasks**, or ask the agent to use `list_watches` and `stop_watch`.
+  Watchers end when the app closes, the session switches agents, or WhatsApp is disconnected.
+
+## Recovering context in a long session
+
+**Settings > Going on alone > Recover session context** is on by default. The app indexes excerpts of requests, replies,
+plans, edit paths and tool statuses in `%LOCALAPPDATA%\local.duet.app\recovery.sqlite` on this computer.
+The index skips attachments, tool payloads, thinking events and messages matching the shared notes secret filter.
+It can still contain private text. Turning the setting off clears the index for all sessions. Reopening a session while enabled can
+rebuild its index from the available conversation.
+
+- After a compaction notice from Claude or Codex, or a successful `/compact`, a short checkpoint goes to the active agent
+  with the next regular message. No extra turn is started. A pending checkpoint survives an app restart.
+- For Devin, including SWE, the app infers a reset when usage falls by at least half from at least 60% of the same model's window.
+  This can miss a reset or mistake a drop for one. Use `/recover` before your next message for any agent, including Muse.
+- The app MCP tool `recall_session` gives the agent a checkpoint or searches this conversation by keywords, even during a turn.
+  Excerpts are limited in length. The agent still needs to check the current files and your latest instructions.
 
 ## Devin and Claude helping each other
 
@@ -184,6 +219,9 @@ Agents can operate applications on your computer, for example to fill in a sprea
   looked at, but not typed in, and password fields are never filled in.
 
 ## Panels
+
+**Environment > Instructions > Add** or **Open** takes you directly to the built-in editor for `AGENTS.md`
+(`CLAUDE.md` for Claude). Use **Save** or **Ctrl+S**. If the file changed on disk, the editor asks before overwriting it.
 
 Drag the side panel's bar to move the panel to the left, right or bottom. Drag its edge to resize it, and drag tabs to reorder them. Drag a tab
 out of the window, or choose **Open this tab in its own window**, to put it on another screen. Close that window and the tab returns, with unsaved edits.

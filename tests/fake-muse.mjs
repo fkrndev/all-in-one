@@ -25,6 +25,13 @@ async function answer(whole) {
   if (text.includes('LATER')) { await say('It takes a moment.'); await sleep(7000); store.seq++; keep(); return message('assistant', '', true, seq + 1, { files: [{ ...picture, label: 'A late sun', path: 'sandbox://workspace/late.png' }], widget: true }); }
   if (text.includes('SAVE')) return say(block({ tool: 'download', from: 'workspace/sun.png', path: 'pictures/sun.png' }));
   if (text.includes('UPLOAD')) return say(block({ tool: 'upload', path: 'pictures/sun.png' }));
+  if (text === 'WATCH_CONTACT') return say(block({ tool: 'use', server: 'whatsapp', name: 'watch', args: { chat: '6281@s.whatsapp.net', mode: 'ai_reply', instruction: 'Reply politely about zebra' } }));
+  if (text.startsWith('Draft one short, natural') && text.includes('zebra')) return say('{"reply":"Hello from Muse"}');
+  if (text.includes('MUSE_WATCH')) return say([
+    { tool: 'use', server: 'wake', name: 'after', args: { seconds: 240, note: 'check zebra' } },
+    { tool: 'use', server: 'wake', name: 'list_waits', args: {} },
+    { tool: 'use', server: 'wake', name: 'cancel_wait', args: { id: 'all' } },
+  ].map(block).join('\n'));
   if (text.includes('REPORT')) return say(block({ tool: 'use', server: 'app', name: 'show_file', args: { path: 'note me.txt', caption: 'Local report' } }));
   if (text.includes('SERVERS')) return say(`${block({ tool: 'tools' })}\n${block({ tool: 'tools', server: 'notes' })}\n${block({ tool: 'use', server: 'notes', name: 'remember', args: { note: 'Muse was here' } })}\n${block({ tool: 'use', server: 'notes', name: 'nothing' })}`);
   // One of this chat, and one of another.

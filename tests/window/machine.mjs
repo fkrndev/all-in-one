@@ -15,6 +15,9 @@ await h.run(async () => {
     await js(`${id('open-machine')}.dispatchEvent(new PointerEvent('pointerleave'))`); await until('gone with the mouse', `!document.querySelector('#machine-tip:popover-open')`);
     await click('#open-machine'); await until('processes with numbers', `document.querySelectorAll('.machine tbody tr').length > 15 && /\\d+%\\s*Memory/.test(${page})`, 20000); await h.shot('machine-processes');
     await press('This app'); await until('only this app', `/aio-test/.test(${page}) && !/explorer/i.test(${page}) && !(${row})`);
+    await until('live app total and a separate column for desktop windows', "document.querySelector('.machine-total')?.innerText.includes('CPU') && document.querySelector('.machine-comparison')?.innerText.includes('Separate desktop GUI')");
+    await until('the running agent and its child are counted', "document.querySelector('.machine-comparison tbody tr td')?.innerText.includes('CPU') && [...document.querySelectorAll('.machine-list tbody .machine-name')].some(x => /Devin.*node/i.test(x.innerText))");
+    await h.shot('machine-app');
     await press('All'); await js(`(() => { const f = document.querySelector('.machine input'); f.value = '${name}'; f.dispatchEvent(new Event('input')); })()`); await until('finds one', `document.querySelectorAll('.machine tbody tr').length === 1 && !!(${row})`, 10000);
     await js(`(${row}).click()`); await press('End task'); await until('asks first', `/End ${name}\\?[^]*not saved/.test(document.querySelector('.dialog')?.innerText)`); await js(`document.querySelector('.dialog .danger-fill').click()`);
     if (await Promise.race([over, new Promise((r) => setTimeout(() => r('still there'), 10000))]) === 'still there') throw new Error('FAILED: the process was not ended'); console.log('OK   ended');

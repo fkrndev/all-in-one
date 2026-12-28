@@ -10,7 +10,7 @@ export function asksUser(text) {
 }
 
 export function alarm({ setting, failed, present, watching = () => false }) {
-  let sound = null, playing = null, ringing = false, shown = false;
+  let calling = null, sound = null, playing = null, ringing = false, shown = false;
   // Sessions still waiting for the user; the alarm rings while this list is not empty and nobody looks at All in One Code.
   const waiting = new Set();
 
@@ -76,6 +76,14 @@ export function alarm({ setting, failed, present, watching = () => false }) {
       quiet();
     },
     ring() { if (ringing) ring('urgent'); },
+    /** Someone calls: rings until this is told that it is over, with `null`. */
+    calls(name) {
+      if (!name) { if (calling) { clearInterval(calling); calling = null; playing?.stop(); playing = null; if (!waiting.size) clear(); } return; }
+      if (calling) return;
+      ring('urgent');
+      calling = setInterval(() => ring('urgent'), 4000);
+      if (!present()) send({ id: 'whatsapp' }, name, 'Is calling you on WhatsApp', true);
+    },
     preview: sing,
   };
 }

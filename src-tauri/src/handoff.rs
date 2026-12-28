@@ -49,7 +49,8 @@ pub fn said(blocks: &[Value], mark: &str) -> Vec<Value> {
     if !files.is_empty() {
         meta[FILES] = files.into();
     }
-    blocks.iter().filter(|block| !is_file(block)).map(|block| json!({ "sessionUpdate": "user_message_chunk", "content": block, "_meta": meta })).collect()
+    let checkpoint = |block: &&Value| block["text"].as_str().is_some_and(|t| t.starts_with("<handoff id=\"recovery-") && t.trim_end().ends_with(CLOSE));
+    blocks.iter().filter(|block| !is_file(block) && !checkpoint(block)).map(|block| json!({ "sessionUpdate": "user_message_chunk", "content": block, "_meta": meta })).collect()
 }
 
 /// How many bytes of conversation fit: `window` and `used` are the tokens the model can hold and already holds, `message` the bytes the

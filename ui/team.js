@@ -69,7 +69,7 @@ export function team({ find, allow, create, run, cancel, changed, within = ANSWE
     async answer({ caller, tool, args = {}, kind }) {
       const s = find(caller);
       if (!s) return failure('This session is not open in All in One Code.');
-      const other = kind === 'muse' ? agents.muse : otherThan(agentOf(s));
+      const other = kind === 'muse' ? agents.muse : kind === 'claude' ? agents.claude : otherThan(agentOf(s));
       if (tool === 'wait') {
         const job = s.jobs?.get(String(args.job));
         return job ? settle(s, job) : failure(`There is no job “${args.job}”.`);

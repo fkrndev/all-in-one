@@ -126,6 +126,6 @@ async fn a_dead_agent_fails_waiting_and_later_requests() {
 
 #[tokio::test]
 async fn a_missing_program_is_reported() {
-    let result = Agent::start(tokio::process::Command::new("program-that-does-not-exist"), false, |_| {}).await;
+    let result = Agent::start(tokio::process::Command::new("program-that-does-not-exist"), false, |_| {}, |_| {}).await;
     assert!(result.err().unwrap().contains("program-that-does-not-exist"));
 }

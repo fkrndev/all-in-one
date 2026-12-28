@@ -39,6 +39,7 @@ await h.run(async () => {
   await send('LATER please'); await has('done before the picture is', 'It takes a moment.'); await until('and shows it once it comes', `/A late sun/.test(${log})`, 20000);
   await send('SAVE it'); await asked('asks before it saves', 'sun.png'); await js(h.allow); await has('saved here', 'Saved as'); ok('the file is there', readFileSync(join(h.repo, 'pictures', 'sun.png')).length > 50);
   await send('UPLOAD it'); await has('gets a picture of this computer', 'ATTACHED image sun.png');
+  await send('MUSE_WATCH'); await has('Muse starts a wait, sees it and cancels it', 'Canceled:'); ok('Muse waits in its own session', await js(log + ".includes('check zebra')"));
   await send('REPORT'); await has('a local document in the conversation', 'Local report');
   await send('SERVERS please'); await has('uses the tools of the app', 'Result 4 of 4: failed'); ok('knows them', await js(`/Result 1 of 4: ok\\][^]*notes: notes about[^]*Result 2 of 4: ok\\][^]*remember[^]*Result 3 of 4: ok/.test(${log})`), await js(log));
   seen = visits; await js(`${id('open-muse')}.click()`); for (let i = 0; i < 40 && !visitsAfter(); i++) await sleep(250); ok('muse.ai opens in its own window', visitsAfter());

@@ -5,6 +5,18 @@ use serde_json::Value;
 use std::sync::{Arc, Mutex};
 use tauri::State;
 
+/// An accounting job includes descendants whose launcher exits between samples.
+/// It has no shutdown policy: only the separate job in tied.rs ends children.
+pub fn watch_children() {
+    #[cfg(windows)]
+    imp::watch_children();
+}
+
+pub fn agent(_child: &tokio::process::Child, _name: &'static str) {
+    #[cfg(windows)]
+    imp::register(_child, _name);
+}
+
 #[derive(Clone, Default)]
 pub struct Machine(Arc<Mutex<Option<imp::Meter>>>);
 
@@ -21,6 +33,12 @@ pub async fn machine(machine: State<'_, Machine>, processes: bool) -> Result<Val
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The file of a program and its icon as a PNG, asked by one of its processes. Windows keeps those of some system processes to itself.
+#[tauri::command]
+pub async fn program_look(id: u32, started: String) -> Value {
+    tauri::async_runtime::spawn_blocking(move || imp::look(id, started.parse().unwrap_or_default()).unwrap_or(Value::Null)).await.unwrap_or(Value::Null)
 }
 
 /// Ends processes, each named with the time it started, because Windows gives the number of an ended process to a new one.
@@ -43,6 +61,9 @@ mod imp {
             Err("This page only works on Windows.".into())
         }
     }
+    pub fn look(_: u32, _: i64) -> Option<Value> {
+        None
+    }
     pub fn end(_: u32, _: i64) -> Result<(), String> {
         Err("This only works on Windows.".into())
     }
@@ -53,6 +74,14 @@ mod imp {
     use serde_json::{Value, json};
     use std::collections::{BTreeMap, HashMap, HashSet};
     use std::time::{Duration, Instant};
+    use std::sync::{Mutex, OnceLock};
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
     use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS};
     use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
     use windows::Win32::System::Performance::{
@@ -60,8 +89,79 @@ mod imp {
     };
     use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
     use windows::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    use windows::Win32::System::Threading::{GetProcessTimes, IsProcessCritical, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess};
-    use windows::core::{BOOL, HSTRING, PCWSTR};
+    use windows::Win32::System::Threading::{GetProcessTimes, IsProcessCritical, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess};
+    use windows::Win32::Graphics::Gdi::{BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, SelectObject};
+    use windows::Win32::UI::Shell::ExtractIconExW;
+    use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DestroyIcon, DrawIconEx, HICON};
+    use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
+
+    static JOB: OnceLock<usize> = OnceLock::new();
+    type Identity = (u32, i64);
+    static AGENTS: Mutex<Vec<(Identity, &'static str)>> = Mutex::new(Vec::new());
+
+    pub(super) fn watch_children() {
+        // SAFETY: the handle is kept for the life of the app. If Windows won't allow
+        // a nested job, the process tree and the registered roots still work.
+        unsafe {
+            let Ok(job) = CreateJobObjectW(None, None) else { return };
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            if SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size_of_val(&limits) as u32).is_err()
+                || AssignProcessToJobObject(job, GetCurrentProcess()).is_err() || JOB.set(job.0 as usize).is_err() {
+                let _ = CloseHandle(job);
+            }
+        }
+    }
+
+    fn members(count: usize) -> HashSet<u32> {
+        let Some(job) = JOB.get() else { return HashSet::new() };
+        // JOBOBJECT_BASIC_PROCESS_ID_LIST: two DWORD counts, then pointer-sized IDs.
+        let header = 8 / size_of::<usize>();
+        let mut data = vec![0usize; header + count + 64];
+        // SAFETY: the buffer is aligned for the header and the array and sized in bytes.
+        unsafe {
+            if QueryInformationJobObject(Some(HANDLE(*job as _)), JobObjectBasicProcessIdList, data.as_mut_ptr().cast(), size_of_val(data.as_slice()) as u32, None).is_err() {
+                return HashSet::new();
+            }
+        }
+        data[header..].iter().filter(|&&id| id != 0).map(|&id| id as u32).collect()
+    }
+
+    pub(super) fn register(child: &tokio::process::Child, name: &'static str) {
+        let (Some(id), Some(raw)) = (child.id(), child.raw_handle()) else { return };
+        let mut times = [FILETIME::default(); 4];
+        let [made, exit, kernel, user] = &mut times;
+        // SAFETY: child owns the handle and all four output slots are distinct.
+        if unsafe { GetProcessTimes(HANDLE(raw.cast()), made, exit, kernel, user) }.is_ok() {
+            let started = (made.dwHighDateTime as i64) << 32 | made.dwLowDateTime as i64;
+            let mut roots = AGENTS.lock().unwrap();
+            if roots.len() >= 256 && roots.len().is_multiple_of(128) {
+                if let Ok(list) = all() {
+                    let live: HashSet<_> = list.iter().map(|p| (p.id, p.started)).collect();
+                    roots.retain(|(key, _)| live.contains(key));
+                }
+            }
+            roots.push(((id, started), name));
+        }
+    }
+
+    fn windows_with_ui() -> HashSet<u32> {
+        unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
+            // SAFETY: EnumWindows calls us synchronously with the set below.
+            unsafe {
+                if IsWindowVisible(hwnd).as_bool() {
+                    let mut pid = 0;
+                    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                    (*(data.0 as *mut HashSet<u32>)).insert(pid);
+                }
+            }
+            BOOL(1)
+        }
+        let mut pids = HashSet::new();
+        // SAFETY: the callback borrows this local for this call only.
+        let _ = unsafe { EnumWindows(Some(visit), LPARAM((&raw mut pids) as isize)) };
+        pids
+    }
 
     /// Values above 100 percent are kept; without this, Windows cuts them off, also for the speed of the processor.
     const NOCAP: u32 = 0x8000;
@@ -93,6 +193,7 @@ mod imp {
         /// Processor time and bytes moved of every process at the last look at them.
         before: Option<(Instant, HashMap<(u32, i64), (i64, u64)>)>,
         looked: Option<Instant>,
+        origins: HashMap<Identity, &'static str>,
     }
     // SAFETY: the handles belong to no thread, and the mutex around the meter lets one thread use them at a time.
     unsafe impl Send for Meter {}
@@ -130,6 +231,7 @@ mod imp {
                 base: about.as_ref().and_then(|key| key.get_u32("~MHz").ok()).unwrap_or_default(),
                 before: None,
                 looked: None,
+                origins: HashMap::new(),
             })
         }
 
@@ -180,10 +282,15 @@ mod imp {
             let gpu = self.values("gpu");
             let mut answer = json!({ "cpu": self.cpu(), "memory": memory()?, "disks": self.disks(), "networks": self.networks(), "gpus": self.gpus(&gpu), "up": unsafe { GetTickCount64() } / 1000 });
             if processes {
+                let mut agents = AGENTS.lock().unwrap();
                 let (now, list) = (Instant::now(), all()?);
                 let (then, old) = self.before.take().unwrap_or_else(|| (now, HashMap::new()));
                 let seconds = now.duration_since(then).as_secs_f64().max(0.001);
-                let own = family(std::process::id(), &list);
+                let live: HashSet<_> = list.iter().map(|p| (p.id, p.started)).collect();
+                agents.retain(|(key, _)| live.contains(key));
+                let roots = agents.clone();
+                drop(agents);
+                let (own, gui) = classify(std::process::id(), &list, members(list.len()), &roots, &windows_with_ui(), &mut self.origins);
                 let mut graphics: HashMap<u32, f64> = HashMap::new();
                 for (id, _, _, value) in gpu.iter().filter_map(|(name, value)| engine(name).map(|(id, card, part)| (id, card, part, *value))) {
                     let most = graphics.entry(id).or_default();
@@ -194,6 +301,7 @@ mod imp {
                     let (time, moved) = old.get(&(p.id, p.started)).copied().unwrap_or((p.time, p.moved));
                     json!({
                         "id": p.id, "parent": p.parent, "started": p.started.to_string(), "name": p.name, "own": own.contains(&p.id), "memory": p.memory,
+                        "agent": self.origins.get(&(p.id, p.started)).filter(|&&tag| tag != "app"), "gui": gui.get(&p.id),
                         "cpu": (p.time - time).max(0) as f64 / 1e7 / seconds / f64::from(self.cores) * 100.0,
                         "disk": p.moved.saturating_sub(moved) as f64 / seconds, "gpu": graphics.get(&p.id).copied().unwrap_or_default().min(100.0),
                     })
@@ -342,14 +450,145 @@ mod imp {
         }
     }
 
-    pub fn end(id: u32, started: i64) -> Result<(), String> {
-        struct Open(HANDLE);
-        impl Drop for Open {
-            fn drop(&mut self) {
-                // SAFETY: opened below and closed once.
-                let _ = unsafe { CloseHandle(self.0) };
+    // Process names alone cannot distinguish a desktop window from a CLI.
+    fn desktop(name: &str) -> Option<&'static str> {
+        match name.to_ascii_lowercase().as_str() {
+            "devin.exe" | "devin desktop.exe" => Some("devin"),
+            "codex.exe" | "codex desktop.exe" => Some("codex"),
+            "claude.exe" | "claude code.exe" | "claude desktop.exe" => Some("claude"),
+            _ => None,
+        }
+    }
+
+    fn classify(
+        root: u32, list: &[Process], mut own: HashSet<u32>, roots: &[(Identity, &'static str)],
+        windows: &HashSet<u32>, previous: &mut HashMap<Identity, &'static str>,
+    ) -> (HashSet<u32>, HashMap<u32, &'static str>) {
+        let mut names = HashMap::new();
+        let current: HashMap<_, _> = list.iter().map(|p| (p.id, p.started)).collect();
+        own.extend(family(root, list));
+        for p in list {
+            if let Some(&name) = previous.get(&(p.id, p.started)) {
+                own.insert(p.id);
+                if name != "app" { names.insert(p.id, name); }
             }
         }
+        for &((pid, start), name) in roots {
+            if current.get(&pid) == Some(&start) {
+                own.insert(pid);
+                names.insert(pid, name);
+            }
+        }
+        // Propagate ownership and agent labels separately, including through shells.
+        loop {
+            let before = (own.len(), names.len());
+            for p in list {
+                if p.id == 0 || !own.contains(&p.parent) || !current.get(&p.parent).is_some_and(|&at| at <= p.started) { continue; }
+                own.insert(p.id);
+                if let Some(&tag) = names.get(&p.parent) { names.entry(p.id).or_insert(tag); }
+            }
+            if before == (own.len(), names.len()) { break; }
+        }
+        *previous = list.iter().filter(|p| own.contains(&p.id)).map(|p| ((p.id, p.started), names.get(&p.id).copied().unwrap_or("app"))).collect();
+        let mut gui = HashMap::new();
+        for p in list.iter().filter(|p| !own.contains(&p.id) && windows.contains(&p.id)) {
+            if let Some(name) = desktop(&p.name) {
+                for id in family(p.id, list) {
+                    if !own.contains(&id) { gui.entry(id).or_insert(name); }
+                }
+            }
+        }
+        (own, gui)
+    }
+
+    struct Open(HANDLE);
+    impl Drop for Open {
+        fn drop(&mut self) {
+            // SAFETY: opened once by whoever made this, and closed once.
+            let _ = unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    pub fn look(id: u32, started: i64) -> Option<Value> {
+        let mut name = [0u16; 1024];
+        let mut length = name.len() as u32;
+        // SAFETY: every pointer is to a local that outlives the call, and the handle is open until the end.
+        let path = unsafe {
+            let process = Open(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?);
+            let mut times = [FILETIME::default(); 4];
+            let [made, exit, kernel, user] = &mut times;
+            GetProcessTimes(process.0, made, exit, kernel, user).ok()?;
+            if ((made.dwHighDateTime as i64) << 32 | made.dwLowDateTime as i64) != started {
+                return None;
+            }
+            QueryFullProcessImageNameW(process.0, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut length).ok()?;
+            String::from_utf16_lossy(&name[..length as usize])
+        };
+        let icon = icon(&path).map(|data| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data));
+        Some(json!({ "path": path, "icon": icon }))
+    }
+
+    /// The icon a program shows in the Explorer, 32 pixels wide.
+    fn icon(path: &str) -> Option<Vec<u8>> {
+        let (mut large, wide) = (HICON::default(), HSTRING::from(path));
+        // SAFETY: the path ends with a zero and lives until the call is over; one icon is asked for, and there is room for one.
+        if unsafe { ExtractIconExW(&wide, 0, Some(&mut large), None, 1) } == 0 || large.is_invalid() {
+            return None;
+        }
+        // SAFETY: the icon was just made for this process.
+        let data = unsafe { pixels(large) };
+        // SAFETY: as above; it is not used after this.
+        let _ = unsafe { DestroyIcon(large) };
+        let (size, data) = data?;
+        let mut out = Vec::new();
+        let mut png = png::Encoder::new(&mut out, size, size);
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        png.write_header().ok()?.write_image_data(&data).ok()?;
+        Some(out)
+    }
+
+    /// Draws the icon onto black and onto white: where both are the same, it is solid. That also works for old icons without transparency of
+    /// their own.
+    ///
+    /// # Safety
+    /// `icon` has to be a valid icon.
+    unsafe fn pixels(icon: HICON) -> Option<(u32, Vec<u8>)> {
+        const SIZE: i32 = 32;
+        const COUNT: usize = (SIZE * SIZE * 4) as usize;
+        let about = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: SIZE, biHeight: -SIZE, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        // SAFETY: the canvas and the picture are made here, used only here, and released below; the picture has COUNT bytes.
+        unsafe {
+            let canvas = CreateCompatibleDC(None);
+            let mut bytes = std::ptr::null_mut();
+            let Ok(picture) = CreateDIBSection(Some(canvas), &about, DIB_RGB_COLORS, &mut bytes, None, 0) else {
+                let _ = DeleteDC(canvas);
+                return None;
+            };
+            let old = SelectObject(canvas, picture.into());
+            let on = |shade: u8| {
+                std::ptr::write_bytes(bytes.cast::<u8>(), shade, COUNT);
+                let drawn = DrawIconEx(canvas, 0, 0, icon, SIZE, SIZE, 0, None, DI_NORMAL).is_ok();
+                let _ = GdiFlush();
+                drawn.then(|| std::slice::from_raw_parts(bytes.cast::<u8>(), COUNT).to_vec())
+            };
+            let both = on(0).zip(on(255));
+            SelectObject(canvas, old);
+            let _ = DeleteObject(picture.into());
+            let _ = DeleteDC(canvas);
+            let (black, white) = both?;
+            let mut out = Vec::with_capacity(COUNT);
+            for (b, w) in black.chunks_exact(4).zip(white.chunks_exact(4)) {
+                let clear = (0..3).map(|i| w[i].saturating_sub(b[i])).max().unwrap_or_default();
+                let solid = 255 - clear;
+                let full = |x: u8| if solid == 0 { 0 } else { (u32::from(x) * 255 / u32::from(solid)).min(255) as u8 };
+                out.extend([full(b[2]), full(b[1]), full(b[0]), solid]);
+            }
+            Some((SIZE as u32, out))
+        }
+    }
+
+    pub fn end(id: u32, started: i64) -> Result<(), String> {
         if id == std::process::id() {
             return Err("This is All in One Code itself. Close its window instead.".into());
         }
@@ -387,6 +626,18 @@ mod imp {
         }
 
         #[test]
+        fn programs_have_their_own_icon() {
+            let path = format!(r"{}\explorer.exe", std::env::var("SystemRoot").unwrap());
+            let data = icon(&path).unwrap();
+            let mut image = png::Decoder::new(std::io::Cursor::new(data)).read_info().unwrap();
+            let mut pixels = vec![0; image.output_buffer_size().unwrap()];
+            image.next_frame(&mut pixels).unwrap();
+            // Something is there, and something around it is clear.
+            assert!(pixels.chunks(4).any(|p| p[3] == 255) && pixels.chunks(4).any(|p| p[3] == 0));
+            assert!(look(std::process::id(), 1).is_none());
+        }
+
+        #[test]
         fn only_the_right_process_is_ended() {
             let mut child = std::process::Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
             let found = all().unwrap().into_iter().find(|p| p.id == child.id()).unwrap();
@@ -396,6 +647,27 @@ mod imp {
             end(found.id, found.started).unwrap();
             assert_eq!(child.wait().unwrap().code(), Some(1));
             assert!(end(std::process::id(), 0).is_err());
+        }
+
+        #[test]
+        fn tracks_agents_orphans_and_separate_windows() {
+            let process = |id, parent, started, name: &str| Process {
+                id, parent, started, name: name.into(), threads: 1, time: 0, memory: 0, moved: 0,
+            };
+            let mut list = vec![
+                process(1, 0, 1, "aio.exe"), process(2, 1, 2, "cmd.exe"), process(3, 2, 3, "node.exe"),
+                process(4, 0, 4, "Codex.exe"), process(5, 4, 5, "helper.exe"), process(6, 0, 6, "claude.exe"),
+                process(7, 99, 7, "server.exe"), process(8, 7, 8, "worker.exe"),
+            ];
+            let mut history = HashMap::new();
+            let (own, gui) = classify(1, &list, HashSet::from([7]), &[((2, 2), "devin")], &HashSet::from([4]), &mut history);
+            assert_eq!(own, HashSet::from([1, 2, 3, 7, 8]));
+            assert_eq!(gui, HashMap::from([(4, "codex"), (5, "codex")]));
+            assert_eq!(history[&(3, 3)], "devin");
+            list[1] = process(2, 0, 10, "claude.exe");
+            let (own, _) = classify(1, &list, HashSet::new(), &[((2, 2), "devin")], &HashSet::new(), &mut history);
+            assert!(!own.contains(&2));
+            assert_eq!(history[&(3, 3)], "devin");
         }
 
         #[test]

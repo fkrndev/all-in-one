@@ -2,9 +2,11 @@
 //! Codes, keys and the content of messages are never printed.
 
 pub mod book;
+mod calls;
 mod deeds;
 mod talk;
 
+pub use calls::{Ends, PIECE, Sound};
 pub use deeds::DEEDS;
 
 use book::{Book, Outcome};
@@ -17,7 +19,25 @@ use whatsapp_rust::prelude::*;
 use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::{PresencePolicy, waproto};
 
-/// Told about everything the interface shows: `state`, `message`, `chat`, `typing`, `call` and `alert`.
+// Channel metadata uses a CDN path, contacts generally return an absolute URL.
+fn portrait_url(value: &str) -> Option<String> {
+    let address = if value.starts_with('/') { format!("https://mmg.whatsapp.net{value}") } else { value.to_owned() };
+    let url = url::Url::parse(&address).ok()?;
+    let host = url.domain()?;
+    let known = ["whatsapp.net", "whatsapp.com", "fbcdn.net"].iter().any(|domain| host == *domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.')));
+    (known && url.scheme() == "https" && url.port().is_none() && url.username().is_empty() && url.password().is_none()).then(|| url.to_string())
+}
+
+#[test]
+fn portrait_addresses() {
+    assert_eq!(portrait_url("/v/p.jpg?x=1").as_deref(), Some("https://mmg.whatsapp.net/v/p.jpg?x=1"));
+    assert!(portrait_url("https://pps.whatsapp.net/v/photo").is_some());
+    for bad in ["http://pps.whatsapp.net/x", "https://notwhatsapp.net/x", "https://whatsapp.net.example.org/", "file:///a"] {
+        assert!(portrait_url(bad).is_none());
+    }
+}
+
+/// Told about everything the interface shows: `state`, `message`, `chat`, `typing`, `line` (the call), `call` and `alert`.
 pub type Tell = Arc<dyn Fn(Value) + Send + Sync>;
 
 #[derive(Default)]
@@ -35,6 +55,7 @@ pub(crate) struct Shared {
     pub book: Book,
     pub folder: PathBuf,
     now: Mutex<Now>,
+    call: Mutex<Option<calls::Call>>,
     tell: Tell,
 }
 
@@ -71,7 +92,7 @@ impl WhatsApp {
         std::fs::create_dir_all(folder).map_err(|e| format!("The WhatsApp folder could not be made: {e}"))?;
         let book = Book::open(&folder.join("chats.db"))?;
         let now = Mutex::new(Now { state: "off", ..Now::default() });
-        Ok(Self { shared: Arc::new(Shared { book, folder: folder.to_owned(), now, tell }), running: tokio::sync::Mutex::default(), pretend: std::env::var_os("AIO_WHATSAPP_PRETEND").map(PathBuf::from) })
+        Ok(Self { shared: Arc::new(Shared { book, folder: folder.to_owned(), now, call: Mutex::default(), tell }), running: tokio::sync::Mutex::default(), pretend: std::env::var_os("AIO_WHATSAPP_PRETEND").map(PathBuf::from) })
     }
 
     pub fn book(&self) -> &Book {
@@ -222,12 +243,34 @@ impl WhatsApp {
         Ok(out)
     }
 
+    /// What a message tells about its file without loading it, and the small picture that comes with it.
+    pub fn glance(&self, chat: &str, id: &str) -> Outcome<(Value, Option<Vec<u8>>)> {
+        Ok(deeds::glance(&talk::decode(&self.book().message(chat, id)?.raw)?))
+    }
+
+    /// Only a thumbnail from the linked account. The URL stays out of the webview.
+    pub async fn portrait(&self, who: &str) -> Outcome<Option<Vec<u8>>> {
+        if self.pretend.is_some() {
+            let key: String = who.chars().filter(char::is_ascii_alphanumeric).collect();
+            return Ok(std::fs::read(self.shared.folder.join(format!("face-{key}.jpg"))).ok());
+        }
+        let client = self.client().await?;
+        let found = self.act("picture", &json!({ "who": who, "preview": true })).await?;
+        let Some(url) = found["url"].as_str().and_then(portrait_url) else { return Ok(None) };
+        let request = whatsapp_rust::http::HttpRequest::get(url);
+        let reply = tokio::time::timeout(Duration::from_secs(10), client.http_client().execute(request)).await
+            .map_err(|_| "Photo timed out")?.map_err(|_| "Photo unavailable")?;
+        if reply.status_code == 429 { return Err("429".into()) }
+        Ok((reply.status_code == 200 && (1..=512 * 1024).contains(&reply.body.len())).then_some(reply.body))
+    }
+
     /// Does one thing on WhatsApp; [`DEEDS`] lists them.
     pub async fn act(&self, name: &str, args: &Value) -> Outcome<Value> {
         if let Some(file) = &self.pretend {
             return self.pretend(file, name, args);
         }
-        match tokio::time::timeout(Duration::from_secs(100), deeds::act(self, name, args)).await {
+        let seconds = match name { "file" => 900, "picture" if args["preview"] == true => 18, _ => 100 };
+        match tokio::time::timeout(Duration::from_secs(seconds), deeds::act(self, name, args)).await {
             Ok(result) => result,
             Err(_) => Err("WhatsApp did not answer in time. Look at the chat before you try again, because it may have worked.".into()),
         }

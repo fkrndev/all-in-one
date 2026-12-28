@@ -93,7 +93,7 @@ async function turn(id, whole) {
   const linux = s.cwd.startsWith('/'), at = (name) => (linux ? `${s.cwd}/src/${name}` : `${s.cwd}\\src\\${name}`), here = (path) => (linux ? `\\\\wsl.localhost\\${process.env.AIO_TEST_DISTRO ?? 'Ubuntu-24.04'}${path.replaceAll('/', '\\')}` : path);
   const diff = (path, oldText, newText) => { write(here(path), newText); return [{ type: 'diff', path, oldText, newText }]; };
   say('agent_thought_chunk', 'Thinking about it.');
-  update(id, { sessionUpdate: 'usage_update', used: 52000, size: 262144 }, false);
+  update(id, { sessionUpdate: 'usage_update', used: text === 'CONTEXT_FULL' ? 241000 : text === 'CONTEXT_RESET' ? 0 : 52000, size: 262144 }, false);
   await sleep(150);
   // A review's result: two findings, one on a changed line and one far away from any change.
   if (text.startsWith('Review the code changes')) { s.seen = text; say('agent_message_chunk', text.includes('CLEAN') ? 'Nothing.\n```json\n[]\n```' : 'Here you go:\n```json\n[{"file":"src/app.js","line":2,"severity":"high","title":"b is off by one","detail":"It should be **3**."},{"file":"app.js","line":30,"severity":"low","title":"Old line is wrong","detail":""}]\n```'); return 'end_turn'; }

@@ -1,9 +1,9 @@
 // The tools of the server `app`: files shown in the conversation, the terminal, and services.
 import { chartOf, drawingOf } from './chart.js';
-export const TOOLS = ['set_steps', 'show_file', 'show_chart', 'show_drawing', 'read_terminal', 'services'];
+export const TOOLS = ['set_steps', 'recall_session', 'show_file', 'show_chart', 'show_drawing', 'read_terminal', 'services'];
 
 /** `locate(s, file)` gives `{ path, exists }`; `show(s, path, caption)` draws it; `terminal(s, lines)` the text or null; `services(s)` the list, see services.js. */
-export function appTools({ find, locate, show, draw = () => {}, terminal, services }) {
+export function appTools({ find, recall, locate, show, draw = () => {}, terminal, services }) {
   const say = (text, isError = false) => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) });
   return {
     async answer({ tool, args, caller }) {
@@ -11,6 +11,7 @@ export function appTools({ find, locate, show, draw = () => {}, terminal, servic
       if (!s) return say('This conversation is not open in the app.', true);
       try {
         // The steps themselves are read from the call, see `plan` in the crate `claude`.
+        if (tool === 'recall_session') return say(await recall(s, args));
         if (tool === 'set_steps') return say('Shown.');
         if (tool === 'show_chart' || tool === 'show_drawing') {
           const made = (tool === 'show_chart' ? chartOf : drawingOf)(args);

@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn every_server_speaks_mcp() {
         let ask = |tool: &Value, args: &Value| if tool == "click" { Ok(json!({ "content": [args] })) } else { Err("dead".to_owned()) };
-        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("wake", 9), ("language", 5), ("forms", 2), ("app", 6), ("notes", 3), ("devin", 3), ("claude", 3), ("muse", 3), ("whatsapp", 6)] {
+        for (kind, count) in [("preview", 10), ("schedule", 3), ("sessions", 4), ("computer", 8), ("wake", 9), ("language", 5), ("forms", 2), ("app", 7), ("notes", 3), ("devin", 3), ("claude", 3), ("muse", 3), ("whatsapp", 9)] {
             let seat = Seat { kind: kind.into(), ..Seat::default() };
             let say = |message: Value| respond(&seat, &message, &ask);
             let hello = say(json!({ "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } })).unwrap();

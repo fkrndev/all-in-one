@@ -16,6 +16,8 @@ async function run(threadId, turn, whole, params) {
   const at = { threadId, turnId: turn.id }, item = (when, x) => tell(`item/${when}`, { ...at, item: x }), end = (status, error = null) => { turns.delete(threadId); tell('turn/completed', { threadId, turn: { id: turn.id, items: [], status, error } }); };
   const say = (words) => { const id = `msg_${randomUUID()}`; item('started', { type: 'agentMessage', id, text: '' }); for (const part of words.match(/.{1,12}/gs)) tell('item/agentMessage/delta', { ...at, itemId: id, delta: part }); item('completed', { type: 'agentMessage', id, text: words }); };
   tell('turn/started', { threadId, turn: { id: turn.id, items: [], status: 'inProgress' } });
+  if (text === 'RESET_CODEX') tell('thread/compacted', { threadId });
+  if (text === 'CHECK_CODEX' && whole.includes('Session checkpoint') && whole.includes('jangan rilis zebra')) say('checkpoint-codex-ok');
   if (text.includes('BROKEN')) return end('failed', { message: 'You have hit your usage limit.' });
   if (text.includes('SHELL')) {
     const id = `exec-${randomUUID()}`, command = { type: 'commandExecution', id, command: '"powershell.exe" -Command \'echo hello; exit 3\'', commandActions: [{ type: 'unknown', command: 'echo hello; exit 3' }], status: 'inProgress', aggregatedOutput: null, exitCode: null };

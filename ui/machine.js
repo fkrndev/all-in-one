@@ -1,6 +1,7 @@
 // The task manager: what runs on this computer, and how busy its parts are. Measured only while it is on the screen.
 import { el } from './render.js';
 import { icon } from './icons.js';
+import { clipboard, menuAt } from './ui.js';
 
 const KEPT = 60;
 const units = (n, step, names) => { let i = 0; while (n >= step && i < names.length - 1) { n /= step; i++; } return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${names[i]}`; };
@@ -13,12 +14,36 @@ const most = (list) => list.reduce((max, x) => Math.max(max, x.percent), 0);
 export const brief = (x) => [['CPU', x.cpu.percent], ['Memory', x.memory.percent], ['Disk', most(x.disks)], ['Network', most(x.networks)]].map(([name, n]) => `${name} ${share(n)}`);
 
 export const plain = (name) => name.replace(/\.exe$/i, '');
+const agents = { devin: 'Devin', codex: 'Codex', claude: 'Claude Code', muse: 'Muse' };
+const empty = () => ({ count: 0, cpu: 0, memory: 0 });
+function addProcess(total, p) {
+  total.count++;
+  total.cpu += p.cpu;
+  total.memory += p.memory;
+}
+
+/** Shared UI and services belong to the app total, never to each individual agent. */
+export function usage(list) {
+  const app = empty(), shared = empty();
+  const rows = Object.fromEntries(Object.keys(agents).map((key) => [key, { local: empty(), desktop: empty() }]));
+  for (const p of list) {
+    if (p.own) {
+      addProcess(app, p);
+      addProcess(rows[p.agent]?.local ?? shared, p);
+    } else if (rows[p.gui]) addProcess(rows[p.gui].desktop, p);
+  }
+  return { app, shared, rows };
+}
+const percent = (n) => n >= 0.05 ? n.toFixed(1) + '%' : '0%';
+
 /** Processes with the same program together, sorted by `by`; `only` keeps those of this app, `wanted` those with that text. */
 export function groups(list, { by = 'memory', down = true, only = false, wanted = '' } = {}) {
   const all = new Map(), text = wanted.trim().toLowerCase();
   for (const p of list) {
-    if ((only && !p.own) || (text && !p.name.toLowerCase().includes(text) && String(p.id) !== text)) continue;
-    const key = p.name.toLowerCase(), g = all.get(key) ?? { key, name: plain(p.name), list: [], cpu: 0, memory: 0, disk: 0, gpu: 0 };
+    const agent = only && agents[p.agent];
+    const name = agent ? agent + ' \u00b7 ' + plain(p.name) : plain(p.name);
+    if ((only && !p.own) || (text && !p.name.toLowerCase().includes(text) && !name.toLowerCase().includes(text) && String(p.id) !== text)) continue;
+    const key = (only ? (p.agent || 'app') + ':' : '') + p.name.toLowerCase(), g = all.get(key) ?? { key, name, list: [], cpu: 0, memory: 0, disk: 0, gpu: 0 };
     g.list.push(p);
     for (const k of ['cpu', 'memory', 'disk', 'gpu']) g[k] += p[k];
     all.set(key, g);
@@ -41,30 +66,48 @@ function graph(values, top, grid) {
 }
 
 /** `shown(node)` puts the page on the screen, `confirm` asks the user, `guard` shows errors. */
-export function taskManager({ invoke, guard, confirm, shown }) {
+export function taskManager({ invoke, guard, confirm, reveal, shown }) {
   const node = el('div', { className: 'page machine' }), past = new Map(), open = new Set(), rows = new Map();
   let tab = 'processes', by = 'memory', down = true, only = false, chosen = null, part = 'cpu', now = null, timer = null, turn = 0, trouble = '';
   const find = el('input', { type: 'search', placeholder: 'Name or process ID', ariaLabel: 'Search processes', oninput: () => drawRows() });
   const table = el('table', {}), head = el('tr', {}), body = el('tbody', {}), end = el('button', { type: 'button', textContent: 'End task', disabled: true, onclick: () => stop() });
   const parts = el('div', { className: 'machine-parts', role: 'group', ariaLabel: 'Parts of the computer' }), detail = el('div', { className: 'machine-detail' }), note = el('p', { className: 'note error', role: 'alert', hidden: true });
+  const comparison = el('div', { className: 'machine-comparison' });
   table.append(el('thead', {}, head), body);
   const pick = (label, options, value, set) => el('div', { className: 'segments', role: 'group', ariaLabel: label }, ...options.map(([id, text]) => el('button', { type: 'button', textContent: text, ariaPressed: String(id === value()), onclick: () => { set(id); frame(); } })));
 
   function frame() {
     const list = tab === 'processes';
     node.replaceChildren(el('div', { className: 'machine-head' }, el('h2', { textContent: 'Task manager' }), pick('View', [['processes', 'Processes'], ['performance', 'Performance']], () => tab, (v) => { tab = v; tick(); }),
-      ...(list ? [pick('Which processes', [[false, 'All'], [true, 'This app']], () => only, (v) => { only = v; }), find, end] : [])), note, ...(list ? [el('div', { className: 'machine-list' }, table)] : [el('div', { className: 'machine-look' }, parts, detail)]));
+      ...(list ? [pick('Which processes', [[false, 'All'], [true, 'This app']], () => only, (v) => { only = v; }), find, end] : [])), note, ...(list ? [...(only ? [comparison] : []), el('div', { className: 'machine-list' }, table)] : [el('div', { className: 'machine-look' }, parts, detail)]));
     draw();
   }
 
   // ---- Processes ----
 
   const COLUMNS = [['name', 'Name'], ['cpu', 'CPU'], ['memory', 'Memory'], ['disk', 'Disk'], ['gpu', 'GPU']];
+  function drawComparison({ app, shared, rows }) {
+    const metric = (x) => x.count ? percent(x.cpu) + ' CPU \u00b7 ' + size(x.memory) : '\u2014';
+    const cell = (x) => el('td', { textContent: metric(x), title: x.count ? String(x.count) + ' processes' : 'No process detected' });
+    const labels = ['Agent', 'In this app', 'Separate desktop GUI'];
+    const line = (label, local, desktop) => el('tr', {}, el('th', { scope: 'row', textContent: label }), cell(local), cell(desktop));
+    comparison.replaceChildren(
+      el('div', { className: 'machine-total' }, el('strong', { textContent: 'This app' }),
+        el('span', { textContent: app.count + ' processes' }), el('strong', { textContent: metric(app) })),
+      el('table', { ariaLabel: 'Live CPU and memory comparison' },
+        el('thead', {}, el('tr', {}, ...labels.map((textContent) => el('th', { scope: 'col', textContent })))),
+        el('tbody', {}, ...Object.entries(rows).filter(([id, x]) => id !== 'muse' || x.local.count).map(([id, x]) => line(agents[id], x.local, x.desktop)),
+          line('App & helpers', shared, empty()))),
+      el('small', { textContent: 'Live Windows processes only. Open a separate desktop window to compare. \u2014 means none detected.' }));
+  }
+
   function drawHead() {
-    const total = now && { cpu: now.cpu.percent, memory: now.memory.percent, disk: most(now.disks), gpu: most(now.gpus) };
+    const summary = only && now?.processes && usage(now.processes);
+    if (summary) drawComparison(summary);
+    const total = summary ? { cpu: summary.app.cpu, memory: summary.app.memory / now.memory.total * 100 } : now && { cpu: now.cpu.percent, memory: now.memory.percent, disk: most(now.disks), gpu: most(now.gpus) };
     const held = head.contains(document.activeElement) ? document.activeElement.dataset.by : null;
     head.replaceChildren(...COLUMNS.map(([id, label]) => {
-      const b = el('button', { type: 'button', onclick: () => { if (by === id) down = !down; else { by = id; down = id !== 'name'; } draw(); } }, ...(total && id !== 'name' ? [el('strong', { textContent: share(total[id]) })] : []), el('span', { textContent: `${label}${by === id ? (down === (id !== 'name') ? ' ↓' : ' ↑') : ''}` }));
+      const b = el('button', { type: 'button', onclick: () => { if (by === id) down = !down; else { by = id; down = id !== 'name'; } draw(); } }, ...(total && total[id] != null ? [el('strong', { textContent: share(total[id]) })] : []), el('span', { textContent: `${label}${by === id ? (down === (id !== 'name') ? ' ↓' : ' ↑') : ''}` }));
       b.dataset.by = id;
       return el('th', { scope: 'col', ariaSort: by === id ? (down === (id !== 'name') ? 'descending' : 'ascending') : 'none' }, b);
     }));
@@ -84,23 +127,53 @@ export function taskManager({ invoke, guard, confirm, shown }) {
     const name = el('button', { type: 'button', className: 'machine-name' }), tr = el('tr', { className: child ? 'child' : '' }, el('th', { scope: 'row' }, name), el('td'), el('td'), el('td'), el('td'));
     tr.dataset.key = key;
     tr.onclick = () => { chosen = key; drawRows(); };
+    tr.oncontextmenu = (e) => { e.preventDefault(); chosen = key; drawRows(); choices(e, key, child); };
     if (!child) { const unfold = () => { if (!open.delete(key)) open.add(key); }; name.onclick = (e) => { if (tr.dataset.many) { unfold(); if (e.target.closest('.icon')) e.stopPropagation(); drawRows(); } }; }
     return tr;
   }
+  /** What Windows knows about a program, asked once for each: `{ path, icon }`. */
+  const looks = new Map();
+  function look1(p) {
+    const key = p.name.toLowerCase();
+    if (!looks.has(key)) looks.set(key, invoke('program_look', { id: p.id, started: p.started }).catch(() => null));
+    return looks.get(key);
+  }
+  function badge(p) {
+    const box = el('i', { className: 'machine-icon' });
+    look1(p).then((x) => { if (x?.icon) box.replaceChildren(el('img', { src: `data:image/png;base64,${x.icon}`, alt: '' })); });
+    return box;
+  }
+  // Use exactly the processes on the visible row, including the PID and app filters.
+  const targets = new Map();
+  async function choices(e, key, child) {
+    const all = targets.get(key) ?? [], { clientX: x, clientY: y } = e;
+    if (!all.length) return;
+    const { path } = (await look1(all[0])) ?? {};
+    menuAt(document, x, y, [
+      { label: 'End task', icon: 'close', danger: true, detail: all.length > 1 ? `${all.length} processes` : '', run: () => stop(all, true) },
+      ...(!child && all.length > 1 ? [{ label: open.has(key) ? 'Collapse' : 'Expand', icon: open.has(key) ? 'down' : 'right', run: () => { if (!open.delete(key)) open.add(key); drawRows(); } }] : []), '-',
+      ...(path ? [{ label: 'Open file location', icon: 'folder', run: () => guard(() => reveal(path)) }, { label: 'Copy path', icon: 'copy', run: () => clipboard().writeText(path) }] : []),
+      { label: all.length > 1 ? 'Copy process IDs' : 'Copy process ID', icon: 'copy', run: () => clipboard().writeText(all.map((p) => p.id).join(', ')) },
+    ]);
+  }
+  node.addEventListener('keydown', (e) => { if (tab === 'processes' && e.key === 'Delete' && chosen && !e.target.closest('input')) { e.preventDefault(); stop(); } });
+
   function drawRows() {
     if (!now?.processes) return;
     const list = groups(now.processes, { by, down, only, wanted: find.value }), wanted = [];
+    targets.clear();
     for (const g of list) {
+      targets.set(g.key, g.list);
       const tr = row(g.key, () => line(g.key, false)), many = g.list.length > 1, unfolded = many && open.has(g.key), name = tr.querySelector('.machine-name'), label = `${g.name}${many ? ` (${g.list.length})` : ''}`;
       if (name.dataset.label !== label || name.ariaExpanded !== (many ? String(unfolded) : null)) {
-        name.replaceChildren(...(many ? [icon(unfolded ? 'down' : 'right')] : []), el('span', { textContent: label }));
+        name.replaceChildren(...(many ? [icon(unfolded ? 'down' : 'right')] : []), name.querySelector('.machine-icon') ?? badge(g.list[0]), el('span', { textContent: label }));
         name.dataset.label = label;
         name.ariaExpanded = many ? String(unfolded) : null;
       }
       tr.dataset.many = many ? 'yes' : '';
       fill(tr, g);
       wanted.push(tr);
-      if (unfolded) for (const p of g.list) { const key = `${p.id}:${p.started}`, c = row(key, () => line(key, true)); c.querySelector('.machine-name').textContent = `${g.name} · ${p.id}`; fill(c, p); wanted.push(c); }
+      if (unfolded) for (const p of g.list) { const key = `${p.id}:${p.started}`, c = row(key, () => line(key, true)); targets.set(key, [p]); c.querySelector('.machine-name').textContent = `${g.name} · ${p.id}`; fill(c, p); wanted.push(c); }
     }
     // Rows that stay are moved and not made again, so that the focus and the place in the list are kept.
     wanted.forEach((tr, i) => { if (body.children[i] !== tr) body.insertBefore(tr, body.children[i] ?? null); });
@@ -109,12 +182,12 @@ export function taskManager({ invoke, guard, confirm, shown }) {
     if (chosen && !rows.has(chosen)) chosen = null;
     end.disabled = !chosen;
   }
-  function stop() {
-    const all = chosen?.includes(':') ? now.processes.filter((p) => `${p.id}:${p.started}` === chosen) : now.processes.filter((p) => p.name.toLowerCase() === chosen && (!only || p.own));
+  function stop(all = targets.get(chosen) ?? [], fromMenu = false) {
     if (!all.length) return;
     return guard(async () => {
       const name = plain(all[0].name), own = all.some((p) => p.own), text = [all.length > 1 ? `All ${all.length} processes of ${name} are ended.` : '', 'What is not saved there is lost.', own ? 'It belongs to this app, so agents or parts of the window can stop working.' : ''].filter(Boolean).join(' ');
-      if (!await confirm(`End ${name}?`, text, 'End task')) return;
+      // The context menu can end one external process directly. Confirm groups and keyboard actions.
+      if ((!fromMenu || own || all.length > 1) && !await confirm(`End ${name}?`, text, 'End task')) return;
       const failed = await invoke('end_processes', { list: all.map((p) => [p.id, p.started]) });
       chosen = null;
       tick();
@@ -167,7 +240,7 @@ export function taskManager({ invoke, guard, confirm, shown }) {
     if (!document.hidden) draw();
     timer = setTimeout(tick, 1000);
   }
-  function leave() { turn++; clearTimeout(timer); now = null; past.clear(); rows.clear(); body.replaceChildren(); }
+  function leave() { comparison.replaceChildren(); turn++; clearTimeout(timer); now = null; past.clear(); rows.clear(); body.replaceChildren(); }
 
   /** A few numbers next to the button while the mouse is on it. */
   function hint(button) {

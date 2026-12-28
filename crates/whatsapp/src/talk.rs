@@ -112,7 +112,7 @@ fn arrived(shared: &Shared, one: &InboundMessage) -> Outcome<()> {
     }
     if source.is_from_me { shared.book.mark(&chat, "unread", 0)?; } else { shared.book.more_unread(&chat)?; }
     let real = shared.book.real(&chat);
-    shared.tell(json!({ "news": "message", "chat": real, "name": shared.book.name(&real), "from": shared.book.name(&message.sender), "group": is_group(&real), "me": message.me, "id": message.id, "kind": message.kind, "text": message.text }));
+    shared.tell(json!({ "news": "message", "chat": real, "name": shared.book.name(&real), "from": shared.book.name(&message.sender), "group": is_group(&real), "me": message.me, "id": message.id, "at": message.at, "kind": message.kind, "text": message.text }));
     Ok(())
 }
 
@@ -215,7 +215,8 @@ pub(crate) async fn heed(shared: &Arc<Shared>, turn: u64, event: &Event, client:
             Event::DeleteMessageForMeUpdate(one) => { book.forget(&one.chat_jid.to_non_ad_string(), Some(&one.message_id))?; touched(&one.chat_jid); }
             Event::ClearChatUpdate(one) => { book.forget(&one.jid.to_non_ad_string(), None)?; touched(&one.jid); }
             Event::DeleteChatUpdate(one) => { book.drop_chat(&one.jid.to_non_ad_string())?; touched(&one.jid); }
-            Event::IncomingCall(call) => if !call.offline { shared.tell(json!({ "news": "call", "name": book.name(&call.from.to_non_ad_string()) })); },
+            Event::IncomingCall(call) => crate::calls::heed(shared, client, call).await,
+            Event::CallEndedElsewhere(call) => crate::calls::elsewhere(shared, &call.call_id),
             _ => {}
         }
         Ok(())

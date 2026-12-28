@@ -365,18 +365,14 @@ pub async fn has_instructions(cwd: PathBuf, agent: String) -> bool {
     place::is_file(&cwd.join(notes(&agent))).await
 }
 
-/// Opens `AGENTS.md` in the default editor, creating it first when it does not exist.
+/// Create project instructions exclusively if missing. The in-app editor opens the returned path.
 #[tauri::command]
-pub async fn open_instructions(app: tauri::AppHandle, cwd: PathBuf, agent: String) -> Result<Option<PathBuf>, String> {
+pub async fn open_instructions(cwd: PathBuf, agent: String) -> Result<PathBuf, String> {
     let path = cwd.join(notes(&agent));
-    if Place::of(&cwd).remote() {
-        // No Windows program can be trusted with that path, so the app opens it in its own editor.
-        if !place::is_file(&path).await {
-            place::write(&path, b"", true).await.map_err(|e| e.to_string())?;
-        }
-        return Ok(Some(path));
+    if !place::is_file(&path).await {
+        place::write(&path, b"", true).await.map_err(|e| e.to_string())?;
     }
-    open_notes(&app, path).map(|()| None)
+    Ok(path)
 }
 
 /// The name of the instructions file each agent reads.

@@ -32,10 +32,12 @@ mod machine;
 mod notebook;
 mod notify;
 mod outside;
+mod phone;
 mod place;
 mod plugins;
 mod preview;
 mod recorder;
+mod recovery;
 mod relay;
 mod resume;
 mod rules;
@@ -43,6 +45,7 @@ mod search;
 mod servers;
 mod setup;
 mod shells;
+mod simplenote;
 mod snapshot;
 mod spending;
 mod team;
@@ -120,7 +123,7 @@ impl Devin {
         let terminal = !place.remote() && shells::bash().is_some();
         let line = Arc::new(std::sync::OnceLock::<Client>::new());
         let own_line = line.clone();
-        let agent = Agent::start(command, terminal, move |event| {
+        let agent = Agent::start(command, terminal, |child| machine::agent(child, "devin"), move |event| {
             let _ = match event {
                 Event::Update(mut params) => {
                     let more = if terminal { shells.complete(&mut params) } else { Vec::new() };
@@ -274,9 +277,9 @@ async fn pick_files(app: AppHandle) -> Vec<String> {
 
 /// Saves a copy where the user chooses. Gives that place, or nothing when they changed their mind.
 #[tauri::command]
-async fn save_copy(app: AppHandle, path: PathBuf, data: Option<String>) -> Result<Option<String>, String> {
+async fn save_copy(app: AppHandle, path: PathBuf, data: Option<String>, name: Option<String>) -> Result<Option<String>, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog().file().set_file_name(path.file_name().unwrap_or_default().to_string_lossy()).save_file(move |to| drop(tx.send(to)));
+    app.dialog().file().set_file_name(name.unwrap_or_else(|| path.file_name().unwrap_or_default().to_string_lossy().into_owned())).save_file(move |to| drop(tx.send(to)));
     let Some(to) = rx.await.ok().flatten() else { return Ok(None) };
     let to = to.into_path().map_err(|e| e.to_string())?;
     let copy = to.clone();
@@ -601,7 +604,7 @@ async fn kill_task(app: AppHandle, devin: State<'_, Devin>, shells: State<'_, sh
 }
 
 #[tauri::command]
-async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, cwd: String, agent: String, helper: Option<bool>) -> Answer {
+async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, Sessions>, cwd: String, agent: String, helper: Option<bool>, text_only: Option<bool>) -> Answer {
     let helper = helper == Some(true);
     if agent == "claude" {
         return claude.create(&app, &cwd, "", Vec::new(), helper).await;
@@ -610,7 +613,7 @@ async fn new_session(app: AppHandle, devin: State<'_, Devin>, claude: State<'_, 
         return app.state::<Codex>().create(&app, &cwd, "", Vec::new(), helper).await;
     }
     if agent == "muse" {
-        return app.state::<Muse>().create(&app, &cwd, "", Vec::new(), helper);
+        return app.state::<Muse>().create(&app, &cwd, "", Vec::new(), helper, helper && text_only == Some(true));
     }
     devin.create(&app, &cwd, helper).await
 }
@@ -776,6 +779,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(relay::FLAG) {
         return relay::serve();
     }
+    machine::watch_children();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -818,10 +822,10 @@ fn main() {
         .manage(outside::Outside::default())
         .manage(search::Search::default())
         .invoke_handler(tauri::generate_handler![
-            save_copy, muse_link::muse_window, chats::whatsapp_state, chats::whatsapp_connect, chats::whatsapp_stop, chats::whatsapp_read, chats::whatsapp_do, resume::document_text, windows::hide_from_sharing, windows::keep_on_top, search::search_sessions, initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
+            save_copy, simplenote::simplenote, machine::program_look, chats::whatsapp_line, chats::whatsapp_media, chats::whatsapp_glance, muse_link::muse_window, chats::whatsapp_state, chats::whatsapp_connect, chats::whatsapp_stop, chats::whatsapp_read, chats::whatsapp_do, resume::document_text, windows::hide_from_sharing, windows::keep_on_top, search::search_sessions, initial_folder, pick_folder, pick_files, notify::notify, notify::calm, notify::start_ring, notify::stop_ring, open_url, list_sessions, new_session,
             git::git_state, git::git_commit, git::git_push, git::pr_view, git::pr_comments, git::newest_items, git::pr_auto_merge, git::pr_create, git::worktree_add, git::worktree_state, git::worktree_remove,
             snapshot::turn_start, snapshot::turn_end, snapshot::turn_swap, snapshot::turn_forget, combined::list_links, combined::switch_agent, combined::load_link, combined::update_link, combined::delete_link, combined::preview_restore, combined::restore_files,
-            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, notebook::notes_for_agents, notebook::shared_notes, notebook::add_note, notebook::remove_note, notebook::restore_note, notebook::open_shared_notes, computer::computer_for_agents, computer::computer_about, computer::computer_use, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::write_down, chats::whatsapp_voice, chats::whatsapp_written, chats::whatsapp_recording, recorder::record_voice, recorder::stop_voice, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::microphone_blocked, dictation::open_microphone_settings, dictation::stop_dictation, list_claude_sessions, list_codex_sessions, codex_account, list_muse_sessions, muse_account, muse_link::muse_connect, setup::agents_missing, machine::machine, times::message_times, machine::end_processes, setup::agent_install, spending::spending, loose::loose_root, loose::loose_folder, loose::loose_drop, loose::keep_paste, local_speech::speech_status, local_speech::speech_download, local_speech::speech_remove, local_speech::start_local_dictation, use_claude_account, accounts::list_claude_accounts, accounts::add_claude_account, accounts::remove_claude_account, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, updates::update_agent, watch::watch_api, extras::own_sounds, extras::add_sound, extras::read_sound, extras::remove_sound, extras::containers, extras::container_do, extras::container_log, extras::app_newest, extras::app_download, extras::app_install, watch::unwatch_page, follow::follow_target, follow::follow_file, follow::unfollow_file, lsp::lsp_about, lsp::lsp_ask, env_file::env_about, env_file::env_save, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
+            preview::start_preview, preview::preview_for_agents, relay::agent_reply, team::team_for_agents, crossing::sessions_for_agents, notebook::notes_for_agents, notebook::shared_notes, notebook::add_note, notebook::remove_note, notebook::restore_note, notebook::open_shared_notes, computer::computer_for_agents, computer::computer_about, computer::computer_use, editors::editors, editors::open_in_editor, editors::find_file, place::places, place::remote_folders, session_home, rules::agent_rules, rules::change_rule, rules::change_hook, devserver::dev_servers, devserver::start_dev_server, devserver::stop_dev_server, devserver::dev_server_log, outside::list_outside, outside::open_outside, outside::delete_outside, code_map::code_map, dictation::start_call, dictation::write_down, chats::whatsapp_voice, chats::whatsapp_written, chats::whatsapp_recording, recorder::record_voice, recorder::stop_voice, dictation::stop_call, dictation::save_transcript, dictation::delete_transcript, dictation::start_dictation, dictation::microphone_blocked, dictation::open_microphone_settings, dictation::stop_dictation, list_claude_sessions, list_codex_sessions, codex_account, list_muse_sessions, muse_account, muse_link::muse_connect, setup::agents_missing, machine::machine, times::message_times, machine::end_processes, setup::agent_install, spending::spending, loose::loose_root, loose::loose_folder, loose::loose_drop, loose::keep_paste, local_speech::speech_status, local_speech::speech_download, local_speech::speech_remove, local_speech::start_local_dictation, use_claude_account, accounts::list_claude_accounts, accounts::add_claude_account, accounts::remove_claude_account, claude_suggestions, claude_sleep, claude_account, sign_in_command, agent_version, updates::update_agent, watch::watch_api, recovery::record_session, recovery::recall_session, recovery::forget_session, extras::own_sounds, extras::add_sound, extras::read_sound, extras::remove_sound, extras::containers, extras::container_do, extras::container_log, extras::app_newest, extras::app_download, extras::app_install, watch::unwatch_page, follow::follow_target, follow::follow_file, follow::unfollow_file, lsp::lsp_about, lsp::lsp_ask, env_file::env_about, env_file::env_save, sign_out, restart_agent, claude_control, claude_revert, claude_folders, claude_mode_changed,
             load_session, delete_session, rename_session, set_option, prompt, devin_extra, cancel, answer_permission, answer_question,
             workspace::list_files, workspace::list_folder, workspace::make_entry, workspace::rename_entry, workspace::changes, workspace::file_versions, workspace::compare, workspace::compare_choices, workspace::read_image, workspace::read_text, workspace::save_text,
             workspace::has_instructions, workspace::open_instructions, workspace::reveal, workspace::open_memory, devin_info, set_connector, plugins::list_plugins, plugins::preview_plugin, plugins::change_plugin, connectors::add_connector, connectors::remove_connector, connectors::sign_in_connector, kill_task,

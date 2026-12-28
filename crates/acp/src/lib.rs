@@ -240,6 +240,7 @@ impl Agent {
     pub async fn start(
         mut command: Command,
         terminal: bool,
+        on_spawn: fn(&Child),
         on_event: impl Fn(Event) + Send + 'static,
     ) -> Result<Self, String> {
         let program = command.as_std().get_program().to_string_lossy().into_owned();
@@ -253,6 +254,7 @@ impl Agent {
         let mut child = command
             .spawn()
             .map_err(|e| format!("Could not start {program}: {e}"))?;
+        on_spawn(&child);
         let stdout = child.stdout.take().expect("stdout is piped");
         let stdin = child.stdin.take().expect("stdin is piped");
         let agent = Agent {

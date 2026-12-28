@@ -29,7 +29,7 @@ const IDLE: Duration = Duration::from_secs(180);
 /// How often it is looked whether Muse added something after its answer. Pictures can take a while.
 const LATE: Duration = Duration::from_secs(3);
 /// Which explanation of the work here a chat has got. A chat with an older one is told again.
-const BRIEFED: u64 = 2;
+const BRIEFED: u64 = 3;
 /// Larger files Muse makes stay on muse.ai.
 const LARGEST: u64 = 200 << 20;
 const OPEN_THERE: &str = "[Open muse.ai](https://muse.ai/)";
@@ -157,7 +157,7 @@ impl Muse {
     }
 
     /// The chat on muse.ai is only made with the first message.
-    pub fn create(&self, app: &AppHandle, cwd: &str, title: &str, folders: Vec<String>, helper: bool) -> Answer {
+    pub fn create(&self, app: &AppHandle, cwd: &str, title: &str, folders: Vec<String>, helper: bool, text_only: bool) -> Answer {
         if crate::place::Place::of(cwd).remote() {
             return Err("Muse only works in projects on this computer for now.".into());
         }
@@ -166,7 +166,7 @@ impl Muse {
         }
         let id = uuid::Uuid::new_v4().to_string();
         self.made.lock().unwrap().insert(id.clone());
-        let about = json!({ "cwd": cwd, "title": title, "folders": folders, "mode": DEFAULT, "started": false, "helper": helper });
+        let about = json!({ "cwd": cwd, "title": title, "folders": folders, "mode": DEFAULT, "started": false, "helper": helper, "textOnly": text_only });
         self.store(app)?.describe(&id, about.clone())?;
         Ok(json!({ "sessionId": named(&id), "configOptions": options(&about) }))
     }
@@ -386,7 +386,7 @@ impl Muse {
         let cwd = PathBuf::from(about["cwd"].as_str().unwrap_or_default());
         let servers = if about["helper"] == true { Vec::new() } else { servers::for_muse(work.app) };
         let mut next = say;
-        if fresh {
+        if fresh && about["textOnly"] != true {
             next.text = opening(&cwd, &next.text, &servers);
         }
         work.chat = self.store(work.app)?.about(work.id)?["chat"].as_str().unwrap_or_default().to_owned();
@@ -415,6 +415,9 @@ impl Muse {
                     return Ok("cancelled".into());
                 }
             };
+            if about["textOnly"] == true && !calls.is_empty() {
+                return Err("This draft requested a tool. No action was taken.".into());
+            }
             first = false;
             let mut results = Vec::new();
             for (i, call) in calls.iter().enumerate() {
@@ -773,6 +776,11 @@ impl<'a> Work<'a> {
         let known = all.iter().find(|(name, _)| *name == server).and_then(|_| relay::describe(self.app, server, about["cwd"].as_str().unwrap_or_default()));
         let (guide, tools) = known.ok_or_else(|| format!("There is no server called {server}. There are:\n{}", listed(&all)))?;
         let one = |tool: &Value| format!("- {}: {}\n  args: {}", tool["name"].as_str().unwrap_or_default(), tool["description"].as_str().unwrap_or_default(), tool["inputSchema"]);
+        let guide = if server == crate::wake::SERVER {
+            "Use after for timers, monitor for files, when_api_changes for JSON endpoints, and workflow for multi-step work. End your turn after starting a wait. The app will resume this session. Use list_waits and cancel_wait to manage waits. Use whatsapp.watch for incoming WhatsApp messages. Do not poll or leave a shell running.".to_owned()
+        } else {
+            guide
+        };
         Ok(muse::cut(&format!("{guide}\n\nTools:\n{}", tools.as_array().into_iter().flatten().map(one).collect::<Vec<_>>().join("\n")), MOST))
     }
 
@@ -785,7 +793,7 @@ impl<'a> Work<'a> {
         let folder = cwd.to_string_lossy();
         let (_, tools) = relay::describe(self.app, server, &folder).ok_or("This server is not available now.")?;
         let tool = tools.as_array().into_iter().flatten().find(|tool| tool["name"] == name).ok_or_else(|| format!("{server} has no tool called {name}. Use tools to see what it has."))?;
-        if looking && tool["annotations"]["readOnlyHint"] != true {
+        if looking && (tool["annotations"]["readOnlyHint"] != true || (server == crate::wake::SERVER && name != "list_waits")) {
             return Err("The user chose the read-only mode, so only tools that change nothing can be used.".into());
         }
         let args = if call["args"].is_object() { call["args"].clone() } else { json!({}) };
@@ -838,6 +846,7 @@ impl<'a> Work<'a> {
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = match command.spawn() { Ok(child) => child, Err(e) => return Some((Err(format!("It could not be started: {e}")), Value::Null)) };
         tied::tie(&child);
+        crate::machine::agent(&child, "muse");
         let pid = child.id().unwrap_or_default();
         let mut pipe = child.stdout.take().expect("piped");
         let (mut out, mut part) = (Vec::new(), vec![0; 16 * 1024]);

@@ -1,0 +1,42 @@
+// End-to-end, only with the local stand-ins. No account is connected.
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { start } from './lib.mjs';
+
+assert.ok(process.env.AIO_MUSE?.endsWith('fake-muse.cmd') && process.env.AIO_WHATSAPP_PRETEND);
+const dir = process.argv[3], home = join(dir, 'watch-wa'), log = join(dir, 'watch-actions.log'), muse = join(dir, 'watch-muse');
+Object.assign(process.env, { AIO_WHATSAPP_HOME: home, AIO_WHATSAPP_PRETEND: log, AIO_MUSE_HOME: muse, FAKE_MUSE_STATE: join(dir, 'watch-muse.json') });
+mkdirSync(home, { recursive: true });
+writeFileSync(join(home, 'linked'), '');
+const settings = join(muse, '.config', 'muse-cli');
+mkdirSync(settings, { recursive: true });
+writeFileSync(join(settings, 'cookies.txt'), '\thatch_sess\tfake-session\n');
+const h = await start('test chat watch'), { js, until, id, idle } = h;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const actions = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((x) => x.name === 'send') : [];
+await h.run(async () => {
+  await js("localStorage.removeItem('panel'); localStorage.removeItem('come-back'); localStorage.setItem('agent', JSON.stringify('devin')); location.reload()");
+  await sleep(1200);
+  await until('connected', "!document.querySelector('#input').disabled && !document.querySelector('#rail-whatsapp').hidden", 20000);
+  const chat = '6281@s.whatsapp.net', db = new DatabaseSync(join(home, 'chats.db'));
+  db.prepare('INSERT INTO people VALUES (?, ?, 3)').run(chat, 'Zebra Contact');
+  db.prepare('INSERT INTO chats (jid, at) VALUES (?, ?)').run(chat, Math.floor(Date.now() / 1000));
+  await h.click('#agent');
+  await h.item('Muse');
+  await until('Muse ready', id('agent-name') + ".textContent === 'Muse' && !" + id('input') + '.disabled', 20000);
+  await h.type('WATCH_CONTACT'); await h.key('Enter');
+  await until('owner sees recipient and AI rule', "document.querySelector('.dialog')?.innerText.includes('Reply politely about zebra') && document.querySelector('.dialog')?.innerText.includes('Zebra Contact')", 30000);
+  assert.equal(actions().length, 0);
+  await h.click('.dialog [type=submit]');
+  await until('watcher active in Background tasks', idle + " && document.querySelector('#environment')?.innerText.includes('WhatsApp AI auto-reply')", 25000);
+  const at = Math.floor(Date.now() / 1000);
+  db.prepare("INSERT INTO messages (chat,id,sender,me,at,kind,text,file,quote,raw,state) VALUES (?, 'z1', ?, 0, ?, 'text','zebra','','',x'',0)").run(chat, chat, at);
+  db.close();
+  await js("window.__TAURI__.event.emit('whatsapp', " + JSON.stringify({ news: 'message', chat, name: 'Zebra Contact', me: false, id: 'z1', kind: 'text', text: 'zebra', at }) + ")");
+  await until('sent a Muse reply', "document.querySelector('#scroll').innerText.includes('Sent a WhatsApp auto-reply')", 35000);
+  assert.deepEqual(actions().map((x) => x.args), [{ to: chat, text: 'Hello from Muse', reply_to: 'z1' }]);
+  await h.click('#environment .stop');
+  await until('stopped from Background tasks', "!document.querySelector('#environment .stop')");
+});

@@ -8,7 +8,7 @@ import { LOOKS } from './themes.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, same: false, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, waitsOut, setWaitsOut, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions, connect, start, hidden, setHidden, whatsappNotify, setWhatsappNotify }) {
+export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, waitsOut, setWaitsOut, recovers, setRecovers, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions, connect, start, hidden, setHidden, whatsappNotify, setWhatsappNotify }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -153,6 +153,7 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
       ['providers', 'Providers', 'agent', [link.node]],
       ['alone', 'Going on alone', 'reload', [
         pauseItem,
+        item('Recover session context', 'Keep searchable excerpts for each session on this computer. After a context reset, include a short checkpoint with the next message. Use /recover to request one. Turning this off clears the local index.', toggle('Recover session context', recovers, setRecovers)),
         item('Continue after a restart', 'When the app closes while an agent works, for example because of an update, a crash or a power cut, the agent goes on as soon as the app is open again. Whoever was waiting for your answer waits for you.', toggle('Continue after a restart', continues, setContinues)),
         item('Continue when the limit is over', 'When Claude or Codex reaches the limit of your plan, it goes on by itself once that limit is reset. You can cancel it in the conversation. The app has to be open. Devin does not say when its quota comes back.', toggle('Continue when the limit is over', waitsOut, setWaitsOut)),
         item('Continue answers that were cut off', 'When an answer hits the output limit, the agent is told to go on from there with shorter reasoning. ', toggle('Continue answers that were cut off', resumes, setResumes))]],

@@ -23,14 +23,16 @@ enum Way {
 pub fn for_muse(app: &AppHandle) -> Vec<(&'static str, &'static str)> {
     let all = [
         (app.state::<preview::Preview>().usable(), preview::SERVER, "a browser the user sees: open pages, read, click, take screenshots, start the dev server"),
-        (true, extras::SERVER, "show a file, chart or drawing in the conversation, read the user's terminal, services"),
-        (chats::linked(app), chats::SERVER, "the user's own WhatsApp: read, search and send"),
+        (true, extras::SERVER, "recall this session, show a file, chart or drawing in the conversation, read the user's terminal, services"),
+        (chats::linked(app), chats::SERVER, "the user's own WhatsApp: read, search, send, watch an incoming chat or set up auto-replies"),
         (true, agenda::SERVER, "scheduled tasks"),
+        (true, wake::SERVER, "resume here later, watch files or API changes, notify the user, run workflows"),
         (true, env_file::SERVER, "ask the user for keys and other values with a form"),
         (app.state::<notebook::Notebook>().on(), notebook::SERVER, "notes about this project that all agents share"),
         (app.state::<crossing::Crossing>().on(), crossing::SERVER, "the user's other sessions"),
         (true, lsp::SERVER, "definitions, references and problems in the code"),
         (app.state::<computer::Computer>().on(), computer::SERVER, "see and use other programs on this computer"),
+        (app.state::<Team>().on(), "claude", "ask Claude, another coding agent, for help"),
         (app.state::<Team>().on(), "devin", "ask Devin, another coding agent, for help"),
     ];
     all.into_iter().filter(|(on, ..)| *on).map(|(_, name, about)| (name, about)).collect()

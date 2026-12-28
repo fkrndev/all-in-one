@@ -197,6 +197,8 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   // STATE reports the settings this process really uses.
   const [, note = '', plain = text] = text.match(/^(<handoff id=[^]*?<\/handoff>)\s*([^]*)$/) ?? [];
   shownNote = /SHOWNOTE|^Continue where/.test(plain) ? ` Note: ${note || 'none'}` : '';
+  if (plain === 'RESET_CLAUDE') send({ type: 'system', subtype: 'compact_boundary' });
+  if (plain === 'CHECK_CLAUDE' && note.includes('Session checkpoint') && note.includes('jangan rilis zebra')) shownNote += ' checkpoint-claude-ok';
   const seen = plain.includes('STATE') ? `${plain} ${JSON.stringify(state)}` : plain;
   if (turn) { turn.extra = true; await say(`also: ${text}`); return; }
   turn = { stopped: false };

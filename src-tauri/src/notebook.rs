@@ -91,7 +91,7 @@ pub fn guide(path: &Path) -> String {
 }
 
 /// Keys and passwords have no place in a file that every agent reads.
-fn secret(note: &str) -> bool {
+pub(crate) fn secret(note: &str) -> bool {
     let word = |w: &str| ["sk-", "ghp_", "gho_", "github_pat_", "xoxb-", "xoxp-", "AKIA", "AIza", "eyJ", "glpat-"].iter().any(|start| w.starts_with(start) && w.len() > start.len() + 12);
     let lower = note.to_lowercase();
     let told = ["password", "passwd", "secret", "token", "api key", "api_key"].iter().any(|name| {

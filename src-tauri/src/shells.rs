@@ -254,6 +254,7 @@ impl Shells {
         process.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         let mut child = process.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("Could not start the command: {e}"))?;
         tied::tie(&child);
+        crate::machine::agent(&child, "devin");
         let (ended, exit) = watch::channel(None);
         let (out, err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
         let name = {

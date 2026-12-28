@@ -109,11 +109,14 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
   // ---- Files ----
 
   /** `line` scrolls to that line of the file. */
-  function openFile(path, line = null) {
+  function openFile(path, line = null, edit = false) {
     path = outward(folder(), path);
     const full = /^([a-z]:|[\\/])/i.test(path) ? path : `${folder()}\\${path.replaceAll('/', '\\')}`;
-    open(`file:${full.toLowerCase()}`, () => fileTab(full));
-    if (line) (now()?.path === full ? now() : loose(`file:${full.toLowerCase()}`)?.tab)?.go?.(line);
+    const id = `file:${full.toLowerCase()}`;
+    open(id, () => fileTab(full));
+    const tab = now()?.id === id ? now() : loose(id)?.tab;
+    if (edit && tab) { tab.passing = false; tab.write(); }
+    if (line) tab?.go?.(line);
   }
 
   function fileTab(path) {
@@ -195,7 +198,7 @@ export function sidePanel({ node, views, folder, guard, mention, openTerminal, p
 
     /** Opened to be changed: as soon as the text is there, unless editing could damage the file. */
     let wants = false;
-    function write() { wants = true; if (text !== null && !edit) begin(); }
+    function write() { if (edit) return edit.focus(); wants = true; if (text !== null) begin(); }
     function begin() { wants = false; if (text.length < 1_000_000 && !unsafe(text)) start(); }
 
     async function refresh() {
