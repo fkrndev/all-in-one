@@ -279,7 +279,8 @@ export function assistant({ profile, save, agents, offers, invoke, Channel, open
       output.onmessage = (m) => {
         if (m.listening) { hears = true; both(); }
         if (m.levels) return hearLevels(m.levels);
-        if (m.note === 'no-microphone') { problem = 'No microphone: only the others are heard.'; drawTop(); }
+        if (m.note === 'no-microphone') { problem = 'No microphone: only the others are heard, until it is back.'; drawTop(); }
+        if (m.note === 'microphone-back' && /^No microphone/.test(problem)) { problem = ''; heardAt.me = Date.now(); drawTop(); }
         if (m.interim !== undefined) { const was = Boolean(live[m.who]); live[m.who] = m.interim || null; if (was !== Boolean(live[m.who])) drawTop(); drawHeard(); 
           // The same words again are no news, and must not put the answer off.
           if (m.who === 'others' && m.interim && m.interim !== latest) { latest = m.interim; if (further(latest, early)) heed(patience(latest)); } }

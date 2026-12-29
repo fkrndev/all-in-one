@@ -11,11 +11,12 @@ const say = (message) => (sending = sending.then(() => fetch('say', { method: 'P
 function gone() { over = true; for (const r of recs) r.abort(); window.close(); }
 
 /** How loud both sides are, some times a second, apart from the words so that it never holds them up. */
-const loud = { others: 0, me: 0 };
+const loud = { others: 0, me: 0 }, meters = {};
 function measure(who, stream) {
   const c = new AudioContext(), ear = c.createAnalyser(), wave = new Float32Array(ear.fftSize = 1024);
   c.createMediaStreamSource(stream).connect(ear);
-  setInterval(() => { ear.getFloatTimeDomainData(wave); loud[who] = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length); }, 90);
+  clearInterval(meters[who]);
+  meters[who] = setInterval(() => { ear.getFloatTimeDomainData(wave); loud[who] = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length); }, 90);
 }
 let telling = false, quiet = false;
 setInterval(async () => {
@@ -41,19 +42,25 @@ function hear(who, track, began = 0) {
     open = all.filter((x) => !x.isFinal).map((x) => x[0].transcript).join('').trim();
     say({ who, interim: open });
   };
-  rec.onerror = (e) => { if (!['no-speech', 'aborted'].includes(e.error)) problem = e.error; };
+  const gone = () => who === 'me' && track.readyState === 'ended';
+  // An unplugged microphone does not end the recognizer by itself everywhere.
+  if (who === 'me') track.onended = () => rec.abort();
+  rec.onerror = (e) => { if (gone()) return; if (!['no-speech', 'aborted'].includes(e.error)) problem = e.error; };
   rec.onend = async () => {
     recs.delete(rec);
     if (over) return;
     if (open) say({ who, line: open });
     say({ who, interim: '' });
+    if (gone() && !stopping) return lost();
     // Google closes the connection every few minutes; it is opened again until the user stops.
     const quick = Date.now() - start < 1500 ? began + 1 : 1;
     if (!stopping && !problem && Date.now() - heard < QUIET) return setTimeout(() => (stopping ? finish() : hear(who, track, quick)), quick > 3 ? 2000 : 0);
     finish();
   };
-  try { rec.start(track); } catch (e) { problem = 'old-chrome'; finish(); }
+  try { rec.start(track); } catch (e) { recs.delete(rec); if (gone() && !stopping) return lost(); problem = 'old-chrome'; finish(); }
 }
+/** The microphone dropped out: the others are still heard, and it is taken up again once it is back. */
+function lost() { alive--; clearInterval(meters.me); loud.me = 0; say({ note: 'no-microphone' }); setTimeout(microphone, 1000, true); }
 async function finish() {
   if (--alive > 0) { for (const r of recs) r.stop(); return; }
   if (over) return;
@@ -65,9 +72,10 @@ async function finish() {
 
 /* PCM stream */
 function computer() { return streamAudio((sound) => { hear('others', sound.getAudioTracks()[0]); measure('others', sound); }); }
-async function microphone() {
+async function microphone(again = false) {
+  if (over || stopping) return;
   const ask = (echoCancellation) => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation, noiseSuppression: true, autoGainControl: true } });
-  try { const stream = await ask({ ideal: 'all' }).catch(() => ask(true)); hear('me', stream.getAudioTracks()[0]); measure('me', stream); } catch (e) { say({ note: 'no-microphone' }); }
+  try { const stream = await ask({ ideal: 'all' }).catch(() => ask(true)); if (over || stopping) return stream.getTracks().forEach((x) => x.stop()); if (again) say({ note: 'microphone-back' }); hear('me', stream.getAudioTracks()[0]); measure('me', stream); } catch (e) { if (!again) say({ note: 'no-microphone' }); setTimeout(microphone, 2000, true); }
 }
 
 const real = !'{{lang}}'.startsWith('{');

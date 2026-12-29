@@ -121,9 +121,16 @@ pub async fn audio_devices() -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "inputs": [], "outputs": [] }))
 }
 
-/// The microphone, until the receiver is closed. `trouble` gets the reason when it cannot be used.
-pub fn microphone(out: UnboundedSender<Vec<u8>>, trouble: UnboundedSender<&'static str>) {
-    record(out, trouble, String::new());
+/// Why a device could not be opened. That Windows forbids it is only said when it does.
+#[cfg(windows)]
+fn why(error: cpal::Error) -> &'static str {
+    match error.kind() {
+        _ if crate::dictation::microphone_blocked() => "not-allowed",
+        cpal::ErrorKind::PermissionDenied => "not-allowed",
+        cpal::ErrorKind::DeviceBusy => "in-use",
+        cpal::ErrorKind::DeviceNotAvailable => "audio-capture",
+        _ => "no-start",
+    }
 }
 
 /// A plain ID selects an input. Dictation may explicitly request the playback
@@ -147,12 +154,9 @@ pub fn record(out: UnboundedSender<Vec<u8>>, trouble: UnboundedSender<&'static s
     std::thread::spawn(move || {
         use cpal::traits::{DeviceTrait, StreamTrait};
         let playback = source.strip_prefix("output:");
-        let Some(device) = device(playback.unwrap_or(&source), playback.is_some()) else {
-            let _ = trouble.send("audio-capture");
-            return;
-        };
         let open = || {
-            let config = if playback.is_some() { device.default_output_config() } else { device.default_input_config() }.ok()?;
+            let device = device(playback.unwrap_or(&source), playback.is_some()).ok_or("audio-capture")?;
+            let config = if playback.is_some() { device.default_output_config() } else { device.default_input_config() }.map_err(why)?;
             let mut squeeze = Squeeze::new(config.channels(), config.sample_rate());
             let (out, lost) = (out.clone(), trouble.clone());
             // Pulled out while it was listening.
@@ -166,15 +170,26 @@ pub fn record(out: UnboundedSender<Vec<u8>>, trouble: UnboundedSender<&'static s
                 cpal::SampleFormat::F32 => device.build_input_stream(config.config(), move |data: &[f32], _: &_| drop(out.send(squeeze.feed(data.iter().copied()))), failed, None),
                 cpal::SampleFormat::I16 => device.build_input_stream(config.config(), move |data: &[i16], _: &_| drop(out.send(squeeze.feed(data.iter().map(|s| f32::from(*s) / 32768.0)))), failed, None),
                 cpal::SampleFormat::I32 => device.build_input_stream(config.config(), move |data: &[i32], _: &_| drop(out.send(squeeze.feed(data.iter().map(|s| *s as f32 / 2_147_483_648.0)))), failed, None),
-                _ => return None,
+                _ => return Err("no-start"),
             }
-            .ok()?;
-            stream.play().ok()?;
-            Some(stream)
+            .map_err(why)?;
+            stream.play().map_err(why)?;
+            Ok(stream)
         };
-        let Some(_stream) = open() else {
-            let _ = trouble.send("not-allowed");
-            return;
+        // A headset that is just connecting, or a program that is letting go of the microphone, needs a moment.
+        let mut tries = 0;
+        let _stream = loop {
+            match open() {
+                Ok(stream) => break stream,
+                Err(_) if tries < 4 && !out.is_closed() && !crate::dictation::microphone_blocked() => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(350));
+                }
+                Err(reason) => {
+                    let _ = trouble.send(reason);
+                    return;
+                }
+            }
         };
         // A silent playback device may send no callbacks until a sound starts.
         if playback.is_some() { let _ = out.send(vec![0; 320]); }
@@ -202,6 +217,32 @@ mod tests {
             assert!((out.len() as i64 / 2 - 16_000).abs() < 3, "{channels} {rate}: {}", out.len() / 2);
             let middle = i16::from_le_bytes([out[4000], out[4001]]);
             assert!(rate < RATE || (middle - 16383).abs() < 40, "{middle}");
+        }
+    }
+
+    /// Only run on purpose: what each microphone offers, and why it cannot be opened. Nothing is recorded, as no stream is started.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn tells_about_microphones() {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let host = cpal::default_host();
+        println!("default: {:?}", host.default_input_device().and_then(|d| d.id().ok()));
+        for d in host.input_devices().unwrap() {
+            println!("- {:?} {:?}", d.description().map(|x| x.name().to_owned()), d.id());
+            match d.default_input_config() {
+                Err(e) => println!("  config: {e:?}"),
+                Ok(c) => {
+                    println!("  {:?} {} Hz {} ch", c.sample_format(), c.sample_rate(), c.channels());
+                    let made = match c.sample_format() {
+                        cpal::SampleFormat::F32 => d.build_input_stream(c.config(), |_: &[f32], _: &_| (), |_| (), None).map(drop),
+                        cpal::SampleFormat::I16 => d.build_input_stream(c.config(), |_: &[i16], _: &_| (), |_| (), None).map(drop),
+                        cpal::SampleFormat::I32 => d.build_input_stream(c.config(), |_: &[i32], _: &_| (), |_| (), None).map(drop),
+                        other => { println!("  format not handled: {other:?}"); continue }
+                    };
+                    println!("  open: {made:?}");
+                }
+            }
         }
     }
 

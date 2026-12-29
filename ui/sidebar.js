@@ -98,7 +98,7 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
     redraw();
   }
   function drawFilter(redraw) {
-    filter.replaceChildren(...[{ id: 'all', name: 'All' }, ...Object.values(agents)].map((a) => el('button', { type: 'button', title: a.id === 'all' ? 'Sessions of all agents' : `Only ${a.name}`, ariaLabel: a.name, ariaPressed: String(a.id === only), onclick: () => choose(a.id, redraw) }, a.id === 'all' ? a.name : logo(a.id))));
+    filter.replaceChildren(...[{ id: 'all', name: 'All' }, ...Object.values(agents)].map((a) => el('button', { type: 'button', title: a.id === 'all' ? 'Sessions of all agents' : `Sessions that ${a.name} has now`, ariaLabel: a.name, ariaPressed: String(a.id === only), onclick: () => choose(a.id, redraw) }, a.id === 'all' ? a.name : logo(a.id))));
     const how = el('button', { type: 'button', className: 'how', title: 'Sort and archive', ariaLabel: 'Sort and archive', ariaPressed: String(archive) }, icon('sort'));
     const by = (value) => { recent = value; localStorage.setItem('folders-by', value ? 'recent' : 'name'); redraw(); };
     how.onclick = () => menu(how, [
@@ -131,15 +131,15 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
   function draw(sessions, current, second = null) {
     // A session just opened must not be hidden by a filter that is still on.
     const now = current && !current.empty ? current.id : '';
-    if (now && now !== last && only !== 'all' && !agentsOf(current).some((a) => a.id === only)) { only = 'all'; localStorage.setItem('only', only); }
+    if (now && now !== last && only !== 'all' && agentOf(current).id !== only) { only = 'all'; localStorage.setItem('only', only); }
     last = now;
     const pinned = marked('pinned'), archived = marked('archived'), asleep = naps(), sleeping = { key: ASLEEP, cwd: 'Snoozed', list: [] }, groups = new Map(), top = { key: PINNED, cwd: 'Pinned', list: [] }, active = { key: ACTIVE, cwd: 'Active', list: [] }, everyone = new Map();
     for (const s of sessions) {
       if (s.empty || archived.has(markOf(s)) !== archive) continue;
-      if (!archive && markOf(s) in asleep) { if (only === 'all' || agentsOf(s).some((a) => a.id === only)) sleeping.list.push(s); continue; }
+      if (!archive && markOf(s) in asleep) { if (only === 'all' || agentOf(s).id === only) sleeping.list.push(s); continue; }
       const home = !archive && pinned.has(markOf(s)) ? PINNED : s.home.toLowerCase();
       everyone.set(home, [...(everyone.get(home) ?? []), s]);
-      if ((only !== 'all' && !agentsOf(s).some((a) => a.id === only))) continue;
+      if ((only !== 'all' && agentOf(s).id !== only)) continue;
       if (!archive && pinned.has(markOf(s))) { top.list.push(s); continue; }
       // These stay in their folder as well.
       if (!archive && collected && isActive(s, state(s) || (background(s).length ? 'behind' : ''), left)) active.list.push(s);

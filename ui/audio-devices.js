@@ -52,6 +52,7 @@ export function audioDevices({ invoke, store, guard, button, restart }) {
   refresh();
   return {
     source: () => saved.source.id,
+    input: () => saved.input.id,
     restore: () => apply(saved),
     call: () => edit('call'),
     control(key) {

@@ -70,7 +70,8 @@ export function callView({ language, languageName, guard, attach, reveal, change
     const output = new Channel();
     output.onmessage = (m) => {
       if (m.listening && state === 'starting') { state = 'on'; drawBar(); }
-      if (m.note === 'no-microphone') { warning = 'No microphone could be used, so only the others are written down.'; draw(); }
+      if (m.note === 'no-microphone') { warning = 'No microphone could be used, so only the others are written down until it is back.'; draw(); }
+      if (m.note === 'microphone-back') { warning = ''; draw(); }
       if (m.line) { join(lines, { who: m.who, text: m.line, at: Date.now() }); live[m.who] = null; soon(); draw(); }
       if (m.interim !== undefined) { live[m.who] = m.interim ? { who: m.who, text: m.interim, at: live[m.who]?.at ?? Date.now() } : null; draw(); }
       if (m.error) warning = PROBLEMS[m.error] ?? `Speech recognition stopped: ${m.error}`;

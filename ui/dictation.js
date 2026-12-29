@@ -9,6 +9,8 @@ const PROBLEMS = {
   start: 'Dictation could not start. Check that Google Chrome opens normally, then try again.',
   'audio-capture': 'No microphone was found. Connect one, then try again.',
   'not-allowed': 'The microphone could not be used, although Windows allows it. Close other programs that use it, then try again.',
+  'in-use': 'Another program keeps the microphone to itself. Close it there, then try again.',
+  'no-start': 'The microphone did not start. Try again, or choose another one.',
   'service-not-allowed': 'Chrome does not allow speech recognition on this computer.',
   network: 'Speech recognition needs the internet, and Google could not be reached.',
   'language-not-supported': 'Google does not support this language. Choose another one in Settings.',

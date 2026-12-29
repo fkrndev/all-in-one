@@ -50,7 +50,7 @@ export const draftAsk = (name, lines, wish) => `Write my next WhatsApp message i
  * `shown(node)` puts the page on the screen. `think(agent)` opens a hidden conversation for drafts. `permit(session, title, details)` asks the
  * user, unless their mode says otherwise. `heard(message)` tells about a new message, `changed({ linked, on, unread })` about what waits.
  */
-export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: false }), invoke, listen, guard, agents, chosen, think, find, permit, note, heard, watches, call, changed = () => {}, pickFiles, openUrl, shown }) {
+export function whatsapp({ channel, microphone = () => '', hearing = () => ({ lang: 'en-US', local: false }), invoke, listen, guard, agents, chosen, think, find, permit, note, heard, watches, call, changed = () => {}, pickFiles, openUrl, shown }) {
   const page = el('div', { className: 'page wa' }), list = el('div', { className: 'wa-list', role: 'list' }), log = el('div', { className: 'wa-log' }), side = el('div', { className: 'wa-side' }), main = el('div', { className: 'wa-main' });
   const lower = el('button', { type: 'button', className: 'wa-lower', title: 'To the latest message', ariaLabel: 'To the latest message', hidden: true, onclick: () => { stuck = true; log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' }); } }, icon('down')), talk = el('div', { className: 'wa-talk' }, log, lower);
   const find1 = el('input', { type: 'search', placeholder: 'Search chats and messages', ariaLabel: 'Search chats and messages' });
@@ -407,7 +407,7 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
   // ---- Recording a voice message ----
 
   let taking = null;
-  const TROUBLE = { 'not-allowed': 'Windows does not let this app use the microphone. Turn it on in Windows Settings → Privacy & security → Microphone.', 'audio-capture': 'No microphone was found, or it was unplugged.' };
+  const TROUBLE = { 'not-allowed': 'Windows does not let this app use the microphone. Turn it on in Windows Settings → Privacy & security → Microphone.', 'audio-capture': 'The microphone was not found, or it was unplugged. Connect it, or choose another under Settings → Voice.', 'in-use': 'Another program keeps the microphone to itself. Close it there, then try again.', 'no-start': 'The microphone did not start. Try again, or choose another under Settings → Voice.' };
   async function record() {
     if (taking) return;
     hush();
@@ -415,11 +415,14 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
     mine.bars.append(...Array.from({ length: 28 }, () => el('i')));
     drawFoot();
     try {
-      await invoke('record_voice', { output: channel((n) => {
+      await invoke('record_voice', { source: microphone(), output: channel((n) => {
         if (taking !== mine || mine.pcm) return;
+        // What was said until then is kept, to listen to and send.
+        if (n.error && mine.seconds >= 0.5) return guard(async () => { await finish(); throw 'The microphone was gone for too long, so the recording stopped. What you said until then is kept: listen to it, then send or delete it.'; });
         if (n.error) { taking = null; drawFoot(); return guard(() => { throw TROUBLE[n.error] ?? 'The microphone cannot be used.'; }); }
         mine.seconds = n.seconds;
-        mine.time.textContent = clock(n.seconds);
+        mine.time.textContent = n.lost ? `${clock(n.seconds)} · Microphone lost, waiting for it…` : clock(n.seconds);
+        mine.time.classList.toggle('lost', Boolean(n.lost));
         mine.bars.append(mine.bars.firstChild);
         mine.bars.lastChild.style.height = `${Math.min(100, 8 + n.level * 420)}%`;
         // Nobody should be recorded without seeing it.
