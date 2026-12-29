@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 globalThis.window ??= { __TAURI__: { core: {} } };
-const { briefing, cue, parse, worth, echo, patience, further, quick, DEFAULTS } = await import('../ui/assist.js');
+const { briefing, cue, parse, worth, echo, patience, further, quick, byPrice, DEFAULTS } = await import('../ui/assist.js');
 
 test('the agent gets the CV, both languages, and is told not to invent anything', () => {
   const text = briefing({ ...DEFAULTS, cv: 'Five years of React', about: 'Acme, remote', answer: 'en', explain: 'id' });
@@ -35,4 +35,9 @@ test('it waits as long as the sentence needs, and answers the rest of a question
 test('the others heard through the microphone are not taken for the user', () => {
   assert.ok(echo('tell me about last project', 'So tell me about your last project please'));
   assert.ok(!echo('yes sure', 'yes sure') && !echo('I worked on a shop for two years', 'tell me about your last project'));
+});
+test('free models come first and say so', () => {
+  const all = [['a', 'A'], ['b', 'B'], ['c', 'C']], free = { a: false, b: true };
+  assert.deepEqual(byPrice(all, (v) => free[v]).map(([label, list]) => [label.split(' ')[0], list.map(([v]) => v).join()]), [['Free', 'b'], ['Uses', 'a'], ['Price', 'c']]);
+  assert.deepEqual(byPrice(all, () => undefined), [['', all]]);
 });

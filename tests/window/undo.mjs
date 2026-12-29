@@ -26,7 +26,9 @@ await h.run(async () => {
 
   const row = `[...document.querySelectorAll('#environment div')].find((x) => /^\\s*Plan usage/.test(x.innerText))?.innerText`; await until('remaining quota in the panel', `/41%/.test(${row})`);
   await send('/usage'); await until('quota details', `/5-hour limit\\s*23% used · resets \\d\\d:\\d\\d[^]*Weekly limit\\s*41% used/.test(document.querySelector('.usage-view')?.innerText)`); await h.shot('quota'); await click('#toggle-environment');
-  await send('NEARLY'); await until('a warning before it runs out', `${idle} && /Claude has used 92% of its 5-hour limit[^]*Switch to Devin/.test([...document.querySelectorAll('.offer')].at(-1)?.innerText) && /92%/.test(${row})`);
-  await js(`[...document.querySelectorAll('.offer button')].at(-1).click()`); await until('switch from the warning', `${idle} && ${id('agent-name')}.textContent === 'Devin' && ${ready}`);
+  await send('NEARLY'); await until('a warning before it runs out', `${idle} && /Claude has used 92% of its 5-hour limit[^]*Switch to Devin/.test(${id('limit')}.innerText) && /92%/.test(${row})`);
+  await send('NEARLY MORE'); await until('the same warning with the new number', `${idle} && /has used 95%/.test(${id('limit')}.innerText) && !document.querySelector('.log .offer')`); await h.shot('limit');
+  await js(`${id('limit')}.querySelector('[aria-label="Hide"]').click()`); await until('hidden', `${id('limit')}.hidden`); await send('NEARLY'); await until('and it stays hidden in this period', `${idle} && ${id('limit')}.hidden && /92%/.test(${row})`); await js('location.reload()'); await until('back', `${ready} && ${id('limit')}`, 20000); await send('NEARLY'); await until('there again', `${idle} && !${id('limit')}.hidden`);
+  await js(`${id('limit')}.querySelector('button').click()`); await until('switch from the warning', `${idle} && ${id('agent-name')}.textContent === 'Devin' && ${ready}`);
   await send('/usage'); await until('Devin: a link to its quota page', `/Devin shows your remaining quota/.test(document.querySelector('.usage-view')?.innerText) && !!document.querySelector('.usage-view a[href*="app.devin.ai"]')`);
 });

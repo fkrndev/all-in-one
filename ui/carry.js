@@ -3,7 +3,7 @@ import { el } from './render.js';
 
 /**
  * Starts after a few pixels, so a click stays a click. `begin()` empties the row's own place, `move(event)` puts that place where the
- * pointer is and may answer false to stop, `end(cancelled)` fills it again. The list may be drawn anew meanwhile; the card is not part of it.
+ * pointer is and may answer false to stop or a text why it cannot land there, `end(cancelled)` fills it again. The list may be drawn anew meanwhile; the card is not part of it.
  */
 export function carry(e, { row, text, begin, move, end }) {
   const doc = row.ownerDocument, stop = new AbortController(), on = (target, name, run, more) => target.addEventListener(name, run, { signal: stop.signal, ...more });
@@ -33,7 +33,10 @@ export function carry(e, { row, text, begin, move, end }) {
     // Held where it was taken, but never so far to the left that the pointer leaves a short card.
     const x = m.clientX - Math.min(from[0] - box.left, card.offsetWidth - 16), y = m.clientY - (from[1] - box.top);
     card.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-    if (move(m) === false) finish(false);
+    const said = move(m);
+    // Where it cannot land, the card says so.
+    if (card) card.dataset.no = typeof said === 'string' ? said : '';
+    if (said === false) finish(false);
   });
   on(doc, 'pointerup', () => finish(false));
   on(doc, 'pointercancel', () => finish(false));

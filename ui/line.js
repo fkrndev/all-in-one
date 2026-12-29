@@ -7,7 +7,23 @@ export const lasting = (s) => `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ''}${s
 const STATES = { ringing: 'Voice call', calling: 'Calling…', reached: 'Ringing…', connecting: 'Connecting…' };
 
 /** `bell.calls(name)` rings until `bell.calls(null)`. */
-export function phoneLine({ node, devices, invoke, listen, guard, bell, face }) {
+export function phoneLine({ node, devices, invoke, listen, guard, bell, face, volumes }) {
+  // ---- How loud both sides are, also changed in the middle of a call ----
+
+  const loud = { theirs: 100, mine: 100, ...volumes.get() }, apply = () => invoke('phone_volume', { theirs: loud.theirs, mine: loud.mine }).catch(() => {});
+  const slide = (key, title, hint, min) => {
+    const said = el('output', { textContent: `${loud[key]}%` }), i = el('input', { type: 'range', min, max: 300, step: 5, value: loud[key], ariaLabel: title });
+    i.oninput = () => { loud[key] = Number(i.value); said.textContent = `${i.value}%`; apply(); };
+    i.onchange = () => volumes.set(loud);
+    i.ondblclick = () => { i.value = 100; i.oninput(); i.onchange(); };
+    return el('label', {}, el('span', {}, title, said), i, el('small', { textContent: hint }));
+  };
+  const panel = el('div', { id: 'line-volume', role: 'group', ariaLabel: 'Volume of the call' }, slide('theirs', 'Their voice', 'Only for this call, not for other programs.', 0), slide('mine', 'Your voice', 'Quiet microphones are raised by themselves. Add more if they still hear you badly.', 20));
+  panel.popover = 'auto';
+  document.body.append(panel);
+  function volume(e) { const r = e.currentTarget.getBoundingClientRect(); panel.togglePopover(); Object.assign(panel.style, { top: `${r.bottom + 8}px`, right: `${Math.max(8, innerWidth - r.right)}px` }); }
+  apply();
+
   let call = { state: 'off' }, since = 0, timer = null, sound = {}, told = '', gone = null, level = null;
   const line = (what, more = {}) => invoke('whatsapp_line', { what, chat: null, on: null, ...more });
   const button = (text, shape, className, run, more = {}) => el('button', { type: 'button', className, title: text, ariaLabel: text, onclick: () => guard(run), ...more }, icon(shape), ...(more.word ? [el('span', { textContent: more.word })] : []));
@@ -24,6 +40,7 @@ export function phoneLine({ node, devices, invoke, listen, guard, bell, face }) 
       ...(alone ? [el('span', { className: 'line-note', role: 'status', textContent: 'No microphone. Call stays connected. Reconnect or choose another input.' })] : []),
       ...(deaf ? [el('span', { className: 'line-note', role: 'status', textContent: 'Output unavailable. Reconnect or choose another speaker.' })] : []),
       ...(sound.theirs && state === 'on' ? [el('span', { className: 'line-quiet', textContent: 'Their microphone is off' })] : []), ...(state === 'ringing' && call.video ? [el('span', { className: 'line-quiet', textContent: 'Answered here with sound only' })] : []), el('span', { className: 'space' }),
+      Object.assign(button('Volume of both voices', 'sound', 'line-devices', () => {}), { onclick: volume, ariaHasPopup: 'dialog' }),
       button('WhatsApp audio devices', 'headset', 'line-devices', devices.call, { ariaHasPopup: 'dialog' }),
       ...(state === 'ringing' ? [button('Decline', 'call', 'line-end', () => line('hang_up'), { word: 'Decline' }), button('Answer', 'call', 'line-answer', () => line('answer'), { word: 'Answer' })]
         : [button(call.muted ? 'Turn your microphone on' : 'Mute your microphone', call.muted ? 'mute' : 'mic', 'line-mute', () => line('mute', { on: !call.muted }), { ariaPressed: String(call.muted) }), button('Hang up', 'call', 'line-end', () => line('hang_up'), { word: 'Hang up' })]));
@@ -36,6 +53,7 @@ export function phoneLine({ node, devices, invoke, listen, guard, bell, face }) 
     clearInterval(timer);
     if (n.state === 'on') timer = setInterval(() => { const t = node.querySelector('.line-time'); if (t) t.textContent = lasting((Date.now() - since) / 1000); }, 1000);
     bell.calls(n.state === 'ringing' ? n.name : null);
+    if (n.state === 'off' && panel.matches(':popover-open')) panel.hidePopover();
     if (n.state === 'off') {
       told = [n.note, before === 'on' ? lasting((Date.now() - since) / 1000) : ''].filter(Boolean).join(' · ');
       clearTimeout(gone);

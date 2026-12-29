@@ -5,7 +5,6 @@ import { logo, signs } from './logos.js';
 import { menu } from './ui.js';
 import { agents, agentOf, agentsOf } from './agents.js';
 import { placeOf } from './place.js';
-import { moved } from './queue.js';
 import { carry } from './carry.js';
 
 const LIMIT = 10;
@@ -19,6 +18,14 @@ export const markOf = (s) => s.link?.id ?? s.id;
 export function arranged(list, order = []) {
   const at = new Map(order.map((id, i) => [id, i])), known = (s) => at.has(markOf(s));
   return [...list.filter((s) => !known(s)), ...list.filter(known).sort((a, b) => at.get(markOf(a)) - at.get(markOf(b)))];
+}
+
+/** The list with `id` before `target`, or at the end without one. */
+export function before(list, id, target) {
+  const rest = list.filter((x) => x !== id), at = target === undefined || target === id ? -1 : rest.indexOf(target);
+  if (target === id) return list;
+  rest.splice(at < 0 ? rest.length : at, 0, id);
+  return rest;
 }
 
 /**
@@ -66,28 +73,54 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
   const folded = new Set(JSON.parse(localStorage.getItem('forks-folded') ?? '[]'));
   function fold(s) { const id = markOf(s); if (!folded.delete(id)) folded.add(id); localStorage.setItem('forks-folded', JSON.stringify([...folded])); redrawn(); }
   function arrange(next) { orders = next; localStorage.setItem('session-order', JSON.stringify(orders)); redrawn(); }
-  function place(g, s, to) {
-    const seen = g.list.map(markOf), next = moved(seen, markOf(s), to);
+  /** Puts `s` before the session with that mark, or at the end. */
+  function place(g, s, target) {
+    const seen = g.list.map(markOf), next = before(seen, markOf(s), target);
     if (next.every((id, i) => id === seen[i])) return;
     // With a filter on, the sessions out of sight keep their places as well.
     const visible = new Set(seen), rest = [...next];
     arrange({ ...orders, [g.key]: g.all.map((id) => (visible.has(id) ? rest.shift() : id)) });
   }
+  /** The session a fork stands under in this list, or null. */
+  const over = (g, s) => { const p = parents[markOf(s)]; return p !== markOf(s) && g.list.some((x) => markOf(x) === p) ? p : null; };
 
   /** The list may be drawn anew meanwhile, so the drag follows the session. Escape puts it back. */
   function drag(e, key, s) {
-    if (e.button || e.ctrlKey) return;
-    const before = orders;
+    if (e.button || e.ctrlKey || key === ASLEEP) return;
+    const was = { orders, parents }, mark = markOf(s), parent = parents[mark];
+    let latest = null, scrolling = null;
+    const back = () => { if (orders === was.orders && parents === was.parents) return; parents = was.parents; arrange(was.orders); };
+    function follow(m) {
+      const rows = [...node.querySelectorAll('li')].filter((li) => li.group?.key === key && li.session), group = rows[0]?.group;
+      if (!group) return false;
+      const box = (li) => li.getBoundingClientRect(), first = box(rows[0]).top, end = box(rows.at(-1)).bottom;
+      // A session belongs to its folder, so it cannot land among those of another one.
+      if (m.clientY < first - 30 || m.clientY > end + 30) { back(); return `Stays in ${folderName(group.cwd)}`; }
+      const own = new Set([s, ...group.tree.get(s)?.kids ?? []]), blocks = [];
+      // A session and its forks are one piece: others go above or below all of it.
+      for (const li of rows) { if (own.has(li.session)) continue; const r = box(li); if (!group.tree.get(li.session).depth || !blocks.length) blocks.push({ mark: markOf(li.session), top: r.top, bottom: r.bottom, rows: [li] }); else { blocks.at(-1).bottom = r.bottom; blocks.at(-1).rows.push(li); } }
+      const home = blocks.find((b) => b.rows.some((li) => markOf(li.session) === parent));
+      if (home) {
+        const inside = m.clientY > home.top && m.clientY < Math.max(home.bottom, ...rows.filter((li) => li.session === s && over(group, s)).map((li) => box(li).bottom)) + 6;
+        if (inside !== Boolean(over(group, s))) { parents = { ...parents }; if (inside) parents[mark] = parent; else delete parents[mark]; }
+        if (inside) {
+          const next = home.rows.filter((li) => parents[markOf(li.session)] === parent).find((li) => { const r = box(li); return m.clientY <= r.top + r.height / 2; });
+          place(group, s, next ? markOf(next.session) : blocks[blocks.indexOf(home) + 1]?.mark);
+          return redrawn();
+        }
+      }
+      place(group, s, blocks.find((b) => m.clientY <= (b.top + b.bottom) / 2)?.mark);
+      redrawn();
+    }
     carry(e, {
       row: e.currentTarget.closest('li'), text: s.title || 'New session',
-      begin() { held = { s, key }; redrawn(); },
-      move(m) {
-        const rows = [...node.querySelectorAll('li')].filter((li) => li.group?.key === key), group = rows[0]?.group, box = node.getBoundingClientRect();
-        if (!group) return false;
-        if (m.clientY < box.top + 24) node.scrollTop -= 8; else if (m.clientY > box.bottom - 24) node.scrollTop += 8;
-        place(group, s, rows.filter((li) => { const r = li.getBoundingClientRect(); return li.session !== s && m.clientY > r.top + r.height / 2; }).length);
+      begin() {
+        held = { s, key }; redrawn();
+        // At the edge the list goes on by itself, also while the pointer rests.
+        scrolling = setInterval(() => { if (!latest) return; const r = node.getBoundingClientRect(), by = latest.clientY < r.top + 28 ? -9 : latest.clientY > r.bottom - 28 ? 9 : 0, at = node.scrollTop; if (!by) return; node.scrollTop += by; if (node.scrollTop !== at) follow(latest); }, 30);
       },
-      end(cancelled) { held = null; if (cancelled && orders !== before) arrange(before); else redrawn(); },
+      move(m) { latest = m; return follow(m); },
+      end(cancelled) { clearInterval(scrolling); held = null; if (cancelled) back(); localStorage.setItem('forks', JSON.stringify(parents)); redrawn(); },
     });
   }
 
@@ -172,11 +205,14 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
         el('button', { className: 'name', title: lively ? 'Working, waiting for you, or used in the last 24 hours. They are in their folders too' : g === sleeping ? 'Out of sight until their time comes, or until they need you' : g.cwd, ariaExpanded: String(open), onclick: () => { toggle(g.key); redraw(); } }, el('span', { textContent: folderName(g.cwd) }), ...(placeOf(g.cwd) ? [el('small', { className: 'place', textContent: placeOf(g.cwd).name })] : []), icon(open ? 'down' : 'right')),
         ...(open ? [] : [...behind(g.whole, () => { toggle(g.key); redraw(); }), ...dot(worst)]),
         ...(lively || g === sleeping ? [] : [el('button', { className: 'act', title: `New session in ${folderName(g.cwd)}`, ariaLabel: 'New session here', onclick: () => create(g.cwd) }, icon('plus'))]), ...orbit(!open && worst === 'busy'));
-      const list = el('ul', {}, ...rows.map((s) => {
+      const list = el('ul', {}, ...rows.map((s, at) => {
         const more = el('button', { className: 'act', title: 'More', ariaLabel: 'More' }, icon('more'));
         more.onclick = () => menu(more, [...(lively && !state(s) && !background(s).length ? [{ label: 'Remove from Active', hint: 'It stays in its folder, and comes back when you use it again', run: () => leave(s) }, '-'] : []), ...actions(s)]);
         const { depth, kids, folded: shut } = g.tree.get(s), hidden = shut ? kids : [], kid = ['asks', 'busy', 'unread'].find((k) => hidden.some((x) => state(x) === k));
-        const row = el('li', { className: `${depth ? `fork deep-${depth} ` : ''}${kids.length ? 'forked ' : ''}${s === current ? 'current' : s === second ? 'beside' : ''}${s === held?.s && g.key === held.key ? ' held' : ''}`, ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins || lively ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(kids.length ? [el('button', { className: 'forks', title: shut ? `Show ${kids.length} ${kids.length === 1 ? 'fork' : 'forks'}` : 'Hide its forks', ariaLabel: 'Forks', ariaExpanded: String(!shut), onclick: () => fold(s) }, icon(shut ? 'right' : 'down'))] : []), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), ...behind([s, ...hidden], () => openTasks(s)), ...dot(state(s) || (kid === 'busy' ? '' : kid)), ...(only !== 'all' && agentsOf(s).length < 2 ? [] : [signs(agentsOf(s), agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}. ${agentOf(s).name} is ${state(s) === 'busy' ? 'working' : 'active'} now` : agentOf(s).name, agentOf(s))]), more, ...orbit(state(s) === 'busy'));
+        // Lines lead from a session to its forks: whether another one of the same level follows decides how far down they go.
+        const goes = (level) => { for (const x of rows.slice(at + 1)) { const d = g.tree.get(x).depth; if (d <= level) return d === level; } return false; };
+        const row = el('li', { className: `${depth ? `fork deep-${depth} ${goes(depth) ? '' : 'ends '}` : ''}${kids.length ? 'forked ' : ''}${s === current ? 'current' : s === second ? 'beside' : ''}${s === held?.s && g.key === held.key ? ' held' : ''}`, ariaBusy: String(state(s) === 'busy') }, el('button', { className: 'open', textContent: s.title || 'New session', title: [s.title, ...(depth ? [`Forked from “${rows.slice(0, at).findLast((x) => markOf(x) === parents[markOf(s)])?.title || 'another session'}”`] : []), ...(state(s) === 'busy' ? [TITLE.busy] : []), ...(pins || lively ? [s.home] : []), ...(s.outside ? ['From Claude Desktop or a terminal'] : [])].join('\n'), onclick: (e) => (e.ctrlKey ? beside(s) : select(s)) }), ...(kids.length ? [el('button', { className: 'forks', title: shut ? `Show ${kids.length} ${kids.length === 1 ? 'fork' : 'forks'}` : 'Hide its forks', ariaLabel: 'Forks', ariaExpanded: String(!shut), onclick: () => fold(s) }, icon(shut ? 'right' : 'down'), String(kids.length))] : []), ...(s.branch ? [el('span', { className: 'apart', title: `In its own worktree, on ${s.branch}` }, icon('branch'))] : []), ...behind([s, ...hidden], () => openTasks(s)), ...dot(state(s) || (kid === 'busy' ? '' : kid)), ...(only !== 'all' && agentsOf(s).length < 2 ? [] : [signs(agentsOf(s), agentsOf(s).length > 1 ? `Shared by ${agentsOf(s).map((a) => a.name).join(' and ')}. ${agentOf(s).name} is ${state(s) === 'busy' ? 'working' : 'active'} now` : agentOf(s).name, agentOf(s))]), more, ...orbit(state(s) === 'busy'));
+        if (depth > 1 && goes(1)) row.append(el('i', { className: 'thread', ariaHidden: 'true' }));
         Object.assign(row, { session: s, group: g });
         const name = row.querySelector('.open');
         name.onpointerdown = (e) => drag(e, g.key, s);
@@ -184,7 +220,9 @@ export function sidebar({ node, filter, select, beside, create, actions, marked,
           const step = e.altKey && { ArrowUp: -1, ArrowDown: 1 }[e.key];
           if (!step) return;
           e.preventDefault();
-          place(g, s, g.list.indexOf(s) + step);
+          const same = g.list.filter((x) => over(g, x) === over(g, s)), at = same.indexOf(s);
+          if (!same[at + step]) return;
+          place(g, s, step < 0 ? markOf(same[at - 1]) : same[at + 2] && markOf(same[at + 2]));
           [...node.querySelectorAll('li')].find((li) => li.session === s && li.group.key === g.key)?.querySelector('.open').focus();
         };
         return row;

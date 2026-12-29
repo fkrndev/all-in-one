@@ -117,18 +117,16 @@ const limits = { claude: [], codex: [] };
 const accountKey = (agent, account) => (account ? `${agent.id}:${account}` : agent.id);
 const limitsKey = (s) => accountKey(agentOf(s), s.account);
 const limitsFor = (s) => (agentOf(s).extras ? null : limits[limitsKey(s)] ??= []);
-let warned = null;
+/** Warnings the user closed: when that period ends, by account and limit. Codex names a slightly different second each time. */
+const closedLimits = new Map(), endOf = (x) => { const n = typeof x.resets === 'number' ? x.resets : Date.parse(x.resets); return (n < 1e12 ? n * 1000 : n) || 0; };
 /** Devin only shows its remaining quota in its own terminal and on its website. */
 function plan(s) {
   const mine = s && limitsFor(s);
   if (mine) return { limits: mine.map((x) => ({ ...x, reset: resetText(x.resets) })), link: mine.length ? null : { text: `Plan limits appear after ${agentOf(s).name} answers.`, label: '', url: '' } };
   return { limits: [], link: { text: 'Devin shows your remaining quota on its website:', label: 'open usage', url: 'https://app.devin.ai/settings/usage' } };
 }
-/** Warns once per period before the quota really runs out. */
 function setLimits(s, next, key = limitsKey(s), agent = agentOf(s)) {
   limits[key] = next;
-  const tight = next.find((x) => x.percent >= 90 && x.percent < 100), about = tight && `${key}|${tight.name}|${tight.resets}`;
-  if (tight && s && !s.helperOf && warned !== about) { warned = about; talk.offer(s, `${agent.name} has used ${tight.percent}% of its ${tight.name}. It ${resetText(tight.resets)}.`, `Switch to ${otherThan(agent).name}`, () => switchAgent(s, otherThan(agent))); }
   refresh();
 }
 let focused = true;
@@ -436,13 +434,13 @@ async function think(id, model, draft = false) {
 }
 async function hideFromSharing(on) { store.set('hide-from-sharing', on); const works = await invoke('hide_from_sharing', { on }); refresh(); return works; }
 const helping = assistant({
-  profile: () => store.get('assist', {}), save: (p) => store.set('assist', p), agents: [agents.claude, agents.codex, agents.devin], offers: () => store.get('offers', {}), invoke, Channel: window.__TAURI__.core.Channel, guard, think,
+  profile: () => store.get('assist', {}), save: (p) => store.set('assist', p), agents: [agents.claude, agents.codex, agents.devin], offers: () => store.get('offers', {}), free: (agent, model) => (agent === 'devin' ? prices.get(model)?.free : undefined), invoke, Channel: window.__TAURI__.core.Channel, guard, think,
   hiding: { on: () => store.get('hide-from-sharing', false), set: hideFromSharing }, busy: () => callPage.on(), changed: () => refresh(), pickFile: async () => (await invoke('pick_files'))[0], reveal: (path) => invoke('reveal', { path }),
   open(node, closed) { const win = floating({ title: 'Assistant', node, size: [480, 640], ready() {}, zoom: () => zoom, closed }); setTimeout(() => invoke('keep_on_top', { label: win.label }).catch(() => {}), 300); return win; },
 });
 // ---- WhatsApp ----
 
-const telephone = phoneLine({ node: $('call-bar'), devices, invoke, listen, guard, bell, face: (chat, name) => talks.face(chat, name) });
+const telephone = phoneLine({ volumes: { get: () => store.get('call-volume', {}), set: (x) => store.set('call-volume', x) }, node: $('call-bar'), devices, invoke, listen, guard, bell, face: (chat, name) => talks.face(chat, name) });
 const talks = whatsapp({
   call: (chat) => telephone.call(chat),
   hearing: () => ({ lang: language(), local: hearsHere() }), microphone: () => devices.input(), channel: (run) => { const c = new window.__TAURI__.core.Channel(); c.onmessage = run; return c; },
@@ -1558,6 +1556,22 @@ function pull(s) {
   s.heldForEdit = Boolean(s.queue.length) && queueRows.editing(s.queue[0]);
   return s.heldForEdit ? null : s.queue.shift() ?? null;
 }
+/** Says in one place that the quota is nearly used up, with the number of now, until it is closed or the period is over. */
+function drawLimit(s) {
+  const box = $('limit'), agent = s && agentOf(s), key = s && limitsKey(s), open = (x) => { const k = `${key}|${x.name}`; return !closedLimits.has(k) || Math.abs(closedLimits.get(k) - endOf(x)) >= 30 * 60_000; };
+  const x = s && !s.helperOf && !s.loading ? (limitsFor(s) ?? []).filter((x) => x.percent >= 90 && x.percent < 100 && (!endOf(x) || endOf(x) > Date.now()) && open(x)).sort((a, b) => b.percent - a.percent)[0] : null, now = x ? `${key}|${x.name}` : '';
+  box.hidden = !x;
+  if (!x) { box.dataset.key = ''; return box.replaceChildren(); }
+  // Only what changes is written anew, so that the buttons stay where they are.
+  if (box.dataset.key !== now) {
+    box.dataset.key = now;
+    box.replaceChildren(el('meter', { min: 0, max: 100, ariaHidden: 'true' }), el('span'), el('button', { type: 'button', textContent: `Switch to ${otherThan(agent).name}`, onclick: () => { if (current) switchAgent(current, otherThan(agentOf(current))); } }), el('button', { type: 'button', className: 'tool-button', title: 'Hide until the limit starts again', ariaLabel: 'Hide', onclick: () => { const y = (limitsFor(current) ?? []).find((y) => y.name === x.name) ?? x; closedLimits.set(now, endOf(y)); refresh(); } }, icon('close')));
+  }
+  const [meter, text] = box.children, says = `${agent.name} has used ${x.percent}% of its ${x.name}. It ${resetText(x.resets)}.`;
+  meter.value = x.percent;
+  if (text.textContent !== says) text.textContent = says;
+  box.classList.toggle('last', x.percent >= 97);
+}
 /** Offers to summarize a long conversation nobody used for a while, before the user goes on with it. */
 function drawHeavy(s) {
   const box = $('heavy'), size = s && !agentOf(s).extras && !s.empty && !s.busy && !s.loading && !s.outside ? store.get('sizes', {})[markOf(s)] : null, show = heavy(size) && s.light !== size.at;
@@ -1576,6 +1590,7 @@ function draw() {
   drawHeavy(s);
   keepTurns();
   drawProgress(s);
+  drawLimit(s);
   // A session both agents worked on belongs to neither.
   for (const x of [s, second]) if (x?.log) x.log.dataset.agent = x.link ? 'both' : agentOf(x).id;
   overview.draw();

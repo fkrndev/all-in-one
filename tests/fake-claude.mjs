@@ -95,7 +95,7 @@ async function answer(text) {
   known[session] = memory; writeFileSync(file, JSON.stringify(known));
   if (text.includes('MEMORY')) shownNote += ` Memory: ${memory.turns.map((x) => x.text).join(',') || 'empty'}.`;
   if (text.includes('LOGIN')) return end({ is_error: true, result: 'Not logged in · Please run /login' });
-  if (text.includes('NEARLY')) send({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.92, resetsAt: Math.floor(Date.now() / 1000) + 3600 } } } });
+  if (text.includes('NEARLY')) send({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { five_hour: { utilization: text.includes('MORE') ? 0.95 : 0.92, resetsAt: Math.floor(Date.now() / 1000) + 3600 } } } });
   if (text.includes('LIMIT')) {
     send({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt: Math.floor(Date.now() / 1000) + 3600 } });
     return end({ is_error: true, result: "You've hit your session limit" });

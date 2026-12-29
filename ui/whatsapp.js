@@ -26,6 +26,18 @@ export const spokenIn = (m) => (isVoice(m) ? (m.text ?? m.last ?? '').split('\n'
 /** One line about a message. */
 export const brief = (m) => (m.gone ? 'This message was deleted' : [KINDS[m.kind], m.kind === 'file' ? m.file : '', spokenIn(m) || (m.text ?? m.last ?? '').split('\n')[0]].filter(Boolean).join(' · '));
 
+/** A recording as loud as others are: raised by its louder parts, so that pauses do not count, and never beyond the limit. */
+export function louder(pcm, goal = 0.13, most = 12) {
+  const step = 1600, levels = [];
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i += step) { let sum = 0, n = 0; for (let k = i; k < Math.min(i + step, pcm.length); k++) { const x = pcm[k] / 32768; sum += x * x; n++; if (Math.abs(x) > peak) peak = Math.abs(x); } levels.push(Math.sqrt(sum / n)); }
+  const speech = levels.sort((a, b) => a - b)[Math.floor(levels.length * 0.8)] ?? 0;
+  if (speech < 0.0015) return pcm;
+  const gain = Math.min(most, goal / speech, 0.97 / peak * 1.5);
+  if (gain <= 1.05) return pcm;
+  return pcm.map((x) => { const y = (x / 32768) * gain, a = Math.abs(y); return Math.round((a <= 0.7 ? y : Math.sign(y) * (0.7 + 0.29 * Math.tanh((a - 0.7) / 0.29))) * 32767); });
+}
+
 /** Found messages by chat, newest first: the newest of each, and how many `more` there are. */
 export function byChat(found) {
   const all = new Map();
@@ -435,7 +447,7 @@ export function whatsapp({ channel, microphone = () => '', hearing = () => ({ la
     const mine = taking;
     if (!mine || mine.pcm) return;
     mine.pcm = new Int16Array(0);
-    mine.pcm = new Int16Array(await invoke('stop_voice'));
+    mine.pcm = louder(new Int16Array(await invoke('stop_voice')));
     mine.seconds = mine.pcm.length / 16000;
     if (taking === mine) drawFoot();
   }

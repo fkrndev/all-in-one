@@ -114,7 +114,13 @@ const two = (n) => String(n).padStart(2, '0');
  * `think(agent, model)` opens a hidden conversation: `{ ask(text, onText), cancel(), close() }`. `open(node, closed)` shows the live window.
  * `hiding` is about screen sharing: `{ on(), set(on) }`, where `set` answers whether it really works.
  */
-export function assistant({ profile, save, agents, offers, invoke, Channel, open, think, hiding, guard, confirm, pickFile, reveal, busy, changed }) {
+/** Models in groups, the free ones first; without prices, just a list. `free(value)` is undefined when it is not known. */
+export function byPrice(models, free) {
+  const groups = [['Free', models.filter(([v]) => free(v) === true)], ['Uses your quota or costs money', models.filter(([v]) => free(v) === false)], ['Price not known', models.filter(([v]) => free(v) === undefined)]].filter(([, list]) => list.length);
+  return groups.length > 1 || groups[0]?.[0] === 'Free' ? groups : [['', models]];
+}
+
+export function assistant({ free = () => undefined, profile, save, agents, offers, invoke, Channel, open, think, hiding, guard, confirm, pickFile, reveal, busy, changed }) {
   const p = { ...DEFAULTS, ...profile() };
   // The usual model used to be a slower one.
   if (!p.fast) { p.fast = true; if (p.agent === 'claude' && p.model === 'sonnet') p.model = ''; }
@@ -129,6 +135,12 @@ export function assistant({ profile, save, agents, offers, invoke, Channel, open
   const field = (label, hint, control) => el('label', { className: 'assist-field' }, el('strong', { textContent: label }), ...(hint ? [el('small', { textContent: hint })] : []), control);
   const step = (n, title, ...nodes) => el('section', { className: 'assist-step' }, el('h3', {}, el('b', { textContent: String(n) }), title), ...nodes);
   const models = (id) => (offers()[id]?.model ?? []).map(([value, text]) => [value, text]);
+  function pickModel() {
+    const s = pick('Model', [], '', (v) => { p.model = v; }), option = ([value, text], known) => el('option', { value, textContent: known ? `${text} · Free` : text });
+    s.append(...byPrice(models(p.agent), (v) => free(p.agent, v)).flatMap(([label, list]) => { const all = list.map((x) => option(x, label === 'Free')); return label ? [el('optgroup', { label }, ...all)] : all; }));
+    s.value = p.model;
+    return s;
+  }
   const usual = (id) => quick(models(id));
 
   function switches() {
@@ -154,7 +166,7 @@ export function assistant({ profile, save, agents, offers, invoke, Channel, open
       step(2, 'Languages', el('div', { className: 'assist-grid' },
         field('They speak', '', pick('They speak', LANGUAGES, p.speak, (v) => { p.speak = v; })), field('Answers in', '', pick('Answers in', ANSWERS, p.answer, (v) => { p.answer = v; })),
         field('Also explain in', '', pick('Also explain in', [['', 'No explanation'], ...ANSWERS], p.explain, (v) => { p.explain = v; })), field('Length', '', pick('Length', [['short', 'Short, 1–3 sentences'], ['long', 'Longer, with an example']], p.length, (v) => { p.length = v; })))),
-      step(3, 'Who helps you', who, el('div', { className: 'assist-grid' }, ...(models(p.agent).length ? [field('Model', 'Smaller models answer sooner. Haiku is the quickest of Claude.', pick('Model', models(p.agent), p.model, (v) => { p.model = v; }))] : [el('small', { textContent: 'Uses the usual model of this agent. Open a session with it once to choose another.' })]))),
+      step(3, 'Who helps you', who, el('div', { className: 'assist-grid' }, ...(models(p.agent).length ? [field('Model', p.agent === 'devin' ? 'The free ones come first. Smaller models answer sooner.' : 'Smaller models answer sooner. Haiku is the quickest of Claude.', pickModel())] : [el('small', { textContent: 'Uses the usual model of this agent. Open a session with it once to choose another.' })]))),
       step(4, 'Sharing your screen', switches()),
       el('div', { className: 'assist-start' }, go, note), el('p', { className: 'note', textContent: `What is said goes to Google, which turns it into text; the text and your CV go to ${agents.find((a) => a.id === p.agent)?.name ?? 'the agent'}. Each suggestion uses some of its quota. Wear headphones, or your microphone hears the others too. Many places require you to say that a call is written down, and some interviews do not allow help from AI, so check that first.` }));
   }
