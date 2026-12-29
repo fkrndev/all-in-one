@@ -91,6 +91,7 @@ mod imp {
     use windows::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX};
     use windows::Win32::System::Threading::{GetProcessTimes, IsProcessCritical, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess};
     use windows::Win32::Graphics::Gdi::{BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, SelectObject};
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     use windows::Win32::UI::Shell::ExtractIconExW;
     use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DestroyIcon, DrawIconEx, HICON};
     use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
@@ -525,7 +526,31 @@ mod imp {
             String::from_utf16_lossy(&name[..length as usize])
         };
         let icon = icon(&path).map(|data| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data));
-        Some(json!({ "path": path, "icon": icon }))
+        Some(json!({ "title": title(&path), "path": path, "icon": icon }))
+    }
+
+    /// What a program calls itself, such as "Windows Explorer" for explorer.exe. The Task Manager of Windows shows the same.
+    fn title(path: &str) -> Option<String> {
+        let wide = HSTRING::from(path);
+        // SAFETY: the buffer has the size Windows asked for, and what is found points into it with the length Windows gives.
+        unsafe {
+            let size = GetFileVersionInfoSizeW(&wide, None);
+            if size == 0 { return None; }
+            let mut data = vec![0u8; size as usize];
+            GetFileVersionInfoW(&wide, None, size, data.as_mut_ptr().cast()).ok()?;
+            let find = |what: &str| {
+                let (mut at, mut length) = (std::ptr::null_mut(), 0u32);
+                (VerQueryValueW(data.as_ptr().cast(), &HSTRING::from(what), &mut at, &mut length).as_bool() && !at.is_null() && length > 0).then_some((at as *const u16, length as usize))
+            };
+            let (languages, bytes) = find(r"\VarFileInfo\Translation")?;
+            let languages = std::slice::from_raw_parts(languages, bytes / 2);
+            languages.chunks_exact(2).find_map(|pair| {
+                let (text, length) = find(&format!(r"\StringFileInfo\{:04x}{:04x}\FileDescription", pair[0], pair[1]))?;
+                let text = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+                let text = text.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+                (!text.is_empty()).then(|| text.chars().take(80).collect())
+            })
+        }
     }
 
     /// The icon a program shows in the Explorer, 32 pixels wide.
@@ -628,6 +653,8 @@ mod imp {
         #[test]
         fn programs_have_their_own_icon() {
             let path = format!(r"{}\explorer.exe", std::env::var("SystemRoot").unwrap());
+            assert_eq!(title(&path).as_deref(), Some("Windows Explorer"));
+            assert!(title(r"C:\nothing.exe").is_none());
             let data = icon(&path).unwrap();
             let mut image = png::Decoder::new(std::io::Cursor::new(data)).read_info().unwrap();
             let mut pixels = vec![0; image.output_buffer_size().unwrap()];

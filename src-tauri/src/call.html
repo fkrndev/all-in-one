@@ -10,6 +10,22 @@ const recs = new Set();
 const say = (message) => (sending = sending.then(() => fetch('say', { method: 'POST', body: JSON.stringify(message) })).catch(gone));
 function gone() { over = true; for (const r of recs) r.abort(); window.close(); }
 
+/** How loud both sides are, some times a second, apart from the words so that it never holds them up. */
+const loud = { others: 0, me: 0 };
+function measure(who, stream) {
+  const c = new AudioContext(), ear = c.createAnalyser(), wave = new Float32Array(ear.fftSize = 1024);
+  c.createMediaStreamSource(stream).connect(ear);
+  setInterval(() => { ear.getFloatTimeDomainData(wave); loud[who] = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length); }, 90);
+}
+let telling = false, quiet = false;
+setInterval(async () => {
+  const none = loud.others < 0.0005 && loud.me < 0.0005;
+  if (over || telling || (none && quiet)) return;
+  quiet = none; telling = true;
+  await fetch('say', { method: 'POST', body: JSON.stringify({ levels: loud }) }).catch(() => {});
+  telling = false;
+}, 110);
+
 function hear(who, track, began = 0) {
   if (!began) alive++;
   const rec = new (window.SpeechRecognition ?? window.webkitSpeechRecognition)(), start = Date.now();
@@ -47,36 +63,11 @@ async function finish() {
   window.close();
 }
 
-/** Sound from the app, pieces of 16 kHz PCM, as a track the recognizer can listen to. */
-async function computer() {
-  const c = new AudioContext({ sampleRate: 16000 }), out = c.createMediaStreamDestination();
-  await c.resume();
-  hear('others', out.stream.getAudioTracks()[0]);
-  const reader = (await fetch('sound')).body.getReader();
-  let at = 0, rest = new Uint8Array(0);
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done || over) return;
-    const all = new Uint8Array(rest.length + value.length);
-    all.set(rest); all.set(value, rest.length);
-    const n = all.length >> 1;
-    rest = all.slice(n * 2);
-    if (!n) continue;
-    const pcm = new DataView(all.buffer), buffer = c.createBuffer(1, n, 16000), data = buffer.getChannelData(0);
-    for (let i = 0; i < n; i++) data[i] = pcm.getInt16(i * 2, true) / 32768;
-    const node = c.createBufferSource();
-    node.buffer = buffer;
-    node.connect(out);
-    // When it falls too far behind, skipping is better than staying late.
-    if (at > c.currentTime + 3) at = c.currentTime + 0.15;
-    at = Math.max(at, c.currentTime + 0.15);
-    node.start(at);
-    at += buffer.duration;
-  }
-}
+/* PCM stream */
+function computer() { return streamAudio((sound) => { hear('others', sound.getAudioTracks()[0]); measure('others', sound); }); }
 async function microphone() {
   const ask = (echoCancellation) => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation, noiseSuppression: true, autoGainControl: true } });
-  try { const stream = await ask({ ideal: 'all' }).catch(() => ask(true)); hear('me', stream.getAudioTracks()[0]); } catch (e) { say({ note: 'no-microphone' }); }
+  try { const stream = await ask({ ideal: 'all' }).catch(() => ask(true)); hear('me', stream.getAudioTracks()[0]); measure('me', stream); } catch (e) { say({ note: 'no-microphone' }); }
 }
 
 const real = !'{{lang}}'.startsWith('{');

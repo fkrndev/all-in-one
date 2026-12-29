@@ -5,6 +5,7 @@ import { el } from './render.js';
 import { icon } from './icons.js';
 import { encode, waveform } from './ogg.js';
 import { look, showsAs, sizeOf } from './wa-view.js';
+import { byPerson, colorOf, ring, since, story } from './wa-status.js';
 import { menu, askText, confirmAction, clipboard } from './ui.js';
 
 const KINDS = { image: 'Photo', video: 'Video', audio: 'Audio', voice: 'Voice message', file: 'Document', sticker: 'Sticker', location: 'Location', contact: 'Contact', poll: 'Poll', event: 'Event', invite: 'Group invitation' };
@@ -25,6 +26,19 @@ export const spokenIn = (m) => (isVoice(m) ? (m.text ?? m.last ?? '').split('\n'
 /** One line about a message. */
 export const brief = (m) => (m.gone ? 'This message was deleted' : [KINDS[m.kind], m.kind === 'file' ? m.file : '', spokenIn(m) || (m.text ?? m.last ?? '').split('\n')[0]].filter(Boolean).join(' · '));
 
+/** Found messages by chat, newest first: the newest of each, and how many `more` there are. */
+export function byChat(found) {
+  const all = new Map();
+  for (const m of [...found].sort((a, b) => b.at - a.at)) { if (all.has(m.chat)) all.get(m.chat).more++; else all.set(m.chat, { m, more: 0 }); }
+  return [...all.values()];
+}
+/** The text around the first place where `wish` stands, with it in bold. */
+function marked(text, wish) {
+  const at = text.toLowerCase().indexOf(wish.toLowerCase());
+  if (at < 0) return [text];
+  return [`${at > 14 ? '…' : ''}${text.slice(at > 14 ? at - 10 : 0, at)}`, el('b', { textContent: text.slice(at, at + wish.length) }), text.slice(at + wish.length, at + 160)];
+}
+
 /** Messages for an agent, with who, when and the ID. */
 export function asLines(list) {
   const at = (s) => { const d = new Date(s * 1000); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
@@ -38,9 +52,19 @@ export const draftAsk = (name, lines, wish) => `Write my next WhatsApp message i
  */
 export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: false }), invoke, listen, guard, agents, chosen, think, find, permit, note, heard, watches, call, changed = () => {}, pickFiles, openUrl, shown }) {
   const page = el('div', { className: 'page wa' }), list = el('div', { className: 'wa-list', role: 'list' }), log = el('div', { className: 'wa-log' }), side = el('div', { className: 'wa-side' }), main = el('div', { className: 'wa-main' });
+  const lower = el('button', { type: 'button', className: 'wa-lower', title: 'To the latest message', ariaLabel: 'To the latest message', hidden: true, onclick: () => { stuck = true; log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' }); } }, icon('down')), talk = el('div', { className: 'wa-talk' }, log, lower);
   const find1 = el('input', { type: 'search', placeholder: 'Search chats and messages', ariaLabel: 'Search chats and messages' });
   let state = { state: 'off' }, chats = [], open = null, messages = [], archived = false, answering = null, editing = null, typing = new Map(), planned = null, drafting = false, more = true;
   const drafts = new Map(), pictures = new Map();
+  // Photos and videos get their height only once they are loaded. Whoever reads the end stays there; whoever scrolled up is left alone.
+  let stuck = true, before = 0;
+  const below = () => log.scrollHeight - log.scrollTop - log.clientHeight;
+  function toEnd() { stuck = true; log.scrollTop = log.scrollHeight; before = log.scrollTop; lower.hidden = true; }
+  const settle = () => { if (stuck && open && log.isConnected) toEnd(); else lower.hidden = !open || below() < 250; };
+  log.addEventListener('scroll', () => { if (below() < 60) stuck = true; else if (log.scrollTop < before - 2) stuck = false; before = log.scrollTop; lower.hidden = stuck || below() < 250; }, { passive: true });
+  log.addEventListener('load', settle, true);
+  new MutationObserver(settle).observe(log, { childList: true, subtree: true });
+  new ResizeObserver(settle).observe(log);
   const act = (name, args) => invoke('whatsapp_do', { name, args }), read = (what, args = {}) => invoke('whatsapp_read', { what, args });
   const photos = portraits((who) => read('portrait', { who }), () => state.state === 'on');
   function face(chat, name) {
@@ -50,7 +74,17 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
       initial && !/\d/.test(initial) ? initial.toUpperCase() : icon(spec.icon || 'agent'),
       ...(spec.icon ? [el('i', {}, icon(spec.icon))] : []));
     if (kind !== 'status') photos.observe(box, chat);
+    // A photo opens large; without one, the click does what the row does.
+    box.addEventListener('click', (e) => { if (!box.querySelector('img') || box.closest('.wa-story, .wa-status')) return; e.preventDefault(); e.stopPropagation(); portrait(chat, name, box); });
     return box;
+  }
+  /** The profile photo of a person, group or channel, large. */
+  function portrait(chat, name, box = null) {
+    look([{ as: 'image', name, file: 'photo.jpg', small: box?.querySelector('img')?.src, async load() {
+      const data = await read('portrait', { who: chat, full: true });
+      if (!data) throw 'There is no profile photo, or it is private.';
+      return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    } }]);
   }
   const watchers = chatWatch({ ...watches, read, act, think, note, changed() { watches.changed(); if (page.isConnected) draw(); }, online: () => state.linked && state.state === 'on' });
   const button = (text, run, className = '', title = '') => el('button', { type: 'button', textContent: text, className, title, onclick: run });
@@ -79,24 +113,100 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
 
   // ---- The chats ----
 
-  async function loadChats() { chats = await read('chats', { search: find1.value.trim(), archived, limit: 500 }); drawList(); }
+  async function loadChats() { chats = await read('chats', { search: find1.value.trim(), archived, limit: 500 }); drawList(); loadStatus(); }
   // Which kind the list shows.
-  let sort = 'all';
+  let sort = 'all', looking = 0;
   const tabs = el('div', { className: 'segments wa-tabs', role: 'group', ariaLabel: 'Which chats' });
   function drawTabs() {
     const held = tabs.contains(document.activeElement);
-    tabs.replaceChildren(...[['all', 'All'], ['chat', 'Chats'], ['group', 'Groups'], ['channel', 'Channels']].map(([id, name]) => {
-      const waiting = chats.filter((c) => c.unread && !c.muted && (id === 'all' || sortOf(c.chat) === id)).length;
-      return el('button', { type: 'button', ariaPressed: String(id === sort), onclick: () => { sort = id; list.scrollTop = 0; drawList(); } }, name, ...(waiting && id !== 'all' ? [el('i', { textContent: waiting, title: `${waiting} with unread messages` })] : []));
+    tabs.replaceChildren(...[['all', 'All'], ['chat', 'Chats'], ['group', 'Groups'], ['channel', 'Channels'], ['status', 'Status']].map(([id, name]) => {
+      const waiting = id === 'status' ? updates.fresh.length : chats.filter((c) => c.unread && !c.muted && (id === 'all' || sortOf(c.chat) === id)).length;
+      return el('button', { type: 'button', ariaPressed: String(id === sort), onclick: () => { sort = id; list.scrollTop = 0; drawList(); if (id === 'status') loadStatus(); } }, name, ...(waiting && id !== 'all' ? [el('i', { textContent: waiting, title: id === 'status' ? `${waiting} people with new updates` : `${waiting} with unread messages` })] : []));
     }));
     if (held) tabs.querySelector('[aria-pressed="true"]').focus();
   }
+  // ---- Status updates ----
+
+  let updates = { mine: [], fresh: [], seen: [] }, me = null;
+  async function loadStatus() {
+    updates = byPerson(await read('statuses').catch(() => []));
+    if (state.state === 'on') me ??= await act('me').catch(() => null);
+    if (page.isConnected && list.isConnected) { if (sort === 'status') drawList(); else drawTabs(); }
+  }
+  function preview(box, x) {
+    if (x.kind === 'text') { box.style.background = colorOf(glances.get(keyOf(x))?.back); box.replaceChildren(el('span', { textContent: x.text.slice(0, 40) })); }
+    const small = smallOf(x);
+    if (small) box.replaceChildren(el('img', { src: small, alt: '' }));
+    else if (x.kind !== 'text' && x.sender?.includes('@')) box.replaceChildren(face(x.sender, x.name));
+  }
+  function playStatus(people, at) {
+    hush();
+    story(people, at, {
+      load: (x) => invoke('whatsapp_media', { chat: x.chat, id: x.id }), glance, face: (p) => face(p.who, p.name), photo: (p) => portrait(p.who, p.name),
+      seen: (x) => { act('status_seen', { id: x.id }).catch(() => {}).then(loadStatus); },
+      reply: (p, x, text) => act('send', { to: p.who, text, status: x.id }),
+      remove: async (x, gone, stays) => {
+        if (!await confirmAction('Delete this status?', 'It disappears for everyone who can see it.', 'Delete')) return stays();
+        gone();
+        guard(async () => { const { people: to } = await act('status_people'); await act('status_delete', { id: x.id, people: to.map((p) => p.who) }); await loadStatus(); });
+      },
+    });
+  }
+  /** Who gets a new status is decided by the setting on the phone; the user sees the number before it goes out. */
+  async function post(kind) {
+    const args = {};
+    if (kind === 'text') { const text = await askText('Your status', ''); if (!text?.trim()) return; args.text = text.trim(); }
+    else {
+      const file = (await pickFiles())[0];
+      if (!file) return;
+      const x = await invoke('read_image', { path: file }), img = new Image();
+      img.src = `data:${x.mimeType};base64,${x.data}`;
+      await img.decode().catch(() => { throw 'Choose a picture.'; });
+      // WhatsApp takes a JPEG here, and nothing larger than a phone shows.
+      const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), c = el('canvas', { width: Math.round(img.naturalWidth * scale), height: Math.round(img.naturalHeight * scale) }), g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      args.file = await invoke('whatsapp_recording', { sound: c.toDataURL('image/jpeg', 0.88).split(',')[1], picture: true });
+      const text = await askText('Caption (can stay empty)', '');
+      if (text === null || text === undefined) return;
+      if (text.trim()) args.text = text.trim();
+    }
+    const { people = [], sure } = await act('status_people');
+    if (!people.length) throw 'Nobody would see it. Choose who may see your status on your phone, under Status → Status privacy.';
+    const names = people.slice(0, 6).map((p) => p.name).join(', ');
+    if (!await confirmAction('Post this status?', [...(args.text ? [args.text] : []), `${people.length} ${people.length === 1 ? 'person' : 'people'} can see it for 24 hours: ${names}${people.length > 6 ? ', …' : ''}`, ...(sure ? [] : ['Your phone has not told this computer whom you hide your status from. If you hide it from someone, post on your phone instead.'])], 'Post', false)) return;
+    await act(kind === 'text' ? 'status_text' : 'status_picture', { ...args, people: people.map((p) => p.who) });
+    await loadStatus();
+  }
+  function drawStatus() {
+    const wish = find1.value.trim().toLowerCase(), fits = (p) => p.name.toLowerCase().includes(wish), { mine } = updates, own = { who: me?.address ?? '', name: 'My status', items: mine };
+    const row = (people, p, i) => {
+      const box = el('span', { className: 'wa-shot' }), latest = p.items.at(-1), first = glances.has(keyOf(latest));
+      preview(box, latest);
+      if (!first) glance(latest).then(() => preview(box, latest));
+      const b = el('button', { type: 'button', role: 'listitem', className: 'wa-status', onclick: () => playStatus(people, i) }, el('span', { className: 'wa-ringed' }, ring(p.items), box), el('span', { className: 'wa-who' }, el('strong', { textContent: p.name }), el('small', { textContent: since(p.at ?? latest.at) })));
+      b.oncontextmenu = (e) => { e.preventDefault(); menu(b, [{ label: 'View status', icon: 'eye', run: () => playStatus(people, i) }, ...(p.who ? [{ label: 'View profile photo', icon: 'agent', run: () => portrait(p.who, p.name) }] : []), ...(p === own ? [] : [{ label: 'Open chat', run: () => guard(() => show(p.who)) }])]); };
+      return b;
+    };
+    const add = el('button', { type: 'button', className: 'wa-status-add', title: 'Add to my status', ariaLabel: 'Add to my status', onclick: () => menu(add, [{ label: 'Photo…', icon: 'eye', run: () => guard(() => post('picture')) }, { label: 'Text…', icon: 'pencil', run: () => guard(() => post('text')) }]) }, icon('plus'));
+    const mineRow = mine.length ? row([own], own, 0) : el('button', { type: 'button', role: 'listitem', className: 'wa-status', onclick: () => add.click() }, el('span', { className: 'wa-ringed' }, face(own.who, me?.name ?? '')), el('span', { className: 'wa-who' }, el('strong', { textContent: 'My status' }), el('small', { textContent: 'Click to add a status update' })));
+    const part = (title, all) => { const people = all.filter(fits); return people.length ? [el('small', { className: 'group-name', textContent: title }), ...people.map((p, i) => row(people, p, i))] : []; };
+    list.replaceChildren(el('div', { className: 'wa-mine' }, mineRow, add), ...part('Recent', updates.fresh), ...part('Viewed', updates.seen), ...(updates.fresh.length || updates.seen.length ? [] : [el('p', { className: 'none', textContent: 'No updates in the last 24 hours. New ones appear here while WhatsApp is connected.' })]));
+  }
   function drawList() {
+    looking++;
     drawTabs();
+    if (sort === 'status') return drawStatus();
     const rows = chats.filter((c) => sort === 'all' || sortOf(c.chat) === sort).map((c) => el('button', { type: 'button', role: 'listitem', ariaCurrent: String(c.chat === open?.chat), onclick: () => show(c.chat) }, face(c.chat, c.name),
       el('span', { className: 'wa-who' }, el('span', { className: 'wa-line' }, el('strong', { textContent: c.name }), el('small', { textContent: when(c.at) })), el('span', { className: 'wa-line' }, el('small', { className: typing.has(c.chat) ? 'wa-typing' : '', textContent: typing.get(c.chat) ?? `${c.me ? 'You: ' : ''}${brief(c)}` }), ...(c.muted ? [icon('mute')] : []), ...(c.pinned ? [icon('pin')] : []), ...(c.unread ? [el('b', { className: 'wa-count', textContent: c.unread > 0 ? String(c.unread) : '' })] : [])))));
     list.replaceChildren(...(rows.length ? rows : [el('p', { className: 'none', textContent: find1.value ? 'No chat found' : chats.length ? { chat: 'No chats with one person', group: 'No groups', channel: 'No channels. Follow one on your phone, and it appears here with its next post.' }[sort] : 'Your chats arrive in a moment. The first time this can take a few minutes.' })]));
-    if (find1.value.trim().length > 2) read('search', { text: find1.value.trim(), limit: 30 }).then((found) => { if (found.length) list.append(el('small', { className: 'group-name', textContent: 'Messages' }), ...found.map((m) => el('button', { type: 'button', onclick: () => show(m.chat, m.id) }, face(m.chat, m.in), el('span', { className: 'wa-who' }, el('span', { className: 'wa-line' }, el('strong', { textContent: m.in }), el('small', { textContent: when(m.at) })), el('small', { textContent: brief(m) }))))); }, () => {});
+    const wish = find1.value.trim(), mine = ++looking;
+    // One row for each chat with its newest message that fits; the list above shows what was said last.
+    if (wish.length > 2) read('search', { text: wish, limit: 300 }).then((found) => {
+      if (mine !== looking || !found.length) return;
+      const by = byChat(found);
+      list.append(el('small', { className: 'group-name', textContent: `Messages with “${wish}”` }), ...by.map(({ m, more }) => el('button', { type: 'button', title: more ? `${more + 1} messages with it. Opens the newest` : 'Opens this message', onclick: () => show(m.chat, m.id) }, face(m.chat, m.in),
+        el('span', { className: 'wa-who' }, el('span', { className: 'wa-line' }, el('strong', { textContent: m.in }), el('small', { textContent: when(m.at) })), el('span', { className: 'wa-line' }, el('small', {}, ...(m.me ? ['You: '] : []), ...marked(brief(m), wish)), ...(more ? [el('small', { className: 'wa-more', textContent: `+${more}` })] : []))))));
+    }, () => {});
   }
   let waiting = null;
   find1.oninput = () => { clearTimeout(waiting); waiting = setTimeout(() => loadChats().catch(() => {}), 200); };
@@ -109,8 +219,9 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
     const got = await read('messages', { chat, limit: 60 });
     open = { chat: got.chat, name: got.name, group: got.chat.endsWith('@g.us') }; messages = got.messages; answering = editing = null; more = got.messages.length === 60;
     field.value = drafts.get(open.chat) ?? '';
-    draw(); log.scrollTop = log.scrollHeight; field.focus();
+    draw(); toEnd(); field.focus();
     if (to) (log.querySelector(`[data-id="${CSS.escape(to)}"]`) ?? log.lastChild)?.scrollIntoView({ block: 'center' });
+    if (to) { stuck = below() < 60; before = log.scrollTop; }
     seen();
     if (state.state === 'on') act('watch_presence', { who: open.chat }).catch(() => {});
   }
@@ -119,12 +230,12 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
   async function reload() {
     if (!open) return;
     const got = await read('messages', { chat: open.chat, limit: Math.max(60, messages.length + 5) }), end = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
-    messages = got.messages; open.name = got.name; drawLog(); if (end) log.scrollTop = log.scrollHeight;
+    messages = got.messages; open.name = got.name; drawLog(); if (end) toEnd();
   }
   async function earlier() {
     const old = await read('messages', { chat: open.chat, limit: 60, before: messages[0]?.at }), tall = log.scrollHeight;
     more = old.messages.length === 60;
-    if (old.messages.length) { messages = [...old.messages, ...messages]; drawLog(); log.scrollTop += log.scrollHeight - tall; } else { await act('older', { chat: open.chat }); }
+    if (old.messages.length) { messages = [...old.messages, ...messages]; drawLog(); stuck = false; log.scrollTop += log.scrollHeight - tall; before = log.scrollTop; } else { await act('older', { chat: open.chat }); }
   }
 
   // ---- One chat ----
@@ -137,17 +248,26 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
     return [...out, text.slice(at)];
   }
   const save = (m) => act('file', { chat: m.chat, id: m.id });
+  const coming = new Map(), broken = new Set();
   const keyOf = (m) => `${m.chat}|${m.id}`;
   async function addressOf(m) {
     const key = keyOf(m);
-    if (!pictures.has(key)) { const { path } = await save(m), x = await invoke('read_image', { path }); pictures.set(key, `data:${x.mimeType};base64,${x.data}`); if (pictures.size > 120) pictures.delete(pictures.keys().next().value); }
-    return pictures.get(key);
+    if (pictures.has(key)) return pictures.get(key);
+    // The chat can be drawn again while a photo is on its way: that waits for the same one.
+    if (!coming.has(key)) coming.set(key, (async () => { const { path } = await save(m), x = await invoke('read_image', { path }), src = `data:${x.mimeType};base64,${x.data}`; pictures.set(key, src); if (pictures.size > 120) pictures.delete(pictures.keys().next().value); return src; })().finally(() => coming.delete(key)));
+    return coming.get(key);
   }
   function paint(m, box, src) {
     const img = el('img', { src, alt: m.text || KINDS[m.kind], onclick: () => watch(m) });
     // Its height is only known now. At the end of the chat, the end stays in view.
-    img.onload = () => { if (box.dataset.end) log.scrollTop = log.scrollHeight; };
-    img.onerror = () => box.replaceChildren(el('small', { textContent: `This ${m.kind === 'sticker' ? 'sticker' : 'photo'} cannot be shown here` }));
+    img.onload = () => { if (box.dataset.end) toEnd(); };
+    // A bad copy is not kept: once it is fetched anew by itself, and later with a click.
+    img.onerror = () => {
+      const key = keyOf(m), again = !broken.has(key), what = m.kind === 'sticker' ? 'sticker' : 'photo';
+      pictures.delete(key); broken.add(key);
+      box.replaceChildren(button(`This ${what} could not be shown. Try again`, () => guard(() => picture(m, box))));
+      if (again) setTimeout(() => { if (box.isConnected) picture(m, box).catch(() => {}); }, 700);
+    };
     box.dataset.end = log.scrollHeight - log.scrollTop - log.clientHeight < 90 ? 'yes' : '';
     box.replaceChildren(img);
   }
@@ -193,7 +313,7 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
   function filled(node, m, draw) {
     const known = glances.get(keyOf(m));
     draw(known ?? {});
-    if (!known) inChat.add(node, { m, load: glance, done: (now) => { const end = log.scrollHeight - log.scrollTop - log.clientHeight < 90; draw(now); if (end) log.scrollTop = log.scrollHeight; } });
+    if (!known) inChat.add(node, { m, load: glance, done: (now) => { const end = log.scrollHeight - log.scrollTop - log.clientHeight < 90; draw(now); if (end) toEnd(); } });
     return node;
   }
   function film(m) {
@@ -334,7 +454,7 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
       taking = null;
       answering = null;
     } finally { mine.sending = false; drawFoot(); }
-    log.scrollTop = log.scrollHeight;
+    toEnd();
   }
   /** Takes the place of the message box while there is a recording. */
   function recording() {
@@ -378,7 +498,7 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
     const all = await read('stickers', { limit: 120 });
     onShelf.clear();
     shelf.replaceChildren(...(all.length ? all.map((m) => {
-      const b = el('button', { type: 'button', title: 'Send this sticker', ariaLabel: 'Send this sticker', onclick: () => guard(async () => { const reply = answering, to = open.chat; close(); answering = null; drawFoot(); await act('sticker', { to, chat: m.chat, id: m.id, ...(reply ? { reply_to: reply.id } : {}) }); log.scrollTop = log.scrollHeight; }) });
+      const b = el('button', { type: 'button', title: 'Send this sticker', ariaLabel: 'Send this sticker', onclick: () => guard(async () => { const reply = answering, to = open.chat; close(); answering = null; drawFoot(); await act('sticker', { to, chat: m.chat, id: m.id, ...(reply ? { reply_to: reply.id } : {}) }); toEnd(); }) });
       const show = (src) => b.replaceChildren(el('img', { src, alt: '', onerror: () => b.remove() }));
       if (missed.has(keyOf(m))) b.hidden = true; else if (pictures.has(keyOf(m))) show(pictures.get(keyOf(m))); else onShelf.add(b, { m, done: show, gone: () => b.remove() });
       return b;
@@ -431,14 +551,65 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
   field.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } if (e.key === 'Escape' && !shelf.hidden) { e.preventDefault(); e.stopPropagation(); return close(); } if (e.key === 'Escape' && (answering || editing)) { e.preventDefault(); e.stopPropagation(); if (editing) field.value = ''; answering = editing = null; drawFoot(); } };
   function submit() {
     const text = field.value.trim(), chat = open.chat, reply = answering, old = editing;
+    if (tray().length && !old) { field.value = ''; answering = null; told = 0; drafts.delete(chat); field.focus({ preventScroll: true }); return void guard(() => sendHeld(chat, text, reply)); }
     if (!text) return;
     field.value = ''; answering = editing = null; told = 0; drafts.delete(chat); drawFoot(); field.focus({ preventScroll: true });
     guard(async () => {
       try { await (old ? act('edit', { ...at(old), text }) : act('send', { to: chat, text, ...(reply ? { reply_to: reply.id } : {}) })); } catch (error) { if (open?.chat === chat && !field.value) { field.value = text; answering = reply; editing = old; drawFoot(); } throw error; }
-      log.scrollTop = log.scrollHeight;
+      toEnd();
     });
   }
-  const attach = () => guard(async () => { const files = await pickFiles(), chat = open.chat; if (!files.length) return; const text = field.value.trim(); if (!await confirmAction(`Send to ${open.name}?`, [files.map((f) => f.split(/[\\/]/).pop()).join(', '), ...(text ? [text] : [])], 'Send', false)) return; field.value = ''; for (const [i, file] of files.entries()) await act('send', { to: chat, file, ...(i ? {} : { text }) }); drawFoot(); });
+  // ---- Files that wait to be sent ----
+
+  /** By chat: `{ path, name, src }`. They go out with the text, once the user sends it. */
+  const trays = new Map(), asFiles = new Set(), tray = () => trays.get(open?.chat) ?? [];
+  const PICTURE = /\.(png|jpe?g|webp|gif)$/i, SENT = /\.(png|jpe?g|webp)$/i;
+  function hold(chat, files) {
+    const have = trays.get(chat) ?? [], fresh = files.filter((x) => !have.some((y) => y.path === x.path));
+    if (!fresh.length) return;
+    trays.set(chat, [...have, ...fresh]);
+    for (const x of fresh) if (!x.src && PICTURE.test(x.path)) invoke('read_image', { path: x.path }).then((y) => { x.src = `data:${y.mimeType};base64,${y.data}`; if (open?.chat === chat) drawFoot(); }, () => {});
+    if (open?.chat === chat) { drawFoot(); field.focus(); }
+  }
+  const named = (path) => ({ path, name: path.split(/[\\/]/).pop() });
+  const attach = () => guard(async () => { const chat = open.chat; hold(chat, (await pickFiles()).map(named)); });
+  /** Files from the clipboard: a screenshot, or what was copied in the Explorer. */
+  field.addEventListener('paste', (e) => {
+    const files = [...e.clipboardData.files], chat = open?.chat;
+    if (!files.length || !chat || editing) return;
+    e.preventDefault();
+    guard(async () => {
+      for (const x of files) {
+        if (x.size > 64_000_000) throw `${x.name} is too large to paste. Drag it here instead.`;
+        const src = await new Promise((done, fail) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = () => fail(r.error); r.readAsDataURL(x); });
+        const plain = !x.name || /^image\.png$/i.test(x.name), d = new Date(), name = plain ? `Picture ${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}.${two(d.getSeconds())}.png` : x.name;
+        const path = await invoke('whatsapp_keep', { name, data: src.slice(src.indexOf(',') + 1) });
+        hold(chat, [{ path, name, src: PICTURE.test(path) ? src : null }]);
+      }
+    });
+  });
+  function drawTray() {
+    const list = tray(), chat = open?.chat;
+    if (!list.length || editing) return [];
+    const cards = list.map((x) => el('div', { className: 'wa-held', title: x.name }, x.src ? el('img', { src: x.src, alt: '' }) : icon('file'), el('small', { textContent: x.name }), tool('close', `Remove ${x.name}`, () => { trays.set(chat, tray().filter((y) => y !== x)); drawFoot(); field.focus(); })));
+    const whole = el('input', { type: 'checkbox', checked: asFiles.has(chat) });
+    whole.onchange = () => { if (whole.checked) asFiles.add(chat); else asFiles.delete(chat); };
+    return [el('div', { className: 'wa-tray', role: 'group', ariaLabel: 'Files to send' }, ...cards, ...(list.some((x) => SENT.test(x.path)) ? [el('label', { title: 'WhatsApp makes pictures smaller. As files they stay as they are' }, whole, 'Pictures as files')] : []))];
+  }
+  async function sendHeld(chat, text, reply) {
+    const list = trays.get(chat), whole = asFiles.has(chat);
+    trays.delete(chat); asFiles.delete(chat);
+    drawFoot();
+    for (const [i, x] of list.entries()) {
+      try { await act('send', { to: chat, file: x.path, ...(i || !text ? {} : { text }), ...(i || !reply ? {} : { reply_to: reply.id }), ...(whole && SENT.test(x.path) ? { as: 'document' } : {}) }); } catch (error) {
+        // What did not go out waits here again.
+        trays.set(chat, [...list.slice(i), ...(trays.get(chat) ?? [])]);
+        if (open?.chat === chat) { if (!i && text && !field.value) field.value = text; drawFoot(); }
+        throw error;
+      }
+    }
+    toEnd();
+  }
   async function draft(agent) {
     if (drafting) return;
     const chat = open, wish = field.value.trim();
@@ -452,14 +623,14 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
     const typed = document.activeElement === field ? [field.selectionStart, field.selectionEnd] : null;
     const hint = answering ?? editing, send = el('button', { type: 'button', className: 'primary wa-send', title: 'Send (Enter)', ariaLabel: 'Send', onclick: submit }, icon('send'));
     const help = el('button', { type: 'button', className: 'wa-draft', disabled: drafting, title: 'An agent writes a draft from this chat. What you typed tells it what you want to say. Nothing is sent', onclick: () => menu(help, agents().map((a) => ({ label: a.name, checked: a === chosen(), run: () => draft(a) }))) }, icon('pencil'), drafting ? 'Writing…' : 'Draft');
-    foot.replaceChildren(...(hint ? [el('div', { className: 'wa-hint' }, el('span', { textContent: `${editing ? 'Edit' : `Reply to ${hint.me ? 'yourself' : hint.name}`}: ${brief(hint)}` }), tool('close', 'Cancel', () => { if (editing) field.value = ''; answering = editing = null; drawFoot(); }))] : []), shelf, taking ? recording() : el('div', { className: 'wa-row' }, tool('plus', 'Send files', attach), tool('smile', 'Stickers', () => guard(stickers)), field, help, tool('mic', 'Record a voice message', () => guard(record)), send));
+    foot.replaceChildren(...(hint ? [el('div', { className: 'wa-hint' }, el('span', { textContent: `${editing ? 'Edit' : `Reply to ${hint.me ? 'yourself' : hint.name}`}: ${brief(hint)}` }), tool('close', 'Cancel', () => { if (editing) field.value = ''; answering = editing = null; drawFoot(); }))] : []), ...(taking ? [] : drawTray()), shelf, taking ? recording() : el('div', { className: 'wa-row' }, tool('plus', 'Send files. You can also paste or drag them here', attach), tool('smile', 'Stickers', () => guard(stickers)), field, help, tool('mic', 'Record a voice message', () => guard(record)), send));
     grow();
     if (typed && field.isConnected) { field.focus({ preventScroll: true }); field.setSelectionRange(...typed); }
   }
   const here = () => chats.find((c) => c.chat === open.chat) ?? {};
   function about() {
     const c = here(), chat = open.chat, set = (name, args = {}) => guard(async () => { await act(name, { chat, ...args }); await loadChats(); });
-    return [...(open.group ? [{ label: 'Members', icon: 'agent', run: () => guard(members) }] : [{ label: 'Save contact…', run: () => guard(async () => { const name = await askText('Name', open.name.startsWith('+') ? '' : open.name); if (name) { await act('save_contact', { who: chat, name }); await reload(); draw(); } }) }]),
+    return [{ label: 'View profile photo', icon: 'eye', run: () => portrait(chat, open.name) }, ...(open.group ? [{ label: 'Members', icon: 'agent', run: () => guard(members) }] : chat.endsWith('@bot') ? [{ label: 'Rename here…', icon: 'pencil', run: () => guard(async () => { const name = await askText('Name in this app', open.name); if (name?.trim()) { await invoke('whatsapp_rename', { chat, name }); await loadChats(); await reload(); draw(); } }) }] : [{ label: 'Save contact…', run: () => guard(async () => { const name = await askText('Name', open.name.startsWith('+') ? '' : open.name); if (name) { await act('save_contact', { who: chat, name }); await reload(); draw(); } }) }]),
       { label: c.pinned ? 'Unpin' : 'Pin', icon: 'pin', run: () => set('pin', { on: !c.pinned }) }, { label: c.muted ? 'Unmute' : 'Mute', run: () => set('mute', { on: !c.muted }) }, { label: c.archived ? 'Unarchive' : 'Archive', run: () => set('archive', { on: !c.archived }) }, { label: 'Mark as unread', run: () => set('unread') },
       { label: 'Disappearing messages', sub: () => [['Off', 0], ['1 day', 86400], ['7 days', 604800], ['90 days', 7776000]].map(([label, seconds]) => ({ label, run: () => set('disappearing', { seconds }) })) }, { label: 'Create a poll…', run: () => guard(poll) }, '-',
       ...(open.group ? [{ label: 'Leave group', danger: true, run: () => guard(async () => { if (await confirmAction('Leave this group?', open.name, 'Leave')) await act('leave_group', { chat }); }) }] : [{ label: 'Block', danger: true, run: () => guard(async () => { if (await confirmAction('Block this person?', open.name, 'Block')) await act('block', { who: chat }); }) }]),
@@ -480,7 +651,7 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
     side.replaceChildren(el('div', { className: 'wa-head' }, el('h2', { textContent: 'WhatsApp' }), tool('plus', 'New chat', () => guard(fresh)), settings), ...(state.state === 'on' ? [] : [el('p', { className: 'wa-off', role: 'status' }, state.note || (state.state === 'off' ? 'Not connected' : 'Connecting…'), ...(state.state === 'off' ? [button('Connect', () => connect())] : []))]), find1, tabs, list);
     const options = tool('more', 'Chat options', () => menu(options, about()));
     const watching = watchers.taskFor(open?.chat);
-    main.replaceChildren(...(open ? [el('div', { className: 'wa-head' }, face(open.chat, open.name), el('strong', { textContent: open.name }), el('small', { textContent: typing.get(open.chat) ?? (sortOf(open.chat) !== 'chat' ? SORTS[sortOf(open.chat)].name : open.chat.endsWith('@s.whatsapp.net') ? `+${open.chat.split('@')[0]}` : '') }), el('span', { className: 'space' }), ...(watching ? [button('Stop watcher', watching.cancel, 'small', watching.task)] : []), ...(sortOf(open.chat) === 'chat' ? [tool('call', 'Voice call', () => guard(() => call(open.chat)))] : []), options), log, foot] : [el('p', { className: 'wa-empty', textContent: 'Choose a chat. Or tell an agent in a session, for example: “answer Budi that it is ready tomorrow”.' })]));
+    main.replaceChildren(...(open ? [el('div', { className: 'wa-head' }, face(open.chat, open.name), el('strong', { textContent: open.name }), el('small', { textContent: typing.get(open.chat) ?? (sortOf(open.chat) !== 'chat' ? SORTS[sortOf(open.chat)].name : open.chat.endsWith('@s.whatsapp.net') ? `+${open.chat.split('@')[0]}` : '') }), el('span', { className: 'space' }), ...(watching ? [button('Stop watcher', watching.cancel, 'small', watching.task)] : []), ...(sortOf(open.chat) === 'chat' && !open.chat.endsWith('@bot') ? [tool('call', 'Voice call', () => guard(() => call(open.chat)))] : []), options), talk, foot] : [el('p', { className: 'wa-empty', textContent: 'Choose a chat. Or tell an agent in a session, for example: “answer Budi that it is ready tomorrow”.' })]));
     if (!side.isConnected || !main.isConnected) page.replaceChildren(side, main);
     drawList();
     if (open) { drawLog(); drawFoot(); }
@@ -508,6 +679,7 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
     if (n.news === 'state') invoke('whatsapp_state').then(async (next) => { const was = state.state; state = next; if (!next.linked) photos.clear(); if (!next.linked || next.state === 'off') watchers.stop(); count(); if (next.state === 'on' && was !== 'on') await loadChats().catch(() => {}); if (page.isConnected) draw(); });
     if (['chats', 'chat', 'message'].includes(n.news)) count();
     if (n.news === 'chats') soon();
+    if (n.news === 'status' || n.chat === 'status@broadcast') { if (page.isConnected) loadStatus(); return; }
     if (n.news === 'chat') soon(n.chat);
     if (n.news === 'alert') guard(() => { throw n.text; });
     if (n.news === 'typing') { if (n.doing) typing.set(n.chat, `${n.chat.endsWith('@g.us') ? `${n.name} is ` : ''}${n.doing}…`); else typing.delete(n.chat); if (page.isConnected) { drawList(); const small = main.querySelector('.wa-head small'); if (small && open?.chat === n.chat) small.textContent = typing.get(n.chat) ?? ''; } }
@@ -519,10 +691,13 @@ export function whatsapp({ channel, hearing = () => ({ lang: 'en-US', local: fal
   const say = (text, bad = false) => ({ content: [{ type: 'text', text }], ...(bad ? { isError: true } : {}) });
   return {
     watchers, face,
+    /** Whether files dragged over the window are for a chat here. */
+    dropping(on) { const here = page.isConnected && Boolean(open); main.classList.toggle('dropping', on && here); return page.isConnected; },
+    drop(paths) { main.classList.remove('dropping'); if (!open) return guard(() => { throw 'Choose a chat first, then drag the files into it.'; }); if (editing) { editing = null; field.value = ''; } hold(open.chat, paths.map(named)); },
     /** For the list of connectors. */
     about: async () => { state = await invoke('whatsapp_state'); return { linked: Boolean(state.linked), on: state.state === 'on' }; },
     async start() { await ready; state = await invoke('whatsapp_state'); count(); if (state.linked && state.state === 'off') { chats = await read('chats', { limit: 200 }).catch(() => []); connect(); } },
-    async open(chat = null) { shown(page); state = await invoke('whatsapp_state'); if (state.linked) await loadChats().catch(() => {}); if (chat) await show(chat); else draw(); if (open) { log.scrollTop = log.scrollHeight; seen(); } },
+    async open(chat = null) { shown(page); state = await invoke('whatsapp_state'); if (state.linked) await loadChats().catch(() => {}); if (chat) await show(chat); else draw(); if (open) { toEnd(); seen(); } },
     /** The tools of the agents. */
     async answer({ caller, tool: name, args }) {
       const s = find(caller), a = args ?? {};

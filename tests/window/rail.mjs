@@ -18,13 +18,13 @@ const probe = () => spawn('ping', ['-n', '240', '127.0.0.1'], { stdio: 'ignore',
 const sibling = probe(), ping = probe(), ended = new Promise((r) => ping.on('exit', () => r(true)));
 await h.run(async () => {
   await js(`localStorage.removeItem('rail-order'); location.reload()`); await sleep(1000); await until('all icons', `!${id('rail-whatsapp')}?.hidden`, 20000);
-  ok('WhatsApp first, then Simplenote', await js(order) === 'rail-whatsapp,open-note,open-machine,open-assist', await js(order)); await h.shot('rail');
+  ok('WhatsApp first, then Simplenote', await js(order) === 'rail-whatsapp,open-note,open-mindmap,open-slides,open-machine,open-assist', await js(order)); await h.shot('rail');
   ok('each sidebar app has a visible icon', await js(`[...document.querySelectorAll('#rail > button')].every(b => b.querySelector('svg')?.getBoundingClientRect().width > 0)`));
   await click('#open-machine'); await until('Task manager has the active mark', `${id('open-machine')}.ariaPressed === 'true' && getComputedStyle(${id('open-machine')}, '::before').content !== 'none'`);
   await click('#close-page'); await until('mark cleared', `${id('open-machine')}.ariaPressed === 'false'`);
   const from = await middle('#open-assist'), to = await middle('#rail-whatsapp');
   await mouse('mousePressed', from); await mouse('mouseMoved', [from[0], from[1] - 10], { buttons: 1 }); await mouse('mouseMoved', [to[0], to[1] - 14], { buttons: 1 }); await mouse('mouseReleased', [to[0], to[1] - 14]); await sleep(300);
-  ok('dragged to the top', await js(order) === 'open-assist,rail-whatsapp,open-note,open-machine', await js(order)); ok('which opened nothing', await js(`!document.querySelector('.assist-page')`));
+  ok('dragged to the top', await js(order) === 'open-assist,rail-whatsapp,open-note,open-mindmap,open-slides,open-machine', await js(order)); ok('which opened nothing', await js(`!document.querySelector('.assist-page')`));
   await js('location.reload()'); await sleep(1000); await until('back', `!${id('rail-whatsapp')}?.hidden`, 20000); ok('the order is kept', (await js(order)).startsWith('open-assist'));
 
   await click('#open-note'); await until('its page', `!!document.querySelector('.page.simplenote')`); for (let i = 0; i < 60 && !(await views()).length; i++) await sleep(250);

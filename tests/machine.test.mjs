@@ -17,6 +17,7 @@ test('sorted by another column, the other way, and by name', () => {
 });
 test('only this app, or what is searched', () => {
   assert.deepEqual(groups(list, { only: true }).map((g) => g.name), ['node']);
+  assert.deepEqual(groups(list, { wanted: 'google', titles: new Map([['chrome.exe', 'Google Chrome']]) }).map((g) => g.name), ['Google Chrome']);
   assert.deepEqual(groups(list, { wanted: 'CHR' }).map((g) => g.name), ['chrome']);
   assert.deepEqual(groups(list, { wanted: '4' }).map((g) => g.name), ['System']);
 });

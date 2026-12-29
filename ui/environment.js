@@ -1,4 +1,5 @@
 // The right panel: the environment, connectors, outputs and background commands of this session.
+import { label } from './saving.js';
 import { el } from './render.js';
 import { placeOf } from './place.js';
 import { icon } from './icons.js';
@@ -14,7 +15,7 @@ const CODE = /\.(m?[jt]sx?|py|rs|c|h|cc|cpp|hpp|cs|go|java|kt|rb|php|lua|luau|sh
 export const TASK_ICON = { agent: 'agent', command: 'terminal', wait: 'clock' };
 const codeMapLabel = ({ on, status }) => (!on ? 'Off' : { ready: 'On', downloading: 'Downloading…', failed: 'Failed' }[status] ?? 'Off');
 
-export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, codeMap, openSettings, plan, openUsage, waits, shares }) {
+export function environment({ node, listConnectors, addFolder, removeFolder, guard, openChanges, openConnectors, openFile, saved, save, handOff, kill, openTask, codeMap, mapSaved, openSettings, plan, openUsage, waits, shares }) {
   let shown = '', connectors = null, git = null, last = null;
   const instructions = new Map(), counts = new Map(), signIn = new Set(), expanded = { files: false, done: false };
 
@@ -66,7 +67,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
     const files = outputs(s), shared = share ? counts.get(s.cwd) : null, has = instructions.get(notes), changed = git?.files.length, isSaved = saved(s);
     const tasks = [...s.agents.values(), ...s.tasks.values(), ...waits(s)], running = tasks.filter((t) => t.end === null), done = ended(tasks), bad = done.filter(failed);
     const waiting = connectors?.filter((c) => c.enabled && signIn.has(c.name)).length ?? 0;
-    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, shared, connectors, waiting, git?.branch, changed, git?.added, git?.removed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, codeMap(), plan(s).limits]);
+    const key = JSON.stringify([s.id, s.cwd, s.branch, s.ready, s.empty, s.busy, files, has, shared, connectors, waiting, git?.branch, changed, git?.added, git?.removed, isSaved, tasks.map((t) => ({ ...t, view: 0 })), s.folders, expanded, codeMap(), mapSaved(s), plan(s).limits]);
     if (key === shown) return;
     shown = key;
     const parent = s.cwd.replace(/[\\/][^\\/]*$/, '');
@@ -84,7 +85,7 @@ export function environment({ node, listConnectors, addFolder, removeFolder, gua
       ...(shared ? [row('pencil', 'Shared notes', { action: String(shared), title: 'What Devin and Claude wrote down about this project for each other. Opens the file', run: () => guard(() => invoke('open_shared_notes', { cwd: s.cwd })) })] : []),
       ...(!agent.extras ? [] : [row('monitor', 'Remote Control', { action: 'Hand off', disabled: s.empty || s.busy, title: 'Move this task to Devin Cloud, where you can follow it from any browser', run: () => handOff(s) })]),
       row('chart', 'Plan usage', { ...(plan(s).limits.length ? { action: `${Math.max(...plan(s).limits.map((x) => x.percent))}%`, title: plan(s).limits.map((x) => `${x.name}: ${x.percent}% used, ${x.reset}`).join('\n') } : { action: 'Open', title: `How much of your ${agent.name} plan is used` }), run: openUsage }),
-      row('map', 'Code map', { action: codeMapLabel(codeMap()), title: 'Helps agents find their way in large projects. They use it when it is worth it', run: openSettings }),
+      row('map', 'Code map', { ...(codeMapLabel(codeMap()) === 'On' ? label(mapSaved(s)) : { action: codeMapLabel(codeMap()), title: 'Helps agents find their way in large projects. They use it when it is worth it' }), run: openSettings }),
       el('hr'),
       el('button', { className: 'heading', onclick: openConnectors }, 'Connectors', icon('right'), el('small', { className: waiting ? 'warn' : '', textContent: waiting ? `${waiting} to reconnect` : connectors ? `${connectors.filter((c) => c.enabled).length} on` : '' })),
     ];

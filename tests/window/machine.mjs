@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { start } from './lib.mjs';
 
 const h = await start('test machine'), { until, js, id, click } = h, page = `(document.querySelector('.machine')?.innerText ?? '')`, name = `aio-sleep-${process.pid}`;
-const press = (label) => js(`[...document.querySelectorAll('.machine button')].find((b) => b.textContent === '${label}').click()`), row = `[...document.querySelectorAll('.machine tbody tr')].find((r) => r.innerText.includes('${name}'))`;
+const press = (label) => js(`[...document.querySelectorAll('.machine button')].find((b) => b.textContent === '${label}').click()`), row = `[...document.querySelectorAll('.machine tbody tr')].find((r) => r.querySelector('.machine-name')?.title.includes('${name}'))`;
 const program = join(h.dir, `${name}.exe`); copyFileSync(join(process.env.SystemRoot, 'System32', 'PING.EXE'), program);
 const child = spawn(program, ['-n', '300', '127.0.0.1'], { stdio: 'ignore' }), over = new Promise((r) => child.on('exit', r));
 await h.run(async () => {
@@ -14,7 +14,7 @@ await h.run(async () => {
     await js(`${id('open-machine')}.dispatchEvent(new PointerEvent('pointerenter'))`); await until('four numbers next to the icon', `/^CPU \\d+%\\s+Memory [1-9]\\d?%\\s+Disk \\d+%\\s+Network \\d+%$/.test(document.querySelector('#machine-tip:popover-open')?.innerText.trim())`, 15000); await h.shot('machine-tip');
     await js(`${id('open-machine')}.dispatchEvent(new PointerEvent('pointerleave'))`); await until('gone with the mouse', `!document.querySelector('#machine-tip:popover-open')`);
     await click('#open-machine'); await until('processes with numbers', `document.querySelectorAll('.machine tbody tr').length > 15 && /\\d+%\\s*Memory/.test(${page})`, 20000); await h.shot('machine-processes');
-    await press('This app'); await until('only this app', `/aio-test/.test(${page}) && !/explorer/i.test(${page}) && !(${row})`);
+    await press('This app and what it started'); await until('only this app', `[...document.querySelectorAll('.machine-name')].some((x) => x.title === 'aio-test.exe') && !/explorer/i.test(${page}) && !(${row})`);
     await until('live app total and a separate column for desktop windows', "document.querySelector('.machine-total')?.innerText.includes('CPU') && document.querySelector('.machine-comparison')?.innerText.includes('Separate desktop GUI')");
     await until('the running agent and its child are counted', "document.querySelector('.machine-comparison tbody tr td')?.innerText.includes('CPU') && [...document.querySelectorAll('.machine-list tbody .machine-name')].some(x => /Devin.*node/i.test(x.innerText))");
     await h.shot('machine-app');

@@ -1,7 +1,7 @@
 //! Turns what WhatsApp delivers into the app's own record.
 
-use crate::Shared;
-use crate::book::{Message, Outcome, Sure, is_group};
+use crate::{Shared, bots};
+use crate::book::{Message, Outcome, STATUS, Sure, is_group};
 use serde_json::json;
 use std::sync::Arc;
 use whatsapp_rust::prelude::*;
@@ -9,6 +9,9 @@ use whatsapp_rust::wacore::types::events::{Event, InboundMessage, LazyHistorySyn
 use whatsapp_rust::wacore::types::presence::ReceiptType;
 use whatsapp_rust::{ChatActivity, protobuf, wacore};
 use wacore::proto_helpers::MessageExt;
+
+/// Stands for an answer of a bot that cannot be shown here.
+const UNSEEN: &str = "(An answer that this app cannot show. Look at it on your phone.)";
 
 /// A message in the app's words.
 #[derive(Default, Debug)]
@@ -58,6 +61,13 @@ pub fn read(message: &wa::Message) -> Option<Said> {
     }
     if let Some(x) = m.event_message.as_option() { return said("event", format!("{}\n{}", own(&x.name), own(&x.description)).trim().to_owned(), String::new()); }
     if let Some(x) = m.group_invite_message.as_option() { return said("invite", format!("{} {}", own(&x.group_name), own(&x.caption)).trim().to_owned(), String::new()); }
+    if let Some(text) = bots::words(m) { return said("text", text, String::new()); }
+    // What companies send: a text with buttons or a list below it.
+    let shop = m.buttons_message.as_option().and_then(|x| x.content_text.clone())
+        .or_else(|| m.list_message.as_option().map(|x| format!("{}\n{}", own(&x.title), own(&x.description)).trim().to_owned()))
+        .or_else(|| m.interactive_message.as_option().and_then(|x| x.body.as_option()).and_then(|x| x.text.clone()))
+        .or_else(|| m.template_message.as_option().and_then(|x| x.hydrated_template.as_option()).and_then(|x| x.hydrated_content_text.clone()));
+    if let Some(text) = shop.filter(|text| !text.is_empty()) { return said("text", text, String::new()); }
     message.text_content().filter(|text| !text.is_empty()).map(|text| Said { kind: "text", text: text.to_owned(), file: String::new(), quote })
 }
 
@@ -75,6 +85,11 @@ fn changed(shared: &Shared, chat: &str, who: &str, message: &wa::Message) -> Out
     // Only the author can change a message; in groups, admins can delete those of others.
     let author = shared.book.message(chat, id).ok().map(|m| if m.me { shared.book.real(who) == shared.book.real(&m.sender) } else { m.sender == shared.book.real(who) });
     if let Some(edited) = order.edited_message.as_option() {
+        // A bot writes its answer by changing it again and again; the first piece may have been missed.
+        if bots::is_bot(&shared.book.real(who)) {
+            if let Some(said) = read(edited) { shared.book.grow(&Message { chat: chat.into(), id: id.into(), sender: who.into(), at: now(), kind: said.kind.into(), text: said.text, file: said.file, quote: said.quote, raw: encode(edited), ..Default::default() })?; }
+            return Ok(true);
+        }
         if author == Some(true) {
             shared.book.edit(chat, id, &read(edited).map(|said| said.text).unwrap_or_default())?;
         }
@@ -84,6 +99,10 @@ fn changed(shared: &Shared, chat: &str, who: &str, message: &wa::Message) -> Out
         }
     }
     Ok(true)
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64
 }
 
 /// A message just arrived, also one the user sent from the phone.
@@ -105,9 +124,23 @@ fn arrived(shared: &Shared, one: &InboundMessage) -> Outcome<()> {
         return Ok(());
     }
     // Status updates are not part of a chat with someone.
-    let Some(said) = read(&one.message) else { return Ok(()) };
-    let message = Message { chat: chat.clone(), id: info.id.to_string(), sender, me: source.is_from_me, at: info.timestamp.as_secs(), kind: said.kind.into(), text: said.text, file: said.file, quote: said.quote, raw: encode(&one.message) };
-    if !shared.book.add(&message)? || chat == "status@broadcast" {
+    let bot = bots::is_bot(&sender) && !source.is_from_me;
+    // The pieces of one answer come as messages of their own, which name the first.
+    let id = info.bot_info.as_ref().filter(|_| bot).and_then(|x| x.edit_target_id.as_ref()).map_or_else(|| info.id.to_string(), ToString::to_string);
+    let said = match read(&one.message) {
+        Some(said) => said,
+        // Better to say that there is something than to be silent.
+        None if bot && one.message.protocol_message.as_option().is_none() && shared.book.message(&chat, &id).is_err() => Said { kind: "text", text: UNSEEN.into(), ..Said::default() },
+        None => return Ok(()),
+    };
+    let message = Message { chat: chat.clone(), id, sender, me: source.is_from_me, at: info.timestamp.as_secs(), kind: said.kind.into(), text: said.text, file: said.file, quote: said.quote, raw: encode(&one.message) };
+    let new = if bot { shared.book.grow(&message)? } else { shared.book.add(&message)? };
+    if !new {
+        if bot { shared.tell(json!({ "news": "chat", "chat": shared.book.real(&chat) })); }
+        return Ok(());
+    }
+    if chat == STATUS {
+        shared.tell(json!({ "news": "status" }));
         return Ok(());
     }
     if source.is_from_me { shared.book.mark(&chat, "unread", 0)?; } else { shared.book.more_unread(&chat)?; }
@@ -179,6 +212,12 @@ pub(crate) async fn heed(shared: &Arc<Shared>, turn: u64, event: &Event, client:
             Event::TemporaryBan(ban) => shared.change(turn, |now| { now.state = "blocked"; now.note = format!("WhatsApp blocked this account for {} hours: {:?}. Do not connect again before that.", ban.expire.as_secs().div_ceil(3600), ban.code); }),
             Event::ClientOutdated(_) => shared.change(turn, |now| { now.state = "off"; now.note = "WhatsApp no longer accepts this version. An update of All in One Code is needed.".into(); }),
             Event::Messages(batch) => for one in batch.iter() { arrived(shared, one)?; },
+            Event::UndecryptableMessage(one) if bots::is_bot(&one.info.source.sender.to_non_ad_string()) && !one.info.source.is_from_me => {
+                let source = &one.info.source;
+                let id = one.info.bot_info.as_ref().and_then(|x| x.edit_target_id.as_ref()).map_or_else(|| one.info.id.to_string(), ToString::to_string);
+                book.add(&Message { chat: source.chat.to_non_ad_string(), id, sender: source.sender.to_non_ad_string(), at: one.info.timestamp.as_secs(), kind: "text".into(), text: UNSEEN.into(), ..Default::default() })?;
+                touched(&source.chat);
+            }
             Event::HistorySync(lazy) => {
                 let (shared, lazy) = (shared.clone(), lazy.clone());
                 tokio::task::spawn_blocking(move || {

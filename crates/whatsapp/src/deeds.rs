@@ -1,7 +1,8 @@
 //! Everything the app and the agents can do on WhatsApp, by name.
 
 use crate::WhatsApp;
-use crate::book::{Message, Outcome};
+use whatsapp_rust::download::DownloadParams;
+use crate::book::{Message, Outcome, STATUS};
 use crate::talk::{context, decode, encode, read};
 use serde_json::{Value, json};
 use std::fmt::{Debug, Display};
@@ -18,7 +19,7 @@ use whatsapp_rust::wacore::proto_helpers::{MessageExt, build_quote_context_with_
 use whatsapp_rust::{
     BusinessProfileUpdate, CatalogOptions, ChatTheme, ClearChatOptions, CollectionOptions, CreateCommunityOptions, EditRequest, EventCreationParams, EventRef, EventResponseType, GroupCreateOptions, GroupDescription, GroupParticipantOptions,
     GroupSubject, MediaDeletion, MemberAddMode, MemberLinkMode, MemberShareHistoryMode, MembershipApprovalMode, MessageId, MessageRef, MessageSecret, PinDuration, PollRef, PreviousDescription, ProfilePictureLookup,
-    ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType, SendResult, StarredMessages, StatusSendOptions, TextStatusExpiry, UploadOptions,
+    ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType, SendResult, StarredMessages, StatusPrivacySetting, StatusSendOptions, TextStatusExpiry, UploadOptions,
 };
 
 /// Name and what it takes. `?` marks what can be left out. A chat is an address, a number with country code, or a name.
@@ -38,7 +39,7 @@ pub const DEEDS: &[(&str, &str)] = &[
     ("group_settings", "chat, only_admins_send?, only_admins_edit?, approve_new?, members_add?, members_invite?, share_history?, limit_sharing?, admin_reports?"), ("join_requests", "chat"), ("answer_requests", "chat, people [..], accept"), ("member_label", "chat, text"),
     ("communities", ""), ("community", "chat: its groups"), ("create_community", "name, about?"), ("community_group", "chat, name, people? [..]"), ("link_groups", "chat, groups [..], on?"), ("join_subgroup", "chat, group"), ("end_community", "chat"),
     ("channels", ""), ("channel", "chat or invite code"), ("create_channel", "name, about?"), ("follow_channel", "chat, on?"), ("channel_edit", "chat, name?, about?, file? (JPEG)"), ("channel_messages", "chat, count?"), ("channel_react", "chat, server_id, emoji"), ("channel_poll", "chat, question, options [..]"), ("channel_followers", "chat, count?"), ("channel_mute", "chat, on?"), ("delete_channel", "chat"),
-    ("status_text", "text, people [..]"), ("status_picture", "file (JPEG), text?, people [..]"), ("status_delete", "id, people [..]"),
+    ("status_text", "text, people [..]"), ("status_picture", "file (JPEG), text?, people [..]"), ("status_delete", "id, people [..]"), ("status_seen", "id: tells them that the user saw it"), ("status_people", "who may see the user's status"),
     ("labels", ""), ("create_label", "id, name, color?"), ("delete_label", "id"), ("label_chat", "id, chat, on?"), ("label_message", "id, chat, message, on?"), ("quick_reply", "id, shortcut, text"), ("delete_quick_reply", "id"),
     ("me", ""), ("my_name", "name"), ("my_about", "text"), ("my_status", "text?, emoji?, hours?"), ("my_picture", "file? (JPEG; none removes it)"), ("online", "on?"), ("privacy", ""), ("set_privacy", "what last|online|profile|status|groupadd|readreceipts|calladd, value all|contacts|none|contact_blacklist|match_last_seen|known"),
     ("default_disappearing", "seconds"), ("link_previews", "on?"), ("keep_archived", "on?"), ("business", "who"), ("catalog", "who, count?"), ("collections", "who"), ("order", "who, order, token"), ("my_business", "about?, address?, email?, websites? [..]"),
@@ -175,6 +176,11 @@ async fn send(app: &WhatsApp, client: &Arc<Client>, args: &Args<'_>) -> Outcome<
         let sender = if quoted.me { client.pn().ok_or("WhatsApp is not connected.")?.to_non_ad() } else { jid(&quoted.sender)? };
         about = Some(build_quote_context_with_info(id, &sender, &to, &to, &decode(&quoted.raw)?));
     }
+    // An answer to a status goes to its author, and names the status it is about.
+    if let Some(id) = args.maybe("status") {
+        let quoted = app.book().message(STATUS, id)?;
+        about = Some(build_quote_context_with_info(id, &jid(&quoted.sender)?, &jid(STATUS)?, &to, &decode(&quoted.raw)?));
+    }
     if !mentioned.is_empty() {
         about.get_or_insert_default().mentioned_jid = mentioned;
     }
@@ -229,6 +235,9 @@ pub fn glance(message: &wa::Message) -> (Value, Option<Vec<u8>>) {
     if let Some(x) = m.document_message.as_option() {
         return (json!({ "mime": x.mimetype, "size": x.file_length, "pages": x.page_count.filter(|n| *n > 0) }), x.jpeg_thumbnail.clone());
     }
+    if let Some(x) = m.extended_text_message.as_option() {
+        return (json!({ "back": x.background_argb }), None);
+    }
     match m.image_message.as_option() {
         Some(x) => (json!({ "mime": x.mimetype, "size": x.file_length }), x.jpeg_thumbnail.clone()),
         None => (json!({}), None),
@@ -273,20 +282,96 @@ async fn sticker(app: &WhatsApp, client: &Arc<Client>, args: &Args<'_>) -> Outco
     keep(app, &client.send_message(to, message).await.map_err(no)?)
 }
 
+/// Gives a file its name only once all of it is there, because someone else may be waiting to read it.
+fn put(folder: &Path, path: &Path, data: &[u8]) -> std::io::Result<()> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::fs::create_dir_all(folder)?;
+    let part = folder.join(format!("part-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let done = std::fs::write(&part, data).and_then(|()| std::fs::rename(&part, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+        // Another request may have finished it, and somebody reads it now.
+        if std::fs::metadata(path).is_ok_and(|there| there.len() == data.len() as u64) { return Ok(()); }
+    }
+    done
+}
+
+#[test]
+fn a_file_appears_only_when_it_is_whole() {
+    let room = tempfile::tempdir().unwrap();
+    let (folder, path, data) = (room.path().join("files"), room.path().join("files").join("a.jpg"), vec![7u8; 3 << 20]);
+    put(&folder, &path, &data).unwrap();
+    std::thread::scope(|s| {
+        for _ in 0..4 { s.spawn(|| for _ in 0..8 { put(&folder, &path, &data).unwrap(); }); }
+        for _ in 0..200 { if let Ok(seen) = std::fs::read(&path) { assert_eq!(seen.len(), data.len()); } }
+    });
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+}
+
+/// Files in channels are not encrypted. Voice messages there come with a key all the same, but without the sum of an encrypted file.
+fn unlocked(file: &dyn Downloadable) -> Option<DownloadParams> {
+    if file.media_key().is_none() || file.file_enc_sha256().is_some_and(|sum| !sum.is_empty()) {
+        return None;
+    }
+    DownloadParams::plaintext(file.direct_path()?, file.file_sha256()?, file.file_length().unwrap_or_default(), file.app_info()).ok()
+}
+
+#[test]
+fn a_voice_message_of_a_channel_is_not_decrypted() {
+    let mut x = wa::message::AudioMessage::default();
+    (x.direct_path, x.file_sha256, x.media_key, x.file_length) = (Some("/m1/v/x".into()), Some(vec![5; 32]), Some(vec![1; 32]), Some(9));
+    assert!(unlocked(&x).is_some_and(|open| open.media_key().is_none() && open.file_sha256() == Some(&[5; 32])));
+    x.file_enc_sha256 = Some(vec![3; 32]);
+    assert!(unlocked(&x).is_none());
+}
+
 async fn file(app: &WhatsApp, client: &Arc<Client>, args: &Args<'_>) -> Outcome<Value> {
     let target = args.message()?;
     let folder = app.shared.folder.join("files");
     let path = folder.join(format!("{} {}", safe(&target.kept.id), safe(&target.kept.file)));
-    if !path.exists() {
+    let message = decode(&target.kept.raw).ok();
+    let about = message.as_ref().map(|m| glance(m).0["size"].as_u64());
+    // Half a file, for example from a program that was ended while it wrote, is loaded again.
+    let whole = std::fs::metadata(&path).is_ok_and(|there| there.len() > 0 && about.flatten().is_none_or(|size| there.len() >= size));
+    if !whole {
         let message = decode(&target.kept.raw)?;
         let m = message.get_base_message();
         let limits = DownloadLimits::new(210 * 1024 * 1024, 200 * 1024 * 1024);
         macro_rules! first { ($($field:ident),*) => {{ let mut found: Option<&dyn Downloadable> = None; $( if let Some(x) = m.$field.as_option() { found = Some(x); } )* found }} }
         let file = first!(image_message, video_message, ptv_message, audio_message, document_message, sticker_message).ok_or("This message has no file.")?;
-        let data = client.download(file, limits).await.map_err(|e| format!("The file could not be loaded. WhatsApp keeps files for a few weeks only. ({e})"))?;
-        std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, data)).map_err(|e| format!("The file could not be saved: {e}"))?;
+        let open = unlocked(file);
+        let file = open.as_ref().map_or(file, |x| x as &dyn Downloadable);
+        let data = client.download(file, limits).await.map_err(|e| {
+            let why = format!("{e}");
+            if ["403", "404", "410"].iter().any(|code| why.contains(&format!("http_status: Some({code})"))) { "WhatsApp no longer has this file. It keeps files for a few weeks only.".into() } else { format!("The file could not be loaded: {why}") }
+        })?;
+        put(&folder, &path, &data).map_err(|e| format!("The file could not be saved: {e}"))?;
     }
     Ok(json!({ "path": path, "kind": target.kept.kind, "name": target.kept.file }))
+}
+
+/// What the phone last said about who may see the user's status, for the message itself.
+fn audience(client: &Client) -> StatusSendOptions {
+    use wa::sync_action_value::status_privacy_action::StatusDistributionMode as Mode;
+    StatusSendOptions::default().with_privacy(match client.status().audience().and_then(|x| x.mode.as_ref().and_then(|m| m.as_known())) {
+        None | Some(Mode::CONTACTS) => StatusPrivacySetting::Contacts,
+        Some(Mode::DENY_LIST) => StatusPrivacySetting::DenyList,
+        Some(_) => StatusPrivacySetting::AllowList,
+    })
+}
+
+/// The people a new status goes to, by the user's own privacy setting. `sure` is false when the phone has not told that setting.
+fn status_people(app: &WhatsApp, client: &Client) -> Outcome<Value> {
+    use wa::sync_action_value::status_privacy_action::StatusDistributionMode as Mode;
+    let known = client.status().audience();
+    let mode = known.as_ref().and_then(|x| x.mode.as_ref().and_then(|m| m.as_known()));
+    let named: Vec<String> = known.iter().flat_map(|x| x.user_jid.iter()).map(|who| app.book().real(who)).collect();
+    let people: Vec<(String, String)> = match mode {
+        None | Some(Mode::CONTACTS) => app.book().saved()?,
+        Some(Mode::DENY_LIST) => app.book().saved()?.into_iter().filter(|(who, _)| !named.contains(who)).collect(),
+        Some(_) => named.into_iter().map(|who| { let name = app.book().name(&who); (who, name) }).collect(),
+    };
+    Ok(json!({ "sure": mode.is_some(), "people": people.iter().map(|(who, name)| json!({ "who": who, "name": name })).collect::<Vec<_>>() }))
 }
 
 async fn read_chat(app: &WhatsApp, client: &Arc<Client>, chat: &Jid) -> Outcome<Value> {
@@ -551,13 +636,24 @@ pub async fn act(app: &WhatsApp, name: &str, raw: &Value) -> Outcome<Value> {
         "channel_mute" => { client.newsletter().set_follower_mute(&args.who("chat")?, on).await.map_err(no)?; done() }
         "delete_channel" => { client.newsletter().delete(&args.who("chat")?).await.map_err(no)?; done() }
 
-        "status_text" => { let sent = client.status().send_text(args.text("text")?, 0xFF1E_6E4F, wa::message::extended_text_message::FontType::SYSTEM, &args.people("people")?, StatusSendOptions::default()).await.map_err(no)?; json!({ "id": sent.message_id.to_string() }) }
+        "status_text" => { let sent = client.status().send_text(args.text("text")?, 0xFF1E_6E4F, wa::message::extended_text_message::FontType::SYSTEM, &args.people("people")?, audience(client)).await.map_err(no)?; keep(app, &sent)? }
         "status_picture" => {
             let up = client.upload(args.data("file")?, MediaType::Image, UploadOptions::default()).await.map_err(no)?;
-            let sent = client.status().send_image(up, Vec::new(), args.maybe("text"), &args.people("people")?, StatusSendOptions::default()).await.map_err(no)?;
-            json!({ "id": sent.message_id.to_string() })
+            let sent = client.status().send_image(up, Vec::new(), args.maybe("text"), &args.people("people")?, audience(client)).await.map_err(no)?;
+            keep(app, &sent)?
         }
-        "status_delete" => { client.status().revoke(MessageId::new(args.text("id")?).map_err(no)?, &args.people("people")?, StatusSendOptions::default()).await.map_err(no)?; done() }
+        "status_delete" => {
+            client.status().revoke(MessageId::new(args.text("id")?).map_err(no)?, &args.people("people")?, StatusSendOptions::default()).await.map_err(no)?;
+            app.book().revoke(STATUS, args.text("id")?)?;
+            app.shared.tell(json!({ "news": "status" }));
+            done()
+        }
+        "status_seen" => {
+            let kept = app.book().message(STATUS, args.text("id")?)?;
+            if !kept.me { client.mark_as_read(&jid(STATUS)?, Some(&jid(&kept.sender)?), &[&kept.id]).await.map_err(no)?; }
+            done()
+        }
+        "status_people" => status_people(app, client)?,
 
         "labels" => seen(client.labels().view_all().await.map_err(no)?),
         "create_label" => { client.labels().create_label(args.text("id")?, args.text("name")?, args.number("color").unwrap_or(0) as i32).await.map_err(no)?; done() }
@@ -567,7 +663,7 @@ pub async fn act(app: &WhatsApp, name: &str, raw: &Value) -> Outcome<Value> {
         "quick_reply" => { client.quick_replies().set_quick_reply(args.text("id")?, args.text("shortcut")?, args.text("text")?, Vec::new(), 0).await.map_err(no)?; done() }
         "delete_quick_reply" => { client.quick_replies().delete_quick_reply(args.text("id")?).await.map_err(no)?; done() }
 
-        "me" => json!({ "name": client.push_name(), "number": client.pn().map(|x| crate::book::plain(&x.to_non_ad_string())) }),
+        "me" => json!({ "address": client.pn().map(|x| x.to_non_ad_string()), "name": client.push_name(), "number": client.pn().map(|x| crate::book::plain(&x.to_non_ad_string())) }),
         "my_name" => { let _ = client.profile().set_push_name(args.text("name")?).await.map_err(no)?; done() }
         "my_about" => { client.profile().set_status_text(args.maybe("text").unwrap_or_default()).await.map_err(no)?; done() }
         "my_status" => {

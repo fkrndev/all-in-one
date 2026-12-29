@@ -44,7 +44,10 @@ const TABLES: &str = "
     CREATE TABLE IF NOT EXISTS messages (chat TEXT NOT NULL, id TEXT NOT NULL, sender TEXT NOT NULL, me INTEGER NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, file TEXT NOT NULL, quote TEXT NOT NULL, raw BLOB NOT NULL, state INTEGER NOT NULL DEFAULT 0, starred INTEGER NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat, id));
     CREATE INDEX IF NOT EXISTS by_time ON messages (chat, at);
     CREATE TABLE IF NOT EXISTS reactions (chat TEXT NOT NULL, id TEXT NOT NULL, who TEXT NOT NULL, emoji TEXT NOT NULL, PRIMARY KEY (chat, id, who));
+    CREATE TABLE IF NOT EXISTS seen (id TEXT PRIMARY KEY);
 ";
+/// Where WhatsApp delivers the status updates of everyone.
+pub const STATUS: &str = "status@broadcast";
 
 fn told(e: rusqlite::Error) -> String {
     format!("The WhatsApp history could not be read or saved: {e}")
@@ -62,6 +65,15 @@ pub fn is_group(jid: &str) -> bool {
 pub fn plain(jid: &str) -> String {
     let user = jid.split(['@', ':']).next().unwrap_or(jid);
     if jid.ends_with("@s.whatsapp.net") { format!("+{user}") } else { user.to_owned() }
+}
+
+/// The name of someone, from what is stored about them: the name and how sure it is.
+fn shown_name(jid: &str, known: Option<(String, i64)>) -> String {
+    let given = known.as_ref().is_some_and(|(_, sure)| *sure == Sure::Saved as i64);
+    match crate::bots::name(jid) {
+        Some(name) if !given => name.to_owned(),
+        _ => known.map_or_else(|| plain(jid), |(name, _)| name),
+    }
 }
 
 impl Book {
@@ -107,16 +119,18 @@ impl Book {
 
     pub fn call(&self, jid: &str, name: &str, sure: Sure) -> Outcome<()> {
         let name = name.trim();
-        if name.is_empty() {
+        let jid = self.real(jid);
+        // Meta AI and Muse both give the same name for themselves.
+        if name.is_empty() || (sure == Sure::Own && crate::bots::name(&jid).is_some()) {
             return Ok(());
         }
-        let jid = self.real(jid);
         self.db().execute("INSERT INTO people VALUES (?1, ?2, ?3) ON CONFLICT (jid) DO UPDATE SET name = ?2, sure = ?3 WHERE sure <= ?3", params![jid, name, sure as i64]).map_err(told).map(drop)
     }
 
     pub fn name(&self, jid: &str) -> String {
         let jid = self.real(jid);
-        self.db().query_row("SELECT name FROM people WHERE jid = ?1", [&jid], |row| row.get(0)).optional().ok().flatten().unwrap_or_else(|| plain(&jid))
+        let known = self.db().query_row("SELECT name, sure FROM people WHERE jid = ?1", [&jid], |row| Ok((row.get(0)?, row.get(1)?))).optional().ok().flatten();
+        shown_name(&jid, known)
     }
 
     /// `false` when it was already there.
@@ -127,6 +141,16 @@ impl Book {
             params![chat, message.id, sender, message.me, message.at, message.kind, message.text, message.file, message.quote, message.raw]).map_err(told)? > 0;
         db.execute("INSERT INTO chats (jid, at) VALUES (?1, ?2) ON CONFLICT (jid) DO UPDATE SET at = max(at, ?2)", params![chat, message.at]).map_err(told)?;
         Ok(new)
+    }
+
+    /// A piece of a bot's answer: it takes the place of the one before. `false` when there was one.
+    pub fn grow(&self, message: &Message) -> Outcome<bool> {
+        if self.add(message)? {
+            return Ok(true);
+        }
+        let chat = self.real(&message.chat);
+        self.db().execute("UPDATE messages SET kind = ?3, text = ?4, file = ?5, raw = ?6 WHERE chat = ?1 AND id = ?2 AND me = 0 AND gone = 0", params![chat, message.id, message.kind, message.text, message.file, message.raw]).map_err(told)?;
+        Ok(false)
     }
 
     pub fn more_unread(&self, chat: &str) -> Outcome<()> {
@@ -193,7 +217,7 @@ impl Book {
 
     /// After signing out nothing of the account stays.
     pub fn clear(&self) -> Outcome<()> {
-        self.db().execute_batch("DELETE FROM chats; DELETE FROM people; DELETE FROM aliases; DELETE FROM messages; DELETE FROM reactions; VACUUM;").map_err(told)
+        self.db().execute_batch("DELETE FROM chats; DELETE FROM people; DELETE FROM aliases; DELETE FROM messages; DELETE FROM reactions; DELETE FROM seen; VACUUM;").map_err(told)
     }
 
     /// The badge needs only a count, even for accounts with more than one page of chats.
@@ -207,14 +231,14 @@ impl Book {
         let found = {
             let db = self.db();
             let mut query = db.prepare("
-                SELECT c.jid, c.at, c.unread, c.pinned, c.archived, c.muted, p.name, m.text, m.kind, m.me, m.gone FROM chats c
+                SELECT c.jid, c.at, c.unread, c.pinned, c.archived, c.muted, p.name, m.text, m.kind, m.me, m.gone, p.sure FROM chats c
                 LEFT JOIN people p ON p.jid = c.jid
                 LEFT JOIN messages m ON m.rowid = (SELECT rowid FROM messages WHERE chat = c.jid ORDER BY at DESC, rowid DESC LIMIT 1)
-                WHERE (?1 = '%%' OR p.name LIKE ?1 ESCAPE '\\' OR c.jid LIKE ?1 ESCAPE '\\') AND (?2 = 0 OR c.unread <> 0) AND (?3 = 1 OR ?1 <> '%%' OR c.archived = 0) AND c.at > 0
+                WHERE (?1 = '%%' OR p.name LIKE ?1 ESCAPE '\\' OR c.jid LIKE ?1 ESCAPE '\\') AND (?2 = 0 OR c.unread <> 0) AND (?3 = 1 OR ?1 <> '%%' OR c.archived = 0) AND c.at > 0 AND c.jid <> 'status@broadcast'
                 ORDER BY c.pinned > 0 DESC, c.at DESC LIMIT ?4").map_err(told)?;
             let one = |row: &Row| {
                 let jid: String = row.get(0)?;
-                let name = row.get::<_, Option<String>>(6)?.unwrap_or_else(|| plain(&jid));
+                let name = shown_name(&jid, row.get::<_, Option<String>>(6)?.zip(row.get(11)?));
                 let (text, kind): (Option<String>, Option<String>) = (row.get(7)?, row.get(8)?);
                 Ok(json!({
                     "chat": jid, "name": name, "group": is_group(&jid), "at": row.get::<_, i64>(1)?, "unread": row.get::<_, i64>(2)?, "pinned": row.get::<_, i64>(3)? > 0, "archived": row.get::<_, i64>(4)? > 0,
@@ -279,6 +303,28 @@ impl Book {
     /// Messages with a sticker, the newest first.
     pub fn stickers(&self) -> Outcome<Vec<Value>> {
         self.rows("WHERE kind = 'sticker' AND gone = 0 ORDER BY at DESC LIMIT 600", [])
+    }
+
+    /// Status updates since then, oldest first, and whether the user has looked at them.
+    pub fn statuses(&self, since: i64) -> Outcome<Vec<Value>> {
+        let mut rows = self.shown(self.rows("WHERE chat = ?1 AND at > ?2 AND gone = 0 ORDER BY at, rowid", params![STATUS, since])?)?;
+        for row in &mut rows {
+            let seen: bool = self.db().query_row("SELECT EXISTS (SELECT 1 FROM seen WHERE id = ?1)", [row["id"].as_str().unwrap_or_default()], |r| r.get(0)).map_err(told)?;
+            row["seen"] = (seen || row["me"] == true).into();
+        }
+        Ok(rows)
+    }
+
+    /// `false` when it was seen before.
+    pub fn see(&self, id: &str) -> Outcome<bool> {
+        Ok(self.db().execute("INSERT OR IGNORE INTO seen VALUES (?1)", [id]).map_err(told)? > 0)
+    }
+
+    /// The people in the user's address book, as (address, name).
+    pub fn saved(&self) -> Outcome<Vec<(String, String)>> {
+        let db = self.db();
+        let mut query = db.prepare("SELECT jid, name FROM people WHERE sure = 3 AND jid LIKE '%@s.whatsapp.net' ORDER BY name COLLATE NOCASE").map_err(told)?;
+        query.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).map_err(told)?.collect::<Result<_, _>>().map_err(told)
     }
 
     pub fn starred(&self, limit: usize) -> Outcome<Vec<Value>> {
@@ -377,6 +423,35 @@ mod tests {
             book.mark(jid, "archived", archived).unwrap();
         }
         assert_eq!(book.unread().unwrap(), 8);
+    }
+
+    #[test]
+    fn status_updates_are_kept_apart_from_chats() {
+        let (_room, book) = book();
+        for (id, sender, at) in [("old", "1@s.whatsapp.net", 5), ("a", "1@s.whatsapp.net", 20), ("b", "me", 30)] { book.add(&said(STATUS, id, sender, at, "hi")).unwrap(); }
+        assert!(book.see("a").unwrap() && !book.see("a").unwrap());
+        book.add(&said(STATUS, "c", "1@s.whatsapp.net", 40, "new")).unwrap();
+        let all = book.statuses(10).unwrap();
+        assert_eq!(all.iter().map(|x| (x["id"].as_str().unwrap(), x["seen"] == true)).collect::<Vec<_>>(), [("a", true), ("b", true), ("c", false)]);
+        assert!(book.chats("", 10, false, true).unwrap().is_empty());
+        book.call("1@s.whatsapp.net", "Budi", Sure::Saved).unwrap();
+        book.call("2@s.whatsapp.net", "Zoe", Sure::Own).unwrap();
+        assert_eq!(book.saved().unwrap(), [("1@s.whatsapp.net".to_owned(), "Budi".to_owned())]);
+    }
+
+    #[test]
+    fn bots_have_their_own_names_and_their_answers_grow() {
+        let (_room, book) = book();
+        let muse = "1807055946647697@bot";
+        // Stored by an earlier version.
+        book.db().execute("INSERT INTO people VALUES (?1, 'Meta AI', 1)", [muse]).unwrap();
+        assert!(book.grow(&said(muse, "a", muse, 1, "Pa")).unwrap() && !book.grow(&said(muse, "a", muse, 2, "Pagi, ada apa?")).unwrap());
+        let list = book.chats("", 10, false, false).unwrap();
+        assert_eq!((list[0]["name"].as_str(), list[0]["last"].as_str()), (Some("Muse"), Some("Pagi, ada apa?")));
+        assert_eq!(book.messages(muse, 10, None).unwrap()[0]["edited"], false);
+        book.call(muse, "Robin", Sure::Saved).unwrap();
+        book.call(muse, "Meta AI", Sure::Own).unwrap();
+        assert_eq!((book.name(muse).as_str(), book.find("robin").unwrap().as_str(), book.name("867051314767696@bot").as_str()), ("Robin", muse, "Meta AI"));
     }
 
     #[test]

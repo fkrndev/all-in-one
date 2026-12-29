@@ -22,7 +22,7 @@ export function place(before, spoken, after) {
 }
 
 /** `blocked()`: Windows itself does not allow the microphone, which has its own way out. */
-export function dictation({ button, box, canvas, input, updated, language, local = () => false, agreed, failed, blocked }) {
+export function dictation({ button, box, canvas, input, updated, language, source = () => '', local = () => false, agreed, failed, blocked }) {
   let state = 'off', turn = 0, around = ['', ''], then = null;
   const sound = wave(canvas);
 
@@ -48,7 +48,8 @@ export function dictation({ button, box, canvas, input, updated, language, local
   }
 
   async function start() {
-    if (state !== 'off' || input.disabled || !await agreed()) return;
+    const selected = source();
+    if (state !== 'off' || input.disabled || !await agreed(selected) || state !== 'off' || input.disabled || selected !== source()) return;
     const mine = ++turn;
     around = [input.value.slice(0, input.selectionStart), input.value.slice(input.selectionEnd)];
     then = null;
@@ -61,10 +62,12 @@ export function dictation({ button, box, canvas, input, updated, language, local
       if (m.listening && state === 'starting') show('on');
       if (m.text !== undefined) write([m.text, m.interim].filter(Boolean).join(' '));
       if (m.error) then = null;
-      if (m.error) (m.error === 'not-allowed' ? blocked() : Promise.resolve(false)).catch(() => false).then((handled) => { if (!handled) failed(PROBLEMS[m.error] ?? `Dictation stopped: ${m.error}`); });
+      if (m.error && selected && ['audio-capture', 'not-allowed'].includes(m.error) && (selected.startsWith('output:') || m.error === 'audio-capture')) {
+        failed('The selected audio device is unavailable. Reconnect it or choose another dictation source.');
+      } else if (m.error) (m.error === 'not-allowed' ? blocked() : Promise.resolve(false)).catch(() => false).then((handled) => { if (!handled) failed(PROBLEMS[m.error] ?? `Dictation stopped: ${m.error}`); });
       if (m.ended) { show('off'); input.focus(); then?.(); then = null; }
     };
-    try { await invoke(local() ? 'start_local_dictation' : 'start_dictation', { lang: language(), output }); } catch (error) { if (mine === turn) show('off'); failed(String(error)); }
+    try { await invoke(local() ? 'start_local_dictation' : 'start_dictation', { lang: language(), source: selected, output }); } catch (error) { if (mine === turn) show('off'); failed(String(error)); }
   }
 
   /** `after` runs once the last words are there, unless something went wrong. */
@@ -79,11 +82,11 @@ export function dictation({ button, box, canvas, input, updated, language, local
   button.onclick = () => (state === 'off' ? start() : stop());
   // Comes before other keys: Esc must not also stop the agent here, and Enter must not send half a sentence.
   addEventListener('keydown', (e) => {
-    if (state === 'off' || (e.key !== 'Escape' && !(e.key === 'Enter' && e.target === input))) return;
+    if (state === 'off' || e.target.closest?.('dialog') || (e.key !== 'Escape' && !(e.key === 'Enter' && e.target === input))) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     stop();
   }, { capture: true });
   show('off');
-  return { toggle: () => button.click(), stop, active: () => state !== 'off' };
+  return { toggle: () => button.click(), stop, restart: () => { if (state === 'on' || state === 'starting') stop(start); }, active: () => state !== 'off' };
 }

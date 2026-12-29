@@ -144,16 +144,45 @@ pub async fn whatsapp_glance(app: AppHandle, chat: String, id: String) -> Answer
     Ok(about)
 }
 
-/// Puts a recording into a file, so that it can be sent. There is only one at a time.
+/// Puts a recording, or a `picture` for a status, into a file, so that it can be sent. There is only one of each at a time.
 #[tauri::command]
-pub async fn whatsapp_recording(app: AppHandle, sound: String) -> Result<PathBuf, String> {
+pub async fn whatsapp_recording(app: AppHandle, sound: String, picture: Option<bool>) -> Result<PathBuf, String> {
     use base64::Engine;
     let data = base64::engine::general_purpose::STANDARD.decode(sound).map_err(|e| e.to_string())?;
     let folder = folder(&app)?.join("files");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let path = folder.join("recording.ogg");
+    let path = folder.join(if picture == Some(true) { "status.jpg" } else { "recording.ogg" });
     std::fs::write(&path, data).map_err(|e| format!("The recording could not be saved: {e}"))?;
     Ok(path)
+}
+
+/// Keeps a pasted file until it is sent. Those of earlier days are deleted.
+#[tauri::command]
+pub async fn whatsapp_keep(app: AppHandle, name: String, data: String) -> Result<PathBuf, String> {
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+    keep(&folder(&app)?.join("outgoing"), &name, &data).map_err(|e| format!("The file could not be kept: {e}"))
+}
+
+fn keep(room: &std::path::Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    for entry in std::fs::read_dir(room).into_iter().flatten().flatten() {
+        if entry.metadata().and_then(|about| about.modified()).is_ok_and(|at| at < old) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    // A folder of its own, so that the file can have the name the others will see.
+    let place = room.join(&uuid::Uuid::new_v4().simple().to_string()[..12]);
+    std::fs::create_dir_all(&place)?;
+    let path = place.join(whatsapp::safe(name));
+    std::fs::write(&path, data)?;
+    Ok(path)
+}
+
+/// A name for a bot, only in this app.
+#[tauri::command]
+pub async fn whatsapp_rename(app: AppHandle, chat: String, name: String) -> Result<(), String> {
+    app.state::<Chats>().get(&app)?.rename_bot(&chat, &name)
 }
 
 /// Keeps the words of a voice message, so that it is written down only once.
@@ -169,7 +198,7 @@ pub async fn whatsapp_read(app: AppHandle, what: String, args: Value) -> Answer 
         use base64::Engine;
         let chats = app.state::<Chats>();
         let photos = chats.get(&app)?;
-        let bytes = photos.portrait(args["who"].as_str().unwrap_or_default()).await?;
+        let bytes = photos.portrait(args["who"].as_str().unwrap_or_default(), args["full"] == true).await?;
         return Ok(bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(b)).into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -182,6 +211,10 @@ pub async fn whatsapp_read(app: AppHandle, what: String, args: Value) -> Answer 
             "chats" => book.chats(&text("search"), limit, args["unread"] == true, args["archived"] == true)?.into(),
             "messages" => { let chat = book.find(&text("chat"))?; json!({ "chat": chat, "name": book.name(&chat), "messages": book.messages(&chat, limit, args["before"].as_i64())? }) }
             "search" => { let chat = args["chat"].as_str().map(|chat| book.find(chat)).transpose()?; book.search(&text("text"), chat.as_deref(), limit)?.into() }
+            "statuses" => {
+                let day = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64 - 86_400;
+                book.statuses(day)?.into()
+            }
             "starred" => book.starred(limit)?.into(),
             "stickers" => chats.get(&app)?.stickers(limit)?.into(),
             "find" => { let chat = book.find(&text("chat"))?; json!({ "chat": chat, "name": book.name(&chat) }) }
@@ -229,6 +262,14 @@ pub fn tools() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_files_keep_their_name_and_stay_in_their_folder() {
+        let room = tempfile::tempdir().unwrap();
+        let path = keep(room.path(), "..\\..\\my plan?.pdf", b"x").unwrap();
+        assert!(path.starts_with(room.path()) && path.parent().unwrap().parent() == Some(room.path()) && path.to_string_lossy().ends_with("my plan_.pdf"), "{}", path.display());
+        assert_eq!(std::fs::read(path).unwrap(), b"x");
+    }
 
     #[test]
     fn agents_see_every_action() {

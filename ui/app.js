@@ -1,3 +1,4 @@
+import { heed as heedMap, saved as savedByMap } from './saving.js';
 import { el } from './render.js';
 import { icon } from './icons.js';
 import { menu, askText, confirmAction, clipboard, dialog, stage } from './ui.js';
@@ -62,6 +63,9 @@ import { measured, roomOf } from './room.js';
 import { assistant, quick } from './assist.js';
 import { whatsapp } from './whatsapp.js';
 import { sortable, simplenote } from './rail.js';
+import { mindmaps } from './mindmap.js';
+import { slideshow } from './slides.js';
+import { audioDevices } from './audio-devices.js';
 import { phoneLine } from './line.js';
 import { logo } from './logos.js';
 import { setup } from './setup.js';
@@ -189,9 +193,15 @@ const journal = recovery({ invoke, store, keyOf: markOf, warn(s, e) {
 const draftKey = (s) => (s.empty ? `new:${s.home}` : markOf(s));
 for (const name of ['blur', 'pagehide']) window.addEventListener(name, () => unsent.flush());
 const aside = stash({ store, box, button: $('stashed'), failed: (message) => guard(() => { throw message; }) });
+const devices = audioDevices({ invoke, store, guard, button: $('dictate-source'), restart: () => mic.restart() });
 const mic = dictation({
+  source: devices.source,
   button: $('dictate'), box: $('box'), canvas: $('wave'), input, updated: () => box.update(), language, local: hearsHere, failed: (message) => guard(() => { throw message; }, () => mic.toggle()), blocked: openMicrophone,
-  async agreed() {
+  async agreed(source) {
+    if (source.startsWith('output:')) {
+      const where = hearsHere() ? 'The selected audio is transcribed on this computer.' : 'Chrome will send the selected audio to Google for transcription.';
+      return confirmAction('Transcribe computer audio?', 'All audio playing on the selected output may be included, even from other apps. ' + where, 'Start transcribing', false);
+    }
     // Nothing leaves the computer.
     if (hearsHere()) return true;
     if (store.get('dictation-agreed', false)) return true;
@@ -204,7 +214,15 @@ const side = sidebar({ node: $('sessions'), filter: $('agent-filter'), select, b
   background: (s) => behind(s),
   openTasks: (s) => guard(async () => { await select(s); taskPage.select(null); dock.open('tasks'); }),
 });
-const env = environment({ node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
+/** What the code map was used for, by session: its answers, and the sizes of the files they name. */
+const mapUses = new WeakMap(), mapOf = (s) => { if (!mapUses.has(s)) mapUses.set(s, { uses: new Map(), sizes: new Map() }); return mapUses.get(s); };
+function mapUsed(s, u) {
+  const { uses, sizes } = mapOf(s);
+  if (!heedMap(uses, u)) return;
+  const files = uses.get(u.toolCallId).files.filter((x) => !sizes.has(x));
+  if (files.length) invoke('file_sizes', { cwd: s.cwd, files }).then((all) => { files.forEach((x, i) => sizes.set(x, all[i])); refresh(); }, () => {});
+}
+const env = environment({ mapSaved: (s) => { const { uses, sizes } = mapOf(s); return savedByMap(uses, sizes); }, node: $('environment'), guard, listConnectors, addFolder, removeFolder, openChanges: () => dock.open('changes'), openConnectors: () => openPage('connectors'),
   openFile: (...args) => dock.openFile(...args), openTask: (s, task) => { dock.open('tasks'); taskPage.select(task); },
   codeMap: () => codeMap, openSettings: () => openSettings(), plan, openUsage: () => dock.open('usage'),
   saved: (s) => same(s, startOptions(s.home, agentOf(s))), save: (s) => store.set('saved', { ...store.get('saved', {}), [savedKey(s.home, agentOf(s))]: keepable(s) }), handOff, kill, waits: (s) => awake.list(s), shares: (s) => shares() && placeOf(s.cwd)?.kind !== 'ssh',
@@ -424,7 +442,7 @@ const helping = assistant({
 });
 // ---- WhatsApp ----
 
-const telephone = phoneLine({ node: $('call-bar'), invoke, listen, guard, bell, face: (chat, name) => talks.face(chat, name) });
+const telephone = phoneLine({ node: $('call-bar'), devices, invoke, listen, guard, bell, face: (chat, name) => talks.face(chat, name) });
 const talks = whatsapp({
   call: (chat) => telephone.call(chat),
   hearing: () => ({ lang: language(), local: hearsHere() }), channel: (run) => { const c = new window.__TAURI__.core.Channel(); c.onmessage = run; return c; },
@@ -459,13 +477,15 @@ const finding = finder({
 });
 $('find').onclick = () => { if (onPage()) closePage(); finding.open(); };
 const jotter = simplenote({ invoke, guard, zoom: () => zoom, openUrl: (url) => guard(() => invoke('open_url', { url })), shown: (node) => { scroll.replaceChildren(node); scroll.scrollTop = 0; } });
+const maps = mindmaps({ invoke, guard, shown: (node) => { scroll.replaceChildren(node); scroll.scrollTop = 0; }, full: (on) => { if (!store.get('present-in-window', false)) appWindow.setFullscreen(on).catch(() => {}); }, ask: (text) => { closePage(); if (current) { box.insert(text); input.focus(); } } });
+const decks = slideshow({ invoke, guard, shown: (node) => { scroll.replaceChildren(node); scroll.scrollTop = 0; }, full: (on) => { if (!store.get('present-in-window', false)) appWindow.setFullscreen(on).catch(() => {}); }, ask: (text) => { closePage(); if (current) { box.insert(text); input.focus(); } }, pickFiles: () => invoke('pick_files') });
 const manager = taskManager({ invoke, guard, confirm: confirmAction, reveal: (path) => invoke('reveal', { path }), shown: (node) => { scroll.replaceChildren(node); scroll.scrollTop = 0; } });
 /** The bar at the right edge: WhatsApp once it is linked, with what waits there unread, the task manager and the call assistant. */
 const rail = { linked: false, on: false, unread: 0 };
 function drawRail() {
   const b = $('rail-whatsapp'), { linked, on, unread } = rail, text = `WhatsApp${unread ? `, ${unread} unread` : ''}${on ? '' : ', not connected'}`;
   b.hidden = !linked;
-  for (const [id, page] of [['open-machine', '.machine'], ['open-assist', '.assist-page'], ['open-note', '.simplenote']]) $(id).ariaPressed = String(Boolean(scroll.querySelector(`:scope > .page${page}`)));
+  for (const [id, page] of [['open-machine', '.machine'], ['open-assist', '.assist-page'], ['open-note', '.simplenote'], ['open-mindmap', '.mindmap:not(.slides)'], ['open-slides', '.slides']]) $(id).ariaPressed = String(Boolean(scroll.querySelector(`:scope > .page${page}`)));
   b.title = b.ariaLabel = text;
   b.classList.toggle('faint', !on);
   b.ariaPressed = String(Boolean(scroll.querySelector(':scope > .page.wa')));
@@ -479,6 +499,8 @@ function openAssist() { scroll.replaceChildren(helping.show()); scroll.scrollTop
 $('open-assist').onclick = () => (scroll.querySelector(':scope > .assist-page') ? closePage() : openAssist());
 $('open-machine').onclick = () => (manager.on() ? closePage() : manager.open());
 manager.hint($('open-machine'));
+$('open-mindmap').onclick = () => (maps.on() ? closePage() : guard(() => maps.open()));
+$('open-slides').onclick = () => (decks.on() ? closePage() : guard(() => decks.open()));
 $('open-note').onclick = () => (jotter.on() ? closePage() : jotter.open());
 sortable($('rail'), { get: () => store.get('rail-order', []), set: (order) => store.set('rail-order', order) });
 const callPage = callView({ language, languageName: () => LANGUAGES.find(([id]) => id === language())?.[1] ?? language(), guard, attach: (path) => { if (current) box.addPaths([path]); }, reveal: (path) => invoke('reveal', { path }), changed: () => { queueMicrotask(() => { $('calling').hidden = !callPage.on(); }); } });
@@ -1188,6 +1210,7 @@ let settingsPage = null, shownAgent = null;
 function openSettings(start = settingsPage?.section(), agent = null) {
   shownAgent = agent;
   settingsPage = settings({
+    devices,
     whatsappNotify: () => store.get('whatsapp-notify', 'direct'), setWhatsappNotify: (value) => store.set('whatsapp-notify', value),
     hidden: () => store.get('hide-from-sharing', false), setHidden: (on) => guard(async () => { if (!await hideFromSharing(on) && on) throw 'Windows could not hide the app on this computer. Share a single window instead of the whole screen.'; }),
     start: typeof start === 'string' ? start : undefined, connect: connectAgents,
@@ -1932,6 +1955,16 @@ const extraTools = appTools({
     if (s === current) scroll.scrollTop = scroll.scrollHeight;
   },
   draw(s, name, args) { talk.visual(s, name, args); if (s === current) scroll.scrollTop = scroll.scrollHeight; },
+  async slides(s, args) {
+    const { deck, text, image } = await decks.answer(args, async (file) => { const { path, exists } = await invoke('follow_target', { folders: [s.cwd, ...s.folders], file }); return { path: path.replace(/^\\\\\?\\/, ''), exists }; });
+    if (deck && !(s.decks ??= new Set()).has(deck.id)) { s.decks.add(deck.id); talk.offer(s, `Slides: ${deck.title}`, 'Open', () => guard(() => decks.open(deck.id))); if (s === current) scroll.scrollTop = scroll.scrollHeight; }
+    return { text, image };
+  },
+  async mindmap(s, args) {
+    const { map, text } = await maps.answer(args);
+    if (map) { talk.offer(s, `Mind map: ${map.title}`, 'Open', () => guard(() => maps.open(map.id))); if (s === current) scroll.scrollTop = scroll.scrollHeight; }
+    return text;
+  },
   terminal: (s, lines) => shells.read(s.cwd, lines),
   services: (s, action, name) => serve.tool(s, action, name),
 });
@@ -2560,6 +2593,7 @@ function receive(s, u, about) {
     return refresh();
   }
   const owner = ownerOf(u);
+  mapUsed(s, u);
   if (owner && u.sessionUpdate !== 'usage_update') {
     const a = s.agents.get(owner);
     if (a) { draw1(a.view, u); if (u.toolCallId && track(s.tasks, { ...a.view.tools.get(u.toolCallId)?.data, ...u }, !s.loading, Date.now(), owner)) refresh(); if (u.sessionUpdate === 'tool_call_update' && u.status === 'completed') { refresh(); if (s === current && !s.loading) { changes.soon(); dock.reload(); } } }
@@ -2728,7 +2762,9 @@ await listen('code-map', ({ payload }) => mapped(payload));
 
 await listen('terminal-exit', ({ payload: [id, code] }) => shells.ended(id, code));
 
-await listen('tauri://drag-drop', ({ payload }) => { if (current) box.addPaths(payload.paths); });
+await listen('tauri://drag-drop', ({ payload }) => { if (talks.dropping(false)) talks.drop(payload.paths); else if (current) box.addPaths(payload.paths); });
+await listen('tauri://drag-enter', () => talks.dropping(true));
+await listen('tauri://drag-leave', () => talks.dropping(false));
 
 // ---- Buttons ----
 
@@ -2810,7 +2846,7 @@ const written = (s) => [...s.log.children].map((n) => (n.matches('.message') ? `
 
 const more = (anchor) => menu(anchor, [
   { label: 'Settings', icon: 'gear', run: () => openSettings() }, { label: 'View', sub: () => Object.entries(VIEWS).map(([id, [label, detail]]) => ({ label, detail, checked: store.get('view', 'normal') === id, run: () => setView(id) })) }, '-',
-  { label: 'WhatsApp', icon: 'bubble', run: () => guard(() => talks.open()) }, { label: 'Task manager', icon: 'pulse', run: () => manager.open() }, { label: 'Call assistant', icon: 'headset', run: openAssist }, { label: 'Usage', icon: 'chart', run: () => openUsage() }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
+  { label: 'WhatsApp', icon: 'bubble', run: () => guard(() => talks.open()) }, { label: 'Mind map', icon: 'share', run: () => guard(() => maps.open()) }, { label: 'Slides', icon: 'monitor', run: () => guard(() => decks.open()) }, { label: 'Task manager', icon: 'pulse', run: () => manager.open() }, { label: 'Call assistant', icon: 'headset', run: openAssist }, { label: 'Usage', icon: 'chart', run: () => openUsage() }, { label: 'Services', detail: 'Docker containers and dev servers', run: () => { scroll.replaceChildren(serve.page()); scroll.scrollTop = 0; } }, { label: 'Plugins', run: () => openPage('plugins') }, { label: 'Rules', run: () => openPage('rules') }, { label: 'Permissions', run: () => openPage('permissions') }, { label: 'Hooks', run: () => openPage('hooks') }, { label: 'Keyboard shortcuts', note: 'Ctrl+/', run: () => openShortcuts() }, '-',
   { label: `Zoom in (${Math.round(zoom * 100)}%)`, run: () => setZoom(zoom + 0.1) }, { label: 'Zoom out', run: () => setZoom(zoom - 0.1) }]);
 
 $('new').onclick = () => startIn(folder());
@@ -2945,6 +2981,7 @@ await invoke('use_claude_account', { account: store.get('claude-account', null),
 if (store.get('hide-from-sharing', false)) invoke('hide_from_sharing', { on: true }).catch(() => {});
 if (folder()) { starting = chosen(); unsent.use(`new:${folder()}`); show(null, 'Starting a session…', { keepPage: true }); if (!onPage()) input.focus(); }
 codeMap = await invoke('code_map', { on: store.get('code-map', true) });
+await guard(devices.restore);
 await tellPreview();
 await invoke('team_for_agents', { on: teamwork() });
 await invoke('sessions_for_agents', { on: crossed() });

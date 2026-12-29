@@ -15,5 +15,5 @@ export function logo(id) {
   for (const d of shapes) { const path = document.createElementNS(NS, 'path'); path.setAttribute('fill-rule', rule); path.setAttribute('d', d); svg.append(path); }
   return svg;
 }
-/** The logos of the agents of a session, instead of their names. */
-export const signs = (list, title = list.map((a) => a.name).join(' and ')) => el('span', { className: 'who', role: 'img', title, ariaLabel: title }, ...list.map((a) => logo(a.id)));
+/** The logos of the agents of a session, instead of their names. With several, the one that has the session `now` stands out. */
+export const signs = (list, title = list.map((a) => a.name).join(' and '), now = null) => el('span', { className: `who${now && list.length > 1 ? ' several' : ''}`, role: 'img', title, ariaLabel: title }, ...list.map((a) => { const x = logo(a.id); if (a === now) x.classList.add('now'); return x; }));

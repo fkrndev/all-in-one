@@ -8,7 +8,7 @@ import { LOOKS } from './themes.js';
 
 export const DEFAULTS = { sound: true, toast: true, repeat: true, same: false, urgent: SOUNDS.urgent[0].id, done: SOUNDS.done[0].id, volume: 0.8 };
 
-export function settings({ get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, waitsOut, setWaitsOut, recovers, setRecovers, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions, connect, start, hidden, setHidden, whatsappNotify, setWhatsappNotify }) {
+export function settings({ devices, get, set, preview, version, updates, theme, setTheme, look: colors, setLook, backdrop, zoom, setZoom, language, setLanguage, hearing, own, codeMap, setCodeMap, watchCodeMap, shares, setShares, agentPreview, setAgentPreview, verifies, setVerifies, pause, resumes, setResumes, continues, setContinues, waitsOut, setWaitsOut, recovers, setRecovers, moves, setMoves, operates, setOperates, archives, setArchives, crossed, setCrossed, teamwork, setTeamwork, outside, setOutside, watchOutside, suggestions, setSuggestions, connect, start, hidden, setHidden, whatsappNotify, setWhatsappNotify }) {
   const item = (title, detail, control) => el('div', { className: 'item' }, el('div', {}, el('strong', { textContent: title }), el('p', { textContent: detail })), control);
   const toggle = (label, now, change) => {
     const b = el('button', { className: 'switch', role: 'switch', ariaLabel: label, ariaChecked: String(now()) });
@@ -148,7 +148,10 @@ export function settings({ get, set, preview, version, updates, theme, setTheme,
         option('Keep ringing when it is urgent', `Permission, questions and errors ring until you open All in One Code, for up to 5 minutes.`, 'repeat'),
         option('Windows notifications', 'Shown when All in One Code is not in front. Click one to open its session. They close by themselves, and are gone once you are back.', 'toast'),
         item('WhatsApp messages', 'Which new messages you are told about here. Muted chats are always quiet, and your phone rings as before.', messages)]],
-      ['voice', 'Voice', 'mic', [item('Dictation language', 'Speak with the microphone button or Ctrl+M.', spoken), hears]]]],
+      ['voice', 'Voice', 'mic', [item('Dictation language', 'Speak with the microphone button or Ctrl+M.', spoken), hears,
+        item('Dictation source', 'Use a microphone or transcribe computer audio.', devices.control('source')),
+        item('WhatsApp microphone', 'Your voice on WhatsApp calls.', devices.control('input')),
+        item('WhatsApp speaker', 'Where you hear the other person.', devices.control('output'))]]]],
     ['Agents', [
       ['providers', 'Providers', 'agent', [link.node]],
       ['alone', 'Going on alone', 'reload', [

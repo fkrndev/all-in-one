@@ -319,7 +319,7 @@ impl Cutter {
 
 /// Starts listening. `output` gets the same news as from the other recognizer, and always ends with `{ended}`.
 #[tauri::command]
-pub async fn start_local_dictation(app: AppHandle, dictation: State<'_, Dictation>, speech: State<'_, Speech>, lang: String, output: Channel<Value>) -> Result<(), String> {
+pub async fn start_local_dictation(app: AppHandle, dictation: State<'_, Dictation>, speech: State<'_, Speech>, lang: String, source: Option<String>, output: Channel<Value>) -> Result<(), String> {
     if lang.is_empty() || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(format!("Unknown language: {lang}"));
     }
@@ -330,7 +330,7 @@ pub async fn start_local_dictation(app: AppHandle, dictation: State<'_, Dictatio
     let (stop, stopped) = watch::channel(false);
     let speech = speech.inner().clone();
     let task = tokio::spawn(async move {
-        if let Err(error) = hear(&app, &speech, &lang, stopped, &output).await {
+        if let Err(error) = hear(&app, &speech, &lang, source.unwrap_or_default(), stopped, &output).await {
             let _ = output.send(json!({ "error": error }));
         }
         let _ = output.send(json!({ "ended": true }));
@@ -339,10 +339,10 @@ pub async fn start_local_dictation(app: AppHandle, dictation: State<'_, Dictatio
     Ok(())
 }
 
-async fn hear(app: &AppHandle, speech: &Speech, lang: &str, mut stopped: watch::Receiver<bool>, output: &Channel<Value>) -> Result<(), String> {
+async fn hear(app: &AppHandle, speech: &Speech, lang: &str, source: String, mut stopped: watch::Receiver<bool>, output: &Channel<Value>) -> Result<(), String> {
     let (sound, mut heard) = mpsc::unbounded_channel::<Vec<u8>>();
     let (trouble, mut troubles) = mpsc::unbounded_channel::<&'static str>();
-    loopback::microphone(sound, trouble);
+    loopback::record(sound, trouble, source);
     let (pieces, mut waiting) = mpsc::unbounded_channel::<Vec<i16>>();
     let (texts, mut said) = mpsc::unbounded_channel::<(usize, Result<String, String>)>();
     let work = {

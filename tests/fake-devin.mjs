@@ -121,7 +121,7 @@ async function turn(id, whole) {
     const toolCallId = randomUUID();
     update(id, { sessionUpdate: 'tool_call', toolCallId, title: `Calling ${name} from code-map`, kind: 'other', rawInput: {} });
     const outcome = await new Promise((r) => { const key = randomUUID(); pending.set(key, r); send({ id: key, method: 'session/request_permission', params: { sessionId: id, toolCall: { toolCallId }, options: [{ optionId: 'allow_once', name: 'Allow', kind: 'allow_once' }, { optionId: 'reject_once', name: 'Reject', kind: 'reject_once' }] } }); });
-    update(id, { sessionUpdate: 'tool_call_update', toolCallId, title: `Called ${name} from code-map`, status: outcome.optionId === 'allow_once' ? 'completed' : 'failed' });
+    update(id, { sessionUpdate: 'tool_call_update', toolCallId, title: `Called ${name} from code-map`, status: outcome.optionId === 'allow_once' ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: '{"file":"many/big.ts"}' } }] });
   }
   if (text.includes('AUTH')) send({ method: '_cognition.ai/mcp/authorizationRequired', params: { serverName: 'example_server', authorizationUrl: 'https://example.com' } });
   // Reads a picture file, and looks at one that comes with the result.

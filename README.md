@@ -18,7 +18,8 @@ A Windows workspace for coding and everyday tasks with **Devin, Claude Code, Cod
 - Start a chat without a project. Analyze files, save images, and view charts, diagrams, and formulas.
 - Connect Gmail, Drive, Sheets, or databases. Optionally let agents operate desktop apps.
 - Dictate messages or use Call Assistant for live transcripts and suggested replies based on your CV.
-- Chat on WhatsApp, preview media, transcribe voice notes, make voice calls, and automate replies.
+- Design slides and mind maps with an agent, change them by hand, present them full screen, and export to PowerPoint or PDF.
+- Chat on WhatsApp, view and post status updates, preview media, transcribe voice notes, make voice calls, and automate replies.
 - Open Simplenote, rearrange sidebar apps, and compare CPU and memory use across agents and desktop apps.
 
 ## Sessions and automation

@@ -163,6 +163,13 @@ pub fn code_map(app: AppHandle, map: State<'_, CodeMap>, on: Option<bool>) -> Va
     report(&app)
 }
 
+/// Sizes of files the map named, 0 for those that are not there. Their paths begin at the project's root, which can be above `cwd`.
+#[tauri::command]
+pub async fn file_sizes(cwd: PathBuf, files: Vec<String>) -> Vec<u64> {
+    let size = |file: &String| cwd.ancestors().take(6).filter_map(|root| std::fs::metadata(root.join(file)).ok()).find(|about| about.is_file()).map_or(0, |about| about.len());
+    files.iter().take(20).map(size).collect()
+}
+
 async fn install(app: &AppHandle) -> Result<(), String> {
     if !cfg!(all(windows, target_arch = "x86_64")) {
         return Err("The code map is only available on 64-bit Windows for now.".into());

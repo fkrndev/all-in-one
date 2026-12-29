@@ -16,6 +16,26 @@ const BEHIND: usize = PIECE * 4;
 /// How long after its last sound a microphone counts as gone.
 const LOST: Duration = Duration::from_millis(1500);
 
+// Changing either endpoint leaves the remote call, mute state and the other stream alone.
+use std::sync::LazyLock;
+use tokio::sync::watch;
+
+static INPUT: LazyLock<watch::Sender<String>> = LazyLock::new(|| watch::channel(String::new()).0);
+static OUTPUT: LazyLock<watch::Sender<String>> = LazyLock::new(|| watch::channel(String::new()).0);
+
+#[tauri::command]
+pub fn phone_devices(input: String, output: String) -> Result<(), String> {
+    if input.starts_with("output:") { return Err("Select a microphone for WhatsApp.".into()); }
+    for (route, id) in [(&*INPUT, input), (&*OUTPUT, output)] {
+        route.send_if_modified(|old| {
+            if *old == id { return false; }
+            *old = id;
+            true
+        });
+    }
+    Ok(())
+}
+
 pub struct Phone {
     pub muted: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -66,7 +86,8 @@ fn piece(waiting: &mut VecDeque<i16>, muted: bool) -> Sound {
 
 fn speak(out: &async_channel::Sender<Sound>, muted: &AtomicBool, stop: &AtomicBool, tell: &impl Fn(Value)) {
     let mut waiting = VecDeque::new();
-    let (mut heard, mut troubles) = open_microphone();
+    let mut input = INPUT.subscribe();
+    let (mut heard, mut troubles) = open_microphone(input.borrow_and_update().clone());
     let (mut last, mut tried) = (None::<Instant>, Instant::now());
     let (mut there, mut told) = (None, Instant::now());
     let mut due = Instant::now();
@@ -76,10 +97,14 @@ fn speak(out: &async_channel::Sender<Sound>, muted: &AtomicBool, stop: &AtomicBo
             last = Some(Instant::now());
         }
         let broken = troubles.try_recv().is_ok();
-        let alive = last.is_some_and(|at| at.elapsed() < LOST);
-        // Nothing for a while, or an error: it was pulled out, or another one took its place.
-        if (broken || !alive) && tried.elapsed() > Duration::from_secs(2) {
-            (heard, troubles) = open_microphone();
+        let mut alive = last.is_some_and(|at| at.elapsed() < LOST);
+        let changed = input.has_changed().unwrap_or(false);
+        if changed || ((broken || !alive) && tried.elapsed() > Duration::from_secs(2)) {
+            waiting.clear();
+            last = None;
+            alive = false;
+            if changed { there = None; }
+            (heard, troubles) = open_microphone(input.borrow_and_update().clone());
             tried = Instant::now();
         }
         if there != Some(alive) && (alive || tried.elapsed() > LOST || there.is_some()) {
@@ -102,10 +127,10 @@ fn speak(out: &async_channel::Sender<Sound>, muted: &AtomicBool, stop: &AtomicBo
     }
 }
 
-fn open_microphone() -> (mpsc::UnboundedReceiver<Vec<u8>>, mpsc::UnboundedReceiver<&'static str>) {
+fn open_microphone(input: String) -> (mpsc::UnboundedReceiver<Vec<u8>>, mpsc::UnboundedReceiver<&'static str>) {
     let (sound, heard) = mpsc::unbounded_channel();
     let (trouble, troubles) = mpsc::unbounded_channel();
-    loopback::microphone(sound, trouble);
+    loopback::record(sound, trouble, input);
     (heard, troubles)
 }
 
@@ -153,9 +178,11 @@ impl Stretch {
 fn listen(from: &async_channel::Receiver<Sound>, stop: &AtomicBool, tell: &impl Fn(Value)) {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let mut there = None;
+    let mut route = OUTPUT.subscribe();
     while !stop.load(Ordering::Relaxed) && !from.is_closed() {
         let broken = Arc::new(AtomicBool::new(false));
-        let device = cpal::default_host().default_output_device();
+        let id = route.borrow_and_update().clone();
+        let device = loopback::device(&id, true);
         let name = |d: &cpal::Device| d.id().ok();
         let shared = Arc::new(Mutex::new(Stretch::new(48_000)));
         let stream = device.as_ref().and_then(|device| {
@@ -183,7 +210,7 @@ fn listen(from: &async_channel::Receiver<Sound>, stop: &AtomicBool, tell: &impl 
             tell(json!({ "news": "line-sound", "speaker": stream.is_some() }));
         }
         let mut looked = Instant::now();
-        while !stop.load(Ordering::Relaxed) && !from.is_closed() && !broken.load(Ordering::Relaxed) {
+        while !stop.load(Ordering::Relaxed) && !from.is_closed() && !broken.load(Ordering::Relaxed) && !route.has_changed().unwrap_or(false) {
             while let Ok(sound) = from.try_recv() {
                 shared.lock().unwrap().add(&sound);
             }
@@ -191,7 +218,7 @@ fn listen(from: &async_channel::Receiver<Sound>, stop: &AtomicBool, tell: &impl 
             // The user plugged in a headset: the call moves there.
             if looked.elapsed() > Duration::from_secs(2) {
                 looked = Instant::now();
-                if stream.is_none() || cpal::default_host().default_output_device().as_ref().and_then(name) != device.as_ref().and_then(name) {
+                if stream.is_none() || (id.is_empty() && cpal::default_host().default_output_device().as_ref().and_then(name) != device.as_ref().and_then(name)) {
                     break;
                 }
             }
@@ -207,6 +234,22 @@ fn listen(_: &async_channel::Receiver<Sound>, _: &AtomicBool, _: &impl Fn(Value)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_one_endpoint_leaves_the_other_alone() {
+        let mut mic = INPUT.subscribe();
+        let mut speaker = OUTPUT.subscribe();
+        phone_devices("test-mic".into(), String::new()).unwrap();
+        assert_eq!(&*mic.borrow_and_update(), "test-mic");
+        assert!(!speaker.has_changed().unwrap());
+        phone_devices("test-mic".into(), "test-headphones".into()).unwrap();
+        assert!(!mic.has_changed().unwrap());
+        assert_eq!(&*speaker.borrow_and_update(), "test-headphones");
+        assert!(phone_devices("output:test-headphones".into(), String::new()).is_err());
+        assert!(!mic.has_changed().unwrap() && !speaker.has_changed().unwrap());
+        phone_devices(String::new(), String::new()).unwrap();
+        assert!(mic.has_changed().unwrap() && speaker.has_changed().unwrap());
+    }
 
     #[test]
     fn a_call_always_gets_whole_pieces() {

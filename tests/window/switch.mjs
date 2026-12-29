@@ -37,7 +37,7 @@ await h.run(async () => {
   const back = await js(last); ok('Devin is only told what happened while it was away', /You already know the earlier part/.test(back) && /Conversation\s+User: SHOWNOTE hello/.test(back));
   const undoable = `[...document.querySelectorAll('.step-actions')].filter((x) => !x.hidden).length`; ok('before the switch nothing can be reverted', await js(`${undoable} === 0`));
   await send('again'); await until('afterwards it can', `${idle} && ${undoable} === 1`);
-  const badge = `(${h.mine}).querySelector('.who')`; ok('one row in the sidebar', await js(`(${h.mine}).querySelectorAll('li').length === 1 && ${badge}.title === 'Shared by Devin and Claude'`));
+  const badge = `(${h.mine}).querySelector('.who')`; ok('one row in the sidebar', await js(`(${h.mine}).querySelectorAll('li').length === 1 && ${badge}.title.startsWith('Shared by Devin and Claude. ')`)); ok('the agent that has the session stands out', await js(`(() => { const now = ${badge}.querySelectorAll('.logo.now'); return now.length === 1 && ${badge}.title.toLowerCase().includes(now[0].classList[1] + ' is ') && now[0].classList.contains(${id('agent-name')}.textContent.toLowerCase()); })()`)); await h.shot('who-now');
   await js(`document.querySelector('#agent-filter [aria-label="Claude"]').click()`); await until('shows under the Claude filter too', `(${h.mine})?.querySelectorAll('li').length === 1`); await js(`document.querySelector('#agent-filter [aria-label="All"]').click()`);
 
   const before = await js(users);

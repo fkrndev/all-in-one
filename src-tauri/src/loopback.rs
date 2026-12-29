@@ -92,8 +92,43 @@ pub fn capture(out: UnboundedSender<Vec<u8>>) {
 #[cfg(not(windows))]
 pub fn capture(_: UnboundedSender<Vec<u8>>) {}
 
+/// Stable Windows endpoint IDs distinguish devices even when their labels match.
+/// A missing explicit choice must never switch to a different microphone.
+#[cfg(windows)]
+pub fn device(id: &str, output: bool) -> Option<cpal::Device> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    if id.is_empty() {
+        return if output { host.default_output_device() } else { host.default_input_device() };
+    }
+    let selected = |d: &cpal::Device| d.id().is_ok_and(|key| key.to_string() == id);
+    if output { host.output_devices().ok()?.find(selected) } else { host.input_devices().ok()?.find(selected) }
+}
+
+#[tauri::command]
+pub async fn audio_devices() -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(|| {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        use serde_json::json;
+        let host = cpal::default_host();
+        let describe = |d: cpal::Device| Some(json!({ "id": d.id().ok()?.to_string(), "name": d.description().ok()?.name() }));
+        let inputs = host.input_devices().map_err(|e| e.to_string())?.filter_map(describe).collect::<Vec<_>>();
+        let outputs = host.output_devices().map_err(|e| e.to_string())?.filter_map(describe).collect::<Vec<_>>();
+        Ok(json!({ "inputs": inputs, "outputs": outputs }))
+    }).await.map_err(|e| e.to_string())?;
+    #[cfg(not(windows))]
+    Ok(serde_json::json!({ "inputs": [], "outputs": [] }))
+}
+
 /// The microphone, until the receiver is closed. `trouble` gets the reason when it cannot be used.
 pub fn microphone(out: UnboundedSender<Vec<u8>>, trouble: UnboundedSender<&'static str>) {
+    record(out, trouble, String::new());
+}
+
+/// A plain ID selects an input. Dictation may explicitly request the playback
+/// of one output device. The default input and default output have empty IDs.
+pub fn record(out: UnboundedSender<Vec<u8>>, trouble: UnboundedSender<&'static str>, source: String) {
     // For tests: a recording at the pace of speech, 16-bit mono at 16 kHz.
     if let Some(path) = std::env::var_os("AIO_SPOKEN") {
         std::thread::spawn(move || {
@@ -110,13 +145,14 @@ pub fn microphone(out: UnboundedSender<Vec<u8>>, trouble: UnboundedSender<&'stat
     }
     #[cfg(windows)]
     std::thread::spawn(move || {
-        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        let Some(device) = cpal::default_host().default_input_device() else {
+        use cpal::traits::{DeviceTrait, StreamTrait};
+        let playback = source.strip_prefix("output:");
+        let Some(device) = device(playback.unwrap_or(&source), playback.is_some()) else {
             let _ = trouble.send("audio-capture");
             return;
         };
         let open = || {
-            let config = device.default_input_config().ok()?;
+            let config = if playback.is_some() { device.default_output_config() } else { device.default_input_config() }.ok()?;
             let mut squeeze = Squeeze::new(config.channels(), config.sample_rate());
             let (out, lost) = (out.clone(), trouble.clone());
             // Pulled out while it was listening.
@@ -140,6 +176,8 @@ pub fn microphone(out: UnboundedSender<Vec<u8>>, trouble: UnboundedSender<&'stat
             let _ = trouble.send("not-allowed");
             return;
         };
+        // A silent playback device may send no callbacks until a sound starts.
+        if playback.is_some() { let _ = out.send(vec![0; 320]); }
         while !out.is_closed() {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }

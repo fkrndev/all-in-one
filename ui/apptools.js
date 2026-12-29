@@ -1,9 +1,9 @@
 // The tools of the server `app`: files shown in the conversation, the terminal, and services.
 import { chartOf, drawingOf } from './chart.js';
-export const TOOLS = ['set_steps', 'recall_session', 'show_file', 'show_chart', 'show_drawing', 'read_terminal', 'services'];
+export const TOOLS = ['set_steps', 'recall_session', 'show_file', 'show_chart', 'show_drawing', 'mindmap', 'slides', 'read_terminal', 'services'];
 
 /** `locate(s, file)` gives `{ path, exists }`; `show(s, path, caption)` draws it; `terminal(s, lines)` the text or null; `services(s)` the list, see services.js. */
-export function appTools({ find, recall, locate, show, draw = () => {}, terminal, services }) {
+export function appTools({ find, recall, locate, show, draw = () => {}, terminal, services, mindmap, slides }) {
   const say = (text, isError = false) => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) });
   return {
     async answer({ tool, args, caller }) {
@@ -19,6 +19,8 @@ export function appTools({ find, recall, locate, show, draw = () => {}, terminal
           draw(s, tool, args);
           return say('The user sees it in the conversation.');
         }
+        if (tool === 'mindmap') return say(await mindmap(s, args ?? {}));
+        if (tool === 'slides') { const { text, image } = await slides(s, args ?? {}); return image ? { content: [{ type: 'image', mimeType: 'image/jpeg', data: image }, { type: 'text', text }] } : say(text); }
         if (tool === 'show_file') {
           const { path, exists } = await locate(s, String(args?.path ?? ''));
           if (!exists) return say('This file does not exist.', true);

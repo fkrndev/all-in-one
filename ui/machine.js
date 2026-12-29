@@ -37,11 +37,12 @@ export function usage(list) {
 const percent = (n) => n >= 0.05 ? n.toFixed(1) + '%' : '0%';
 
 /** Processes with the same program together, sorted by `by`; `only` keeps those of this app, `wanted` those with that text. */
-export function groups(list, { by = 'memory', down = true, only = false, wanted = '' } = {}) {
+export function groups(list, { by = 'memory', down = true, only = false, wanted = '', titles = new Map() } = {}) {
   const all = new Map(), text = wanted.trim().toLowerCase();
   for (const p of list) {
     const agent = only && agents[p.agent];
-    const name = agent ? agent + ' \u00b7 ' + plain(p.name) : plain(p.name);
+    // What the program calls itself, as in the Task Manager of Windows; until that is known, its file.
+    const own = titles.get(p.name.toLowerCase()) || plain(p.name), name = agent && own !== agent ? agent + ' \u00b7 ' + own : own;
     if ((only && !p.own) || (text && !p.name.toLowerCase().includes(text) && !name.toLowerCase().includes(text) && String(p.id) !== text)) continue;
     const key = (only ? (p.agent || 'app') + ':' : '') + p.name.toLowerCase(), g = all.get(key) ?? { key, name, list: [], cpu: 0, memory: 0, disk: 0, gpu: 0 };
     g.list.push(p);
@@ -79,7 +80,7 @@ export function taskManager({ invoke, guard, confirm, reveal, shown }) {
   function frame() {
     const list = tab === 'processes';
     node.replaceChildren(el('div', { className: 'machine-head' }, el('h2', { textContent: 'Task manager' }), pick('View', [['processes', 'Processes'], ['performance', 'Performance']], () => tab, (v) => { tab = v; tick(); }),
-      ...(list ? [pick('Which processes', [[false, 'All'], [true, 'This app']], () => only, (v) => { only = v; }), find, end] : [])), note, ...(list ? [...(only ? [comparison] : []), el('div', { className: 'machine-list' }, table)] : [el('div', { className: 'machine-look' }, parts, detail)]));
+      ...(list ? [pick('Which processes', [[false, 'All'], [true, 'This app and what it started']], () => only, (v) => { only = v; }), find, end] : [])), note, ...(list ? [...(only ? [comparison] : []), el('div', { className: 'machine-list' }, table)] : [el('div', { className: 'machine-look' }, parts, detail)]));
     draw();
   }
 
@@ -131,15 +132,16 @@ export function taskManager({ invoke, guard, confirm, reveal, shown }) {
     if (!child) { const unfold = () => { if (!open.delete(key)) open.add(key); }; name.onclick = (e) => { if (tr.dataset.many) { unfold(); if (e.target.closest('.icon')) e.stopPropagation(); drawRows(); } }; }
     return tr;
   }
-  /** What Windows knows about a program, asked once for each: `{ path, icon }`. */
-  const looks = new Map();
+  let again = null;
+  /** What Windows knows about a program, asked once for each: `{ path, icon, title }`. */
+  const looks = new Map(), titles = new Map();
   function look1(p) {
     const key = p.name.toLowerCase();
-    if (!looks.has(key)) looks.set(key, invoke('program_look', { id: p.id, started: p.started }).catch(() => null));
+    if (!looks.has(key)) looks.set(key, invoke('program_look', { id: p.id, started: p.started }).catch(() => null).then((x) => { if (x?.title) { titles.set(key, x.title); again ??= setTimeout(() => { again = null; drawRows(); }, 60); } return x; }));
     return looks.get(key);
   }
   function badge(p) {
-    const box = el('i', { className: 'machine-icon' });
+    const box = el('i', { className: 'machine-icon' }, icon('monitor'));
     look1(p).then((x) => { if (x?.icon) box.replaceChildren(el('img', { src: `data:image/png;base64,${x.icon}`, alt: '' })); });
     return box;
   }
@@ -160,14 +162,14 @@ export function taskManager({ invoke, guard, confirm, reveal, shown }) {
 
   function drawRows() {
     if (!now?.processes) return;
-    const list = groups(now.processes, { by, down, only, wanted: find.value }), wanted = [];
+    const list = groups(now.processes, { by, down, only, wanted: find.value, titles }), wanted = [];
     targets.clear();
     for (const g of list) {
       targets.set(g.key, g.list);
       const tr = row(g.key, () => line(g.key, false)), many = g.list.length > 1, unfolded = many && open.has(g.key), name = tr.querySelector('.machine-name'), label = `${g.name}${many ? ` (${g.list.length})` : ''}`;
       if (name.dataset.label !== label || name.ariaExpanded !== (many ? String(unfolded) : null)) {
         name.replaceChildren(...(many ? [icon(unfolded ? 'down' : 'right')] : []), name.querySelector('.machine-icon') ?? badge(g.list[0]), el('span', { textContent: label }));
-        name.dataset.label = label;
+        name.dataset.label = label; name.title = g.list[0].name;
         name.ariaExpanded = many ? String(unfolded) : null;
       }
       tr.dataset.many = many ? 'yes' : '';

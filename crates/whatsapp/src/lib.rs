@@ -1,13 +1,14 @@
 //! WhatsApp as a linked device, through the unofficial `whatsapp-rust`. It keeps the history on this computer and does what the app asks.
 //! Codes, keys and the content of messages are never printed.
 
+mod bots;
 pub mod book;
 mod calls;
 mod deeds;
 mod talk;
 
 pub use calls::{Ends, PIECE, Sound};
-pub use deeds::DEEDS;
+pub use deeds::{DEEDS, safe};
 
 use book::{Book, Outcome};
 use serde_json::{Value, json};
@@ -97,6 +98,12 @@ impl WhatsApp {
 
     pub fn book(&self) -> &Book {
         &self.shared.book
+    }
+
+    /// WhatsApp does not tell what the user calls their Muse, so they can write it here.
+    pub fn rename_bot(&self, chat: &str, name: &str) -> Outcome<()> {
+        if !bots::is_bot(chat) { return Err("Only bots are renamed here.".into()); }
+        self.shared.book.call(chat, name, book::Sure::Saved)
     }
 
     /// Whether this computer was linked before.
@@ -190,7 +197,7 @@ impl WhatsApp {
                 return Err("The sign-in could not be deleted from this computer. Close the app and try again.".into());
             }
         }
-        let _ = std::fs::remove_dir_all(self.shared.folder.join("files"));
+        for kept in ["files", "outgoing"] { let _ = std::fs::remove_dir_all(self.shared.folder.join(kept)); }
         self.shared.book.clear()
     }
 
@@ -248,24 +255,29 @@ impl WhatsApp {
         Ok(deeds::glance(&talk::decode(&self.book().message(chat, id)?.raw)?))
     }
 
-    /// Only a thumbnail from the linked account. The URL stays out of the webview.
-    pub async fn portrait(&self, who: &str) -> Outcome<Option<Vec<u8>>> {
+    /// The profile photo, small unless `full`. The URL stays out of the webview.
+    pub async fn portrait(&self, who: &str, full: bool) -> Outcome<Option<Vec<u8>>> {
         if self.pretend.is_some() {
             let key: String = who.chars().filter(char::is_ascii_alphanumeric).collect();
             return Ok(std::fs::read(self.shared.folder.join(format!("face-{key}.jpg"))).ok());
         }
         let client = self.client().await?;
-        let found = self.act("picture", &json!({ "who": who, "preview": true })).await?;
+        let found = self.act("picture", &json!({ "who": who, "preview": !full })).await?;
         let Some(url) = found["url"].as_str().and_then(portrait_url) else { return Ok(None) };
         let request = whatsapp_rust::http::HttpRequest::get(url);
         let reply = tokio::time::timeout(Duration::from_secs(10), client.http_client().execute(request)).await
             .map_err(|_| "Photo timed out")?.map_err(|_| "Photo unavailable")?;
         if reply.status_code == 429 { return Err("429".into()) }
-        Ok((reply.status_code == 200 && (1..=512 * 1024).contains(&reply.body.len())).then_some(reply.body))
+        Ok((reply.status_code == 200 && (1..=if full { 8 << 20 } else { 512 * 1024 }).contains(&reply.body.len())).then_some(reply.body))
     }
 
     /// Does one thing on WhatsApp; [`DEEDS`] lists them.
     pub async fn act(&self, name: &str, args: &Value) -> Outcome<Value> {
+        // The others are told once; here it counts as seen even without a connection.
+        if name == "status_seen" {
+            let new = self.book().see(args["id"].as_str().unwrap_or_default())?;
+            if !new { return Ok(json!({ "done": true })) }
+        }
         if let Some(file) = &self.pretend {
             return self.pretend(file, name, args);
         }

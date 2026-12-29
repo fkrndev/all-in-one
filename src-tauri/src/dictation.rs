@@ -40,8 +40,12 @@ pub struct Call(pub Dictation);
 #[derive(Default)]
 pub struct Notes(pub Dictation, Mutex<()>);
 
-/// Computer sound for its page, taken once by the first request.
-type Sound = std::sync::Arc<std::sync::Mutex<Option<mpsc::UnboundedReceiver<Vec<u8>>>>>;
+/// Open a selected device only after the dictation page requests the track.
+enum Audio {
+    Stream(mpsc::UnboundedReceiver<Vec<u8>>),
+    Device(String),
+}
+type Sound = std::sync::Arc<std::sync::Mutex<Option<Audio>>>;
 
 impl Dictation {
     async fn finish(&self) {
@@ -76,8 +80,10 @@ fn chrome() -> Option<PathBuf> {
 
 /// Starts listening. `output` receives `{listening}`, `{text, interim}`, `{error}`, and always ends with `{ended}`.
 #[tauri::command]
-pub async fn start_dictation(app: AppHandle, dictation: State<'_, Dictation>, lang: String, output: Channel<Value>) -> Result<(), String> {
-    start(&app, &dictation, "dictation", PAGE, &lang, None, move |message| output.send(message).is_ok()).await
+pub async fn start_dictation(app: AppHandle, dictation: State<'_, Dictation>, lang: String, source: Option<String>, output: Channel<Value>) -> Result<(), String> {
+    let audio = source.filter(|id| !id.is_empty()).map(Audio::Device);
+    let page = PAGE.replace("{{selected}}", &audio.is_some().to_string());
+    start(&app, &dictation, "dictation", &page, &lang, audio, move |message| output.send(message).is_ok()).await
 }
 
 /// Writes down what is said in a call. `output` receives `{who, line}`, `{who, interim}`, and the same news as dictation.
@@ -85,7 +91,7 @@ pub async fn start_dictation(app: AppHandle, dictation: State<'_, Dictation>, la
 pub async fn start_call(app: AppHandle, call: State<'_, Call>, lang: String, microphone: bool, output: Channel<Value>) -> Result<(), String> {
     let (tx, rx) = mpsc::unbounded_channel();
     let page = CALL_PAGE.replace("{{microphone}}", &microphone.to_string());
-    start(&app, &call.0, "call", &page, &lang, Some(rx), move |message| output.send(message).is_ok()).await?;
+    start(&app, &call.0, "call", &page, &lang, Some(Audio::Stream(rx)), move |message| output.send(message).is_ok()).await?;
     crate::loopback::capture(tx);
     Ok(())
 }
@@ -111,7 +117,7 @@ pub async fn write_down(app: AppHandle, notes: State<'_, Notes>, speech: State<'
     bytes.chunks(64 * 1024).for_each(|part| drop(tx.send(part.to_vec())));
     drop(tx);
     let (tell, mut news) = mpsc::unbounded_channel();
-    start(&app, &notes.0, "voice-notes", NOTE_PAGE, &lang, Some(rx), move |message| tell.send(message).is_ok()).await?;
+    start(&app, &notes.0, "voice-notes", NOTE_PAGE, &lang, Some(Audio::Stream(rx)), move |message| tell.send(message).is_ok()).await?;
     let mut lines = Vec::new();
     let read = async {
         while let Some(message) = news.recv().await {
@@ -159,7 +165,7 @@ pub fn delete_transcript(app: AppHandle, name: String) -> Result<(), String> {
     std::fs::remove_file(path).map_err(|e| e.to_string())
 }
 
-async fn start(app: &AppHandle, dictation: &Dictation, folder: &str, page: &str, lang: &str, sound: Option<mpsc::UnboundedReceiver<Vec<u8>>>, mut output: impl FnMut(Value) -> bool + Send + 'static) -> Result<(), String> {
+async fn start(app: &AppHandle, dictation: &Dictation, folder: &str, page: &str, lang: &str, sound: Option<Audio>, mut output: impl FnMut(Value) -> bool + Send + 'static) -> Result<(), String> {
     if lang.is_empty() || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(format!("Unknown language: {lang}"));
     }
@@ -171,7 +177,7 @@ async fn start(app: &AppHandle, dictation: &Dictation, folder: &str, page: &str,
     let key = uuid::Uuid::new_v4().simple().to_string();
     let child = launch(&program, &profile, &format!("http://127.0.0.1:{port}/{key}/"))?;
     let (stop, stopped) = watch::channel(false);
-    let page = page.replace("{{lang}}", lang);
+    let page = page.replace("{{lang}}", lang).replace("/* PCM stream */", include_str!("stream.js"));
     let sound = Sound::new(std::sync::Mutex::new(sound));
     let task = tokio::spawn(async move {
         // Held until the end: when this task is over, Chrome and its microphone stop too.
@@ -247,20 +253,35 @@ async fn listen(listener: TcpListener, key: String, page: String, sound: Sound, 
 async fn serve(mut stream: TcpStream, key: String, page: String, sound: Sound, mut stopped: watch::Receiver<bool>, said: mpsc::UnboundedSender<Value>) {
     let Some((request, body)) = read(&mut stream).await else { return };
     if request.starts_with(&format!("GET /{key}/sound ")) {
-        let Some(mut sound) = sound.lock().unwrap().take() else { return };
+        let Some(audio) = sound.lock().unwrap().take() else { return };
+        let (trouble, mut troubles) = mpsc::unbounded_channel();
+        let mut sound = match audio {
+            Audio::Stream(rx) => rx,
+            Audio::Device(source) => {
+                let (tx, rx) = mpsc::unbounded_channel();
+                crate::loopback::record(tx, trouble, source);
+                rx
+            }
+        };
         let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
         if stream.write_all(head.as_bytes()).await.is_err() {
             return;
         }
         loop {
             tokio::select! {
+                biased;
+                () = async { let _ = stopped.wait_for(|stop| *stop).await; } => return,
+                Some(error) = troubles.recv() => {
+                    let _ = said.send(json!({ "error": error }));
+                    let _ = said.send(json!({ "ended": true }));
+                    return;
+                }
                 part = sound.recv() => {
                     let Some(part) = part else { return };
                     if stream.write_all(&part).await.is_err() {
                         return;
                     }
                 }
-                () = async { let _ = stopped.wait_for(|stop| *stop).await; } => return,
             }
         }
     }
@@ -353,7 +374,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let (stop, stopped) = watch::channel(false);
         let (play, played) = mpsc::unbounded_channel();
-        let sound = Sound::new(Plain::new(Some(played)));
+        let sound = Sound::new(Plain::new(Some(Audio::Stream(played))));
         let heard = Arc::new(Plain::new(Vec::new()));
         let copy = heard.clone();
         let task = tokio::spawn(listen(listener, "k1".into(), "page".into(), sound, stopped, move |m| { copy.lock().unwrap().push(m); true }));

@@ -29,7 +29,7 @@ export const sizeOf = (bytes) => (!bytes ? '' : bytes < 1000 ? `${bytes} B` : by
 export function look(list, at = 0) {
   const name = el('span'), room = el('div', { className: 'viewer-room' });
   const round = (className, title, shape, run) => el('button', { type: 'button', className, title, ariaLabel: title, onclick: (e) => { e.stopPropagation(); run(); } }, icon(shape));
-  const box = el('dialog', { className: 'viewer wa-viewer', ariaLabel: 'File' }, room, round('viewer-close', 'Close (Esc)', 'close', () => box.close()), round('viewer-close viewer-save', 'Save as…', 'save', () => list[at].save()),
+  const box = el('dialog', { className: 'viewer wa-viewer', ariaLabel: 'File' }, room, round('viewer-close', 'Close (Esc)', 'close', () => box.close()), ...(list[at].save ? [round('viewer-close viewer-save', 'Save as…', 'save', () => list[at].save())] : []),
     ...(list.length > 1 ? [round('viewer-turn before', 'Previous', 'left', () => go(at - 1)), round('viewer-turn after', 'Next', 'right', () => go(at + 1))] : []), el('div', { className: 'viewer-name' }, name));
   let turn = 0, address = '';
   function clear() { room.querySelector('video, audio')?.pause(); room.replaceChildren(); if (address) URL.revokeObjectURL(address); address = ''; }

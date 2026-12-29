@@ -23,7 +23,7 @@ enum Way {
 pub fn for_muse(app: &AppHandle) -> Vec<(&'static str, &'static str)> {
     let all = [
         (app.state::<preview::Preview>().usable(), preview::SERVER, "a browser the user sees: open pages, read, click, take screenshots, start the dev server"),
-        (true, extras::SERVER, "recall this session, show a file, chart or drawing in the conversation, read the user's terminal, services"),
+        (true, extras::SERVER, "recall this session, show a file, chart or drawing, make a mind map or slides, read the user's terminal, services"),
         (chats::linked(app), chats::SERVER, "the user's own WhatsApp: read, search, send, watch an incoming chat or set up auto-replies"),
         (true, agenda::SERVER, "scheduled tasks"),
         (true, wake::SERVER, "resume here later, watch files or API changes, notify the user, run workflows"),

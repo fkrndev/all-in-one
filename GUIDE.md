@@ -232,7 +232,23 @@ is overwritten: you choose which version to keep. Files that are not UTF-8 text,
 
 These pages change the agents' own settings files, so the settings also apply outside this app.
 
+## Slides and mind maps
+
+Both are in the bar at the right edge, and are kept in the app's data folder on this computer.
+
+- Ask an agent for them, for example "make six slides about this project". A card in the conversation opens them.
+- **Slides** are designed as HTML. Click something to move, resize or recolor it, and double-click a text to write. **Ask an agent** changes a single slide and leaves the others alone. The notes below a slide are only for you.
+- **Present** (F5) fills the screen. If the app is hidden from screen sharing, others do not see the presentation either.
+- **Save as** gives a PowerPoint file, a PDF, a picture or a web page. In PowerPoint the texts can be edited, while shapes and backgrounds are one picture.
+- **Mind maps**: Tab adds a child, Enter a sibling. Presenting shows one branch at a time in large letters.
+
 ## Dictation and call transcripts
+
+Select the arrow next to **Dictate** to choose a microphone or transcribe what plays through a speaker or headset. Switching sources briefly restarts recognition and keeps the words already entered. Computer audio needs confirmation each time, since it can include other apps.
+
+For a **WhatsApp voice call**, choose the headset icon in the call bar to change the microphone and speaker independently. You can switch during a call without hanging up or unmuting. If a selected device disappears, reconnect it or choose **Windows default**. The call stays connected.
+
+**Settings > Voice** remembers these choices separately on this computer. They do not change Windows sound settings or affect WhatsApp voice notes.
 
 **Settings → Where speech becomes text** offers two ways: Google through your Chrome, or this computer. The second one downloads
 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and a model once (260 MB). Your voice then stays here, and dictation works without the internet; the text

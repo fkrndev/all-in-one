@@ -10,9 +10,12 @@ let sending = Promise.resolve();
 const say = (message) => (sending = sending.then(() => fetch('say', { method: 'POST', body: JSON.stringify(message) })).catch(gone));
 let done = '', last = ['', ''], stopping = false, over = false, heard = Date.now(), quickEnds = 0, problem = null, mic, measuring;
 
+/* PCM stream */
+let selectedStream;
+
 /** How loud it is, ten times a second, for the wave in the app. It only listens along, so the sound stays as it is. Without it, dictation still works. */
 async function measure() {
-  const sound = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }), context = new AudioContext(), meter = context.createAnalyser();
+  const sound = selectedStream ?? await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }), context = new AudioContext(), meter = context.createAnalyser();
   meter.fftSize = 2048;
   context.createMediaStreamSource(sound).connect(meter);
   const wave = new Float32Array(meter.fftSize);
@@ -57,7 +60,8 @@ function listen() {
     await say({ ended: true });
     window.close();
   };
-  mic.start();
+  if (selectedStream) mic.start(selectedStream.getAudioTracks()[0]);
+  else mic.start();
 }
 
 // Without the app, for example when this file is opened directly, the microphone must not turn on.
@@ -66,8 +70,18 @@ const real = !'{{lang}}'.startsWith('{');
   while (real && !over) {
     const answer = await fetch('stop').then((r) => r.text()).catch(() => null);
     if (answer === null) return gone();
-    if (answer === 'stop') { stopping = true; return mic.stop(); }
+    if (answer === 'stop') { stopping = true; if (mic) return mic.stop(); return say({ ended: true }); }
   }
 })();
-if (real) listen();
+if (real) {
+  if ('{{selected}}' === 'true') {
+    streamAudio((sound) => { selectedStream = sound; listen(); }).catch(async () => {
+      if (over || stopping) return;
+      over = true;
+      await say({ error: 'audio-capture' });
+      await say({ ended: true });
+      window.close();
+    });
+  } else listen();
+}
 </script>
